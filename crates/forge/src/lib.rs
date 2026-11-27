@@ -11,6 +11,7 @@ mod plugin;
 pub use forge_ai as ai;
 pub use forge_data as data;
 pub use forge_mcp as mcp;
+pub use forge_net as net;
 pub use gpui_kit as kit;
 pub use plugin::{Command, Plugin, Registry};
 

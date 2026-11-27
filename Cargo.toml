@@ -12,7 +12,9 @@ forge = { path = "crates/forge" }
 forge-ai = { path = "crates/forge-ai" }
 forge-data = { path = "crates/forge-data" }
 forge-mcp = { path = "crates/forge-mcp" }
+forge-net = { path = "crates/forge-net" }
 forge-plugin = { path = "crates/forge-plugin" }
+forge-server = { path = "crates/forge-server" }
 gpui-kit = "0.11.0"
 anyhow = "1"
 futures = "0.3"

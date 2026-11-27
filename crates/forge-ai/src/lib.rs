@@ -5,6 +5,7 @@ mod agent;
 mod anthropic;
 mod mock;
 mod openai;
+mod remote;
 mod runtime;
 mod sse;
 mod tool;
@@ -13,6 +14,7 @@ pub use agent::{Agent, AgentEvent, AgentStream, Approver};
 pub use anthropic::Anthropic;
 pub use mock::MockModel;
 pub use openai::OpenAiCompatible;
+pub use remote::{ChatFrame, ChatRequest, RemoteModel};
 pub use runtime::runtime;
 pub use tool::{NoArgs, Tool, ToolSpec};
 
@@ -105,10 +107,11 @@ impl ChatMessage {
 }
 
 /// What to send to a model for one turn.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Request {
     pub messages: Vec<ChatMessage>,
     /// Tools the model may call this turn.
+    #[serde(default)]
     pub tools: Vec<ToolSpec>,
 }
 
@@ -119,7 +122,8 @@ impl Request {
 }
 
 /// Why the model stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum StopReason {
     /// The reply is complete.
     EndTurn,
@@ -133,7 +137,7 @@ pub enum StopReason {
 }
 
 /// The end of one model turn.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Finish {
     /// The complete assistant message. Append it to the conversation as is:
     /// it can carry [`Part::Opaque`] blocks the provider needs to see again.
@@ -141,7 +145,8 @@ pub struct Finish {
     pub stop: StopReason,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Event {
     /// Reply text to append.
     Text(String),

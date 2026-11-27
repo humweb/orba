@@ -1,12 +1,13 @@
-use forge::ai::{Anthropic, MockModel, NoArgs, OpenAiCompatible, Tool};
+use forge::ai::{Anthropic, MockModel, NoArgs, OpenAiCompatible, RemoteModel, Tool};
 use forge::chat::ChatShell;
 use forge::data::{ChatStore, Database, app_data_dir};
 use forge::mcp::McpServer;
 use forge::{Forge, Plugin, Registry};
 
 /// Contributes the chat model, chosen from the environment:
-/// `ANTHROPIC_API_KEY` selects Claude, `OLLAMA_MODEL` a local Ollama model,
-/// and with neither set an offline mock replies.
+/// `FORGE_SERVER_URL` (with `FORGE_SERVER_TOKEN`) selects a Forge server,
+/// `ANTHROPIC_API_KEY` Claude, `OLLAMA_MODEL` a local Ollama model, and with
+/// none set an offline mock replies.
 struct Models;
 
 impl Plugin for Models {
@@ -15,7 +16,13 @@ impl Plugin for Models {
     }
 
     fn register(&self, registry: &mut Registry) {
-        if let Ok(claude) = Anthropic::from_env() {
+        if let Ok(url) = std::env::var("FORGE_SERVER_URL") {
+            let mut server = RemoteModel::new(url);
+            if let Ok(token) = std::env::var("FORGE_SERVER_TOKEN") {
+                server = server.token(token);
+            }
+            registry.model(server);
+        } else if let Ok(claude) = Anthropic::from_env() {
             registry.model(claude);
         } else if let Ok(model) = std::env::var("OLLAMA_MODEL") {
             registry.model(OpenAiCompatible::ollama(model));

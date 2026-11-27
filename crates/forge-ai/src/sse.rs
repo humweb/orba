@@ -2,7 +2,9 @@
 //! the HTTP providers.
 
 use anyhow::{Context as _, anyhow, bail};
-use futures::{StreamExt as _, channel::mpsc};
+use futures::channel::{mpsc, oneshot};
+use futures::future::{Either, select};
+use futures::StreamExt as _;
 
 use crate::{Event, EventStream, runtime};
 
@@ -54,8 +56,12 @@ pub(crate) fn stream_sse(
     mut on_event: impl FnMut(&str) -> anyhow::Result<Vec<Event>> + Send + 'static,
 ) -> EventStream {
     let (tx, rx) = mpsc::unbounded::<anyhow::Result<Event>>();
+    // Held by the returned stream. Dropping the stream completes `cancelled`,
+    // which stops the request even while the provider is sending nothing.
+    let (cancel, cancelled) = oneshot::channel::<()>();
+    let error_tx = tx.clone();
     runtime().spawn(async move {
-        let run = async {
+        let run = async move {
             let response = request.send().await.context("request failed")?;
             let status = response.status();
             if !status.is_success() {
@@ -79,12 +85,15 @@ pub(crate) fn stream_sse(
             }
             bail!("the connection closed before the reply finished")
         };
-        // Returning from this task drops the response, which closes the connection.
-        if let Err(error) = run.await {
-            let _ = tx.unbounded_send(Err(error));
+        // Leaving this task drops the response, which closes the connection.
+        if let Either::Left((Err(error), _)) = select(Box::pin(run), cancelled).await {
+            let _ = error_tx.unbounded_send(Err(error));
         }
     });
-    rx.boxed()
+    rx.inspect(move |_| {
+        let _ = &cancel;
+    })
+    .boxed()
 }
 
 /// Pulls the human-readable message out of a JSON error body, falling back to the raw text.
