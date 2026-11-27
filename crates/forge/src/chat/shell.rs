@@ -166,6 +166,9 @@ pub struct ChatShell {
     /// Answers owed to the agent for tool calls awaiting approval, by call id.
     /// Dropping one declines the call.
     approvals: HashMap<String, oneshot::Sender<bool>>,
+    /// Approval requests that arrived ahead of the reply events leading up
+    /// to them, held until the call itself has been shown.
+    early_approvals: HashMap<String, (ToolCall, oneshot::Sender<bool>)>,
     rows: Vec<Row>,
     /// The conversation as the model sees it, including tool calls and
     /// provider blocks that have no row of their own.
@@ -277,6 +280,7 @@ impl ChatShell {
             conversations: Vec::new(),
             storage_error: None,
             approvals: HashMap::new(),
+            early_approvals: HashMap::new(),
             rows: Vec::new(),
             transcript: Vec::new(),
             scroller,
@@ -409,6 +413,21 @@ impl ChatShell {
         {
             self.pending_writes += 1;
         }
+    }
+
+    /// The kind of each row on screen, top to bottom, for tests.
+    #[doc(hidden)]
+    pub fn row_kinds(&self) -> Vec<&'static str> {
+        self.rows
+            .iter()
+            .map(|row| match row {
+                Row::Message { role: Role::User, .. } => "user",
+                Row::Message { .. } => "reply",
+                Row::Tool(_) => "tool",
+                Row::Files(_) => "files",
+                Row::Thinking { .. } => "thinking",
+            })
+            .collect()
     }
 
     /// Whether history changes are still being written to disk.
@@ -696,6 +715,9 @@ impl ChatShell {
                     None => serde_json::to_string_pretty(&input).unwrap_or_default(),
                 };
                 self.update_tool_row(&id, &name, cx, |tool| tool.input = Some(preview(&shown)));
+                if let Some((call, answer)) = self.early_approvals.remove(&id) {
+                    self.request_approval(call, answer, cx);
+                }
             }
             Ok(AgentEvent::ToolResult(ToolResult { call_id, output, is_error })) => {
                 self.update_tool_row(&call_id, "tool", cx, |tool| {
@@ -741,7 +763,16 @@ impl ChatShell {
     }
 
     /// Pauses on a tool call until the user approves or declines it on its card.
+    ///
+    /// The request comes straight from the agent, on a different path from
+    /// the reply's events, and can overtake them when the model is fast. It
+    /// waits its turn, so the card appears after the text that led to it.
     fn request_approval(&mut self, call: ToolCall, answer: oneshot::Sender<bool>, cx: &mut Context<Self>) {
+        let shown = self.rows.iter().any(|row| matches!(row, Row::Tool(tool) if tool.id == call.id && tool.input.is_some()));
+        if !shown {
+            self.early_approvals.insert(call.id.clone(), (call, answer));
+            return;
+        }
         self.update_tool_row(&call.id, &call.name, cx, |tool| tool.awaiting_approval = true);
         self.approvals.insert(call.id, answer);
         self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
@@ -763,6 +794,7 @@ impl ChatShell {
     fn end_reply(&mut self) {
         // Anything still awaiting approval is declined by dropping its answer.
         self.approvals.clear();
+        self.early_approvals.clear();
         for row in &mut self.rows {
             if let Row::Tool(tool) = row {
                 tool.awaiting_approval = false;

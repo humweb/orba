@@ -479,8 +479,10 @@ fn the_models_thinking_is_folded_away_until_opened(cx: &mut TestAppContext) {
     let fixture = open(cx);
     exchange(&fixture, cx, "hello");
 
-    let thinking = fixture.in_window(cx, |window, _| window.find_all_by_label("Thinking").len());
-    assert!(thinking >= 1, "each model call should show that it thought");
+    // Each model call shows its thinking, ahead of what it went on to say.
+    let rows = fixture.shell.read_with(cx, |shell, _| shell.row_kinds());
+    assert_eq!(rows, ["user", "thinking", "reply", "tool", "thinking", "reply"]);
+    assert_eq!(fixture.in_window(cx, |window, _| window.find_all_by_label("Thinking").len()), 2);
     assert_eq!(count(&fixture, cx, ("forge-chat-thinking-text", 1u64)), 0);
 
     // The first reply's thinking sits right after the user's message.
