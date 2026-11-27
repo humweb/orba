@@ -352,3 +352,45 @@ fn rows_that_tie_keep_their_given_order_in_both_directions(cx: &mut TestAppConte
     grid.update(cx, |grid, cx| grid.sort_by(Some((1, SortOrder::Ascending)), cx));
     assert_eq!(names(cx, &grid), ["a", "b", "d", "c", "e"]);
 }
+
+#[gpui_kit::test]
+fn rows_can_be_added_a_page_at_a_time_without_losing_the_view(cx: &mut TestAppContext) {
+    let (window, grid) = open(cx, DataGrid::new);
+    let page = |from: i64| -> Vec<Vec<Cell>> { (from..from + 3).map(|n| vec![format!("row {n}").into(), (100 - n).into()]).collect() };
+    grid.update(cx, |grid, cx| {
+        grid.set_data(vec![GridColumn::new("name", "Name"), GridColumn::new("score", "Score")], page(0), cx);
+        grid.sort_by(Some((1, SortOrder::Ascending)), cx);
+        grid.select(0, cx);
+    });
+    assert_eq!(names(cx, &grid), ["row 2", "row 1", "row 0"]);
+
+    grid.update(cx, |grid, cx| grid.append_rows(page(3), cx));
+
+    // The new rows take their place in the sort, and the chosen row stays chosen.
+    assert_eq!(names(cx, &grid), ["row 5", "row 4", "row 3", "row 2", "row 1", "row 0"]);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(0));
+    in_window(cx, window, |window, _| assert_eq!(window.find("forge-grid-count").label(), Some("6 rows")));
+
+    // A search in force applies to what arrives later too.
+    grid.update(cx, |grid, cx| {
+        grid.set_filter("row 7", cx);
+        grid.append_rows(page(6), cx);
+    });
+    // "row 3" also matches: its score, 97, has a 7 in it.
+    assert_eq!(names(cx, &grid), ["row 7", "row 3"]);
+}
+
+#[test]
+fn a_result_from_any_database_becomes_grid_data() {
+    use forge::db::{QueryResult, Value};
+    let result = QueryResult {
+        columns: vec!["id".into(), "id".into(), "photo".into()],
+        rows: vec![vec![Value::Int(1), Value::Text("a".into()), Value::Bytes(2048)], vec![Value::Float(1.5), Value::Null, Value::Bool(true)]],
+        affected: None,
+    };
+    let (columns, rows) = forge::grid::from_result(result);
+    assert_eq!(columns.iter().map(|column| column.title.as_ref()).collect::<Vec<_>>(), ["id", "id", "photo"]);
+    assert_ne!(columns[0].key, columns[1].key);
+    assert_eq!(rows[0], vec![Cell::Int(1), Cell::from("a"), Cell::from("<2048 bytes>")]);
+    assert_eq!(rows[1], vec![Cell::Float(1.5), Cell::Null, Cell::Bool(true)]);
+}

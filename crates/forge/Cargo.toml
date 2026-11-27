@@ -8,6 +8,7 @@ license.workspace = true
 gpui-kit.workspace = true
 forge-ai.workspace = true
 forge-data.workspace = true
+forge-db.workspace = true
 forge-mcp.workspace = true
 forge-net.workspace = true
 forge-retrieval.workspace = true

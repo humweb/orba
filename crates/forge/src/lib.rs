@@ -18,6 +18,7 @@ mod plugin;
 
 pub use forge_ai as ai;
 pub use forge_data as data;
+pub use forge_db as db;
 pub use forge_mcp as mcp;
 pub use forge_net as net;
 pub use forge_retrieval as retrieval;

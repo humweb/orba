@@ -18,6 +18,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Models | `forge-ai` | Claude, OpenAI-compatible servers, Ollama, a Forge server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
 | Tools | `forge-mcp`, `forge-plugin` | MCP servers; JavaScript plugins with approval and their own tools |
 | Local data | `forge-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
+| Databases | `forge-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server; other databases are added as drivers |
 | Retrieval | `forge-retrieval` | Index documents and let a model search them |
 | Sync | `forge-sync` | Work offline, reconcile with a server later |
 | Networking | `forge-net` | Typed calls and streams between app and server |
@@ -75,11 +76,19 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - An app signed without an identity gets a new signature on every build, so macOS asks again for permission to read keychain entries the previous build saved.
 - The disk image is plain: no background picture or arranged icons.
 
+### Databases
+
+- Tested against PostgreSQL 17, MySQL 8 and SQL Server 2022 in local containers. Encrypted connections to them, and other versions or hosted variants, are untested.
+- A connection runs one statement at a time; there is no connection pool for PostgreSQL or SQL Server, and no transactions API beyond sending `BEGIN` and `COMMIT` yourself.
+- Statements are sent as written, with no parameter binding. That suits a database client where the user writes the SQL; an app building SQL from other input must not use it that way.
+- Values arrive as a small set of kinds (number, text, true/false, nothing, binary size). Dates, JSON, arrays and exact decimals too large for a float come back as text.
+- SQL Server reports no count of changed rows.
+
 ### Theming, icons, notifications and data views
 
 - System notifications are tested only as far as handing them to the operating system. None has been confirmed appearing in the macOS notification centre.
 - The data grid is read-only. There is no in-place cell editing.
-- The data grid holds all its rows in memory and sorts and searches there. Beyond a few hundred thousand rows it needs paging from the source.
+- The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.
 - There is no Forge wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
 - The database client's SQL box is a single line, with no highlighting or completion.
 - Themes cannot be created or edited inside an app. They are JSON the developer ships.

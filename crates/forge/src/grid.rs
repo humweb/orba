@@ -447,6 +447,32 @@ pub fn query(db: &forge_data::Database, sql: &str) -> anyhow::Result<(Vec<GridCo
     })
 }
 
+impl From<forge_db::Value> for Cell {
+    fn from(value: forge_db::Value) -> Self {
+        match value {
+            forge_db::Value::Null => Cell::Null,
+            forge_db::Value::Bool(value) => Cell::Bool(value),
+            forge_db::Value::Int(value) => Cell::Int(value),
+            forge_db::Value::Float(value) => Cell::Float(value),
+            forge_db::Value::Text(text) => Cell::Text(text.into()),
+            forge_db::Value::Bytes(length) => Cell::Text(format!("<{length} bytes>").into()),
+        }
+    }
+}
+
+/// Turns what a database returned into rows for a grid.
+pub fn rows_from(rows: Vec<Vec<forge_db::Value>>) -> Vec<Vec<Cell>> {
+    rows.into_iter().map(|row| row.into_iter().map(Cell::from).collect()).collect()
+}
+
+/// Turns a query's result, from any database, into columns and rows for
+/// [`DataGrid::set_data`].
+pub fn from_result(result: forge_db::QueryResult) -> (Vec<GridColumn>, Vec<Vec<Cell>>) {
+    // Two result columns can share a name, so each key carries its position.
+    let columns = result.columns.iter().enumerate().map(|(index, name)| GridColumn::new(format!("{index}:{name}"), name.clone())).collect();
+    (columns, rows_from(result.rows))
+}
+
 /// A sortable, searchable table of data. See the [module docs](self).
 pub struct DataGrid {
     table: Entity<TableState<Rows>>,
@@ -520,6 +546,27 @@ impl DataGrid {
             data.loading = false;
             data.rows_changed();
             table.clear_selection(cx);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Adds rows after those already there, keeping the sort, the search
+    /// and the selection: for loading a large table a page at a time.
+    pub fn append_rows(&mut self, mut rows: Vec<Vec<Cell>>, cx: &mut Context<Self>) {
+        let selected = self.selected(cx);
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            for row in &mut rows {
+                row.resize(data.columns.len(), Cell::Null);
+            }
+            data.rows.extend(rows);
+            data.rows_changed();
+            // The chosen row may have moved under the sort.
+            match selected.and_then(|row| table.delegate().order.iter().position(|&shown| shown == row)) {
+                Some(view_row) => table.set_selected_row(view_row, cx),
+                None => table.clear_selection(cx),
+            }
             cx.notify();
         });
         cx.notify();
