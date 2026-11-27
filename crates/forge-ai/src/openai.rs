@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::Context as _;
 use serde_json::{Value, json};
 
+use crate::http::Retry;
 use crate::sse::stream_sse;
 use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall, Usage};
 
@@ -15,6 +16,7 @@ pub struct OpenAiCompatible {
     model: String,
     system: Option<String>,
     report_usage: bool,
+    retry: Retry,
     client: reqwest::Client,
 }
 
@@ -27,7 +29,8 @@ impl OpenAiCompatible {
             model: model.into(),
             system: None,
             report_usage: true,
-            client: reqwest::Client::new(),
+            retry: Retry::default(),
+            client: crate::http::client(),
         }
     }
 
@@ -43,6 +46,19 @@ impl OpenAiCompatible {
 
     pub fn system(mut self, system: impl Into<String>) -> Self {
         self.system = Some(system.into());
+        self
+    }
+
+    /// How many times a request that failed before replying is tried
+    /// again, 2 unless set. Covers rate limits, overload and lost connections.
+    pub fn max_retries(mut self, retries: u32) -> Self {
+        self.retry.max_retries = retries;
+        self
+    }
+
+    /// Uses your own HTTP client, for example to change its timeouts.
+    pub fn http_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
         self
     }
 
@@ -69,9 +85,8 @@ impl OpenAiCompatible {
             body["stream_options"] = json!({ "include_usage": true });
         }
         if !request.tools.is_empty() {
-            let tools: Vec<Value> = request
-                .tools
-                .iter()
+            let tools: Vec<Value> = crate::in_stable_order(&request.tools)
+                .into_iter()
                 .map(|tool| {
                     json!({
                         "type": "function",
@@ -132,7 +147,7 @@ impl ChatModel for OpenAiCompatible {
             http = http.bearer_auth(key);
         }
         let mut reply = Reply { await_usage: self.report_usage, ..Reply::default() };
-        stream_sse(http, move |data| match data {
+        stream_sse(http, self.retry, move |data| match data {
             Some(data) => reply.on_event(data),
             None => Ok(reply.on_close()),
         })

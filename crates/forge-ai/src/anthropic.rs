@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use anyhow::{Context as _, anyhow, bail};
 use serde_json::{Value, json};
 
+use crate::http::Retry;
 use crate::sse::stream_sse;
 use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall, Usage};
 
@@ -10,6 +11,25 @@ const API_VERSION: &str = "2026-10-21";
 /// Enables `fallbacks`: on a safety decline the API re-runs the request on a
 /// fallback model inside the same call instead of stopping.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+/// Enables server-side compaction of long conversations.
+const COMPACTION_BETA: &str = "compact-2026-01-12";
+
+/// How long the provider keeps a conversation's cached prefix between
+/// requests. Reading from the cache costs a small fraction of normal input,
+/// and each read restarts the clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheLifetime {
+    /// Nothing is cached. Only for prompts that differ from their first
+    /// words on every request, where caching would cost extra for no gain.
+    Off,
+    /// The default. Right when requests follow each other within five
+    /// minutes, as the turns of an agent run do.
+    FiveMinutes,
+    /// Costs more to write, so it pays only when a person typically takes
+    /// between five minutes and an hour to reply.
+    OneHour,
+}
 
 /// Claude through the Anthropic Messages API, streamed.
 #[derive(Clone)]
@@ -22,6 +42,9 @@ pub struct Anthropic {
     system: Option<String>,
     fallbacks: bool,
     eager_tool_input: bool,
+    cache: CacheLifetime,
+    compaction: bool,
+    retry: Retry,
     client: reqwest::Client,
 }
 
@@ -36,7 +59,10 @@ impl Anthropic {
             system: None,
             fallbacks: true,
             eager_tool_input: true,
-            client: reqwest::Client::new(),
+            cache: CacheLifetime::FiveMinutes,
+            compaction: false,
+            retry: Retry::default(),
+            client: crate::http::client(),
         }
     }
 
@@ -85,6 +111,41 @@ impl Anthropic {
         self
     }
 
+    /// How long the conversation so far stays cached between requests. On
+    /// by default at five minutes: every turn of a conversation resends all
+    /// of it, and caching reprices what was already sent to a fraction of
+    /// its cost.
+    ///
+    /// Caching matches on the start of the request, so it only works while
+    /// the system prompt and the set of tools stay the same from one request
+    /// to the next. Put anything that changes, such as the date, in a
+    /// message rather than in the system prompt.
+    pub fn cache(mut self, lifetime: CacheLifetime) -> Self {
+        self.cache = lifetime;
+        self
+    }
+
+    /// Lets the API summarize the older part of a conversation once it
+    /// grows very long, instead of failing when the context window fills.
+    /// Off by default: it is a beta feature that not every model supports.
+    pub fn compaction(mut self, compaction: bool) -> Self {
+        self.compaction = compaction;
+        self
+    }
+
+    /// How many times a request that failed before replying is tried
+    /// again, 2 unless set. Covers rate limits, overload and lost connections.
+    pub fn max_retries(mut self, retries: u32) -> Self {
+        self.retry.max_retries = retries;
+        self
+    }
+
+    /// Uses your own HTTP client, for example to change its timeouts.
+    pub fn http_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+
     /// Points at a different host, e.g. a proxy that keeps the API key
     /// server-side. This turns off [`Self::eager_tool_input`], which some
     /// gateways reject; turn it back on if yours forwards to the real API.
@@ -104,16 +165,38 @@ impl Anthropic {
             "output_config": { "effort": self.effort },
             "messages": messages,
         });
-        if let Some(system) = crate::join_system(self.system.as_deref(), request.system.as_deref()) {
-            body["system"] = json!(system);
+        // A request that already carries cache markers, from a client of a
+        // Forge server's Messages endpoint, is left to manage its own.
+        let marker = match self.cache {
+            _ if messages.iter().any(has_cache_marker) => None,
+            CacheLifetime::Off => None,
+            CacheLifetime::FiveMinutes => Some(json!({ "type": "ephemeral" })),
+            CacheLifetime::OneHour => Some(json!({ "type": "ephemeral", "ttl": "1h" })),
+        };
+        let system = crate::join_system(self.system.as_deref(), request.system.as_deref());
+        if let Some(system) = &system {
+            let mut block = json!({ "type": "text", "text": system });
+            if let Some(marker) = &marker {
+                // Tools and system come first in the request, so this one
+                // mark lets every conversation reuse both.
+                block["cache_control"] = marker.clone();
+            }
+            body["system"] = json!([block]);
+        }
+        if let Some(marker) = &marker {
+            // Caches the conversation up to its newest message, moving
+            // forward by itself as the conversation grows.
+            body["cache_control"] = marker.clone();
+        }
+        if self.compaction {
+            body["context_management"] = json!({ "edits": [{ "type": "compact_20260112" }] });
         }
         if self.fallbacks {
             body["fallbacks"] = json!("default");
         }
         if !request.tools.is_empty() {
-            let tools: Vec<Value> = request
-                .tools
-                .iter()
+            let mut tools: Vec<Value> = crate::in_stable_order(&request.tools)
+                .into_iter()
                 .map(|tool| {
                     let mut wire = json!({
                         "name": tool.name,
@@ -126,10 +209,26 @@ impl Anthropic {
                     wire
                 })
                 .collect();
+            // With no system prompt, the tools are the shared start of
+            // every conversation and get the mark instead.
+            if let (None, Some(marker), Some(last)) = (&system, &marker, tools.last_mut()) {
+                last["cache_control"] = marker.clone();
+            }
             body["tools"] = json!(tools);
         }
         body
     }
+
+    fn betas(&self) -> Option<String> {
+        let betas: Vec<&str> =
+            [(self.fallbacks, FALLBACK_BETA), (self.compaction, COMPACTION_BETA)].into_iter().filter(|(on, _)| *on).map(|(_, beta)| beta).collect();
+        (!betas.is_empty()).then(|| betas.join(","))
+    }
+}
+
+/// Whether a message on its way to the API already carries a cache marker.
+fn has_cache_marker(message: &Value) -> bool {
+    message["content"].as_array().into_iter().flatten().any(|block| !block["cache_control"].is_null())
 }
 
 /// Converts a message to the API's shape, or `None` if it has nothing to send.
@@ -174,11 +273,11 @@ impl ChatModel for Anthropic {
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", API_VERSION)
             .json(&self.body(&request));
-        if self.fallbacks {
-            http = http.header("anthropic-beta", FALLBACK_BETA);
+        if let Some(betas) = self.betas() {
+            http = http.header("anthropic-beta", betas);
         }
         let mut reply = Reply::default();
-        stream_sse(http, move |data| data.map_or_else(|| Ok(Vec::new()), |data| reply.on_event(data)))
+        stream_sse(http, self.retry, move |data| data.map_or_else(|| Ok(Vec::new()), |data| reply.on_event(data)))
     }
 }
 
@@ -236,7 +335,19 @@ impl Reply {
                         block.input_json.push_str(delta["partial_json"].as_str().unwrap_or_default());
                         Ok(Vec::new())
                     }
-                    _ => Ok(Vec::new()),
+                    // A kind of block this code does not know, such as a
+                    // compaction summary. Its deltas name the fields they
+                    // extend, which is enough to keep the block whole.
+                    _ => {
+                        for (field, value) in delta.as_object().into_iter().flatten() {
+                            match value {
+                                _ if field == "type" => {}
+                                Value::String(more) if block.json[field].is_string() => append(&mut block.json, field, more),
+                                other => block.json[field] = other.clone(),
+                            }
+                        }
+                        Ok(Vec::new())
+                    }
                 }
             }
             Some("message_delta") => {

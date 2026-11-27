@@ -188,3 +188,65 @@ fn a_model_that_never_stops_calling_tools_is_halted() {
     assert_eq!(error.unwrap(), "stopped after 3 turns without a final reply");
     assert_eq!(runs.load(Ordering::SeqCst), 3);
 }
+
+#[test]
+fn a_tool_that_hangs_or_crashes_is_reported_and_the_run_continues() {
+    let slow = Tool::new("slow", "Never returns.", |_: NoArgs| async {
+        futures::future::pending::<()>().await;
+        Ok(String::new())
+    });
+    let crash_later = Tool::new("crash_later", "Panics while running.", |_: NoArgs| async {
+        if true {
+            panic!("boom");
+        }
+        Ok(String::new())
+    });
+    let crash_now = Tool::raw("crash_now", "Panics at once.", json!({"type": "object"}), |input| {
+        assert!(input.is_null(), "boom");
+        async { Ok(String::new()) }
+    });
+    let fine = Tool::new("fine", "Works.", |_: NoArgs| async { Ok("all good".to_owned()) });
+    let turn = calls(
+        vec![call("1", "slow", json!({})), call("2", "crash_later", json!({})), call("3", "crash_now", json!({})), call("4", "fine", json!({}))],
+        StopReason::ToolUse,
+    );
+    let model = Scripted::new(vec![turn, done("ok")]);
+    let agent = Agent::new(model.clone())
+        .tools([slow, crash_later, crash_now, fine])
+        .tool_timeout(Some(std::time::Duration::from_millis(200)));
+
+    let (events, error) = run(&agent);
+
+    assert_eq!(error, None);
+    assert!(matches!(events.last(), Some(AgentEvent::Done { .. })));
+    let results = model.results_sent_back();
+    let summary: Vec<(&str, bool)> = results.iter().map(|result| (result.output.as_str(), result.is_error)).collect();
+    assert_eq!(
+        summary,
+        vec![
+            ("the tool did not finish within 0 seconds", true),
+            ("the tool crashed", true),
+            ("the tool crashed", true),
+            ("all good", false),
+        ]
+    );
+}
+
+#[test]
+fn oversized_tool_output_is_cut_before_the_model_pays_for_it() {
+    let big = Tool::new("dump", "Returns a lot.", |_: NoArgs| async { Ok("\u{e9}".repeat(500)) });
+    let small = Tool::new("small", "Returns a little.", |_: NoArgs| async { Ok("\u{e9}".repeat(100)) });
+    let turn = calls(vec![call("1", "dump", json!({})), call("2", "small", json!({}))], StopReason::ToolUse);
+    let model = Scripted::new(vec![turn, done("ok")]);
+    let agent = Agent::new(model.clone()).tools([big, small]).max_tool_output(100);
+
+    let (_, error) = run(&agent);
+
+    assert_eq!(error, None);
+    let results = model.results_sent_back();
+    let expected = format!("{}\n\n[Output cut: the first 100 of 500 characters are shown.]", "\u{e9}".repeat(100));
+    assert_eq!(results[0].output, expected);
+    assert!(!results[0].is_error);
+    // Output at the limit is left alone.
+    assert_eq!(results[1].output, "\u{e9}".repeat(100));
+}

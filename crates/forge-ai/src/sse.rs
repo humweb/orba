@@ -6,6 +6,7 @@ use futures::channel::{mpsc, oneshot};
 use futures::future::{Either, select};
 use futures::StreamExt as _;
 
+use crate::http::{Retry, retry_after};
 use crate::{Event, EventStream, runtime};
 
 /// Splits a byte stream into SSE events, yielding each event's `data` payload.
@@ -53,8 +54,13 @@ impl SseParser {
 /// server closes the connection `on_event` is called once more with `None`,
 /// its last chance to finish the turn. The stream ends after the first
 /// [`Event::Finished`].
+///
+/// A request that fails before any of the reply has arrived is tried again
+/// as `retry` allows. Once a reply has started it is never retried, since
+/// the caller has already seen part of it.
 pub(crate) fn stream_sse(
     request: reqwest::RequestBuilder,
+    retry: Retry,
     mut on_event: impl FnMut(Option<&str>) -> anyhow::Result<Vec<Event>> + Send + 'static,
 ) -> EventStream {
     let (tx, rx) = mpsc::unbounded::<anyhow::Result<Event>>();
@@ -64,12 +70,36 @@ pub(crate) fn stream_sse(
     let error_tx = tx.clone();
     runtime().spawn(async move {
         let run = async move {
-            let response = request.send().await.context("request failed")?;
-            let status = response.status();
-            if !status.is_success() {
-                let body = response.text().await.unwrap_or_default();
-                return Err(anyhow!("{status}: {}", error_message(&body)));
-            }
+            let mut attempt = 0;
+            let response = loop {
+                // A request whose body cannot be copied gets a single attempt.
+                let (this_try, more) = match request.try_clone() {
+                    Some(copy) => (copy, true),
+                    None => break request.send().await.context("request failed")?,
+                };
+                let wait = match this_try.send().await {
+                    Ok(response) if response.status().is_success() => break response,
+                    Ok(response) => {
+                        let status = response.status();
+                        let wait = more.then(|| retry.after_status(attempt, status, retry_after(&response))).flatten();
+                        match wait {
+                            Some(wait) => wait,
+                            None => {
+                                let body = response.text().await.unwrap_or_default();
+                                // 529 is Anthropic's own code, which has no standard name.
+                                let name = status.canonical_reason().unwrap_or(if status.as_u16() == 529 { "Overloaded" } else { "Error" });
+                                return Err(anyhow!("{} {name}: {}", status.as_u16(), error_message(&body)));
+                            }
+                        }
+                    }
+                    Err(error) => match retry.after_failure(attempt) {
+                        Some(wait) => wait,
+                        None => return Err(error).context("request failed"),
+                    },
+                };
+                tokio::time::sleep(wait).await;
+                attempt += 1;
+            };
             let mut body = response.bytes_stream();
             let mut parser = SseParser::default();
             while let Some(chunk) = body.next().await {

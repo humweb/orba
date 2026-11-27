@@ -295,6 +295,10 @@ impl ChatShell {
 
     /// Replaces the tools available on top of those plugins registered at
     /// startup. Takes effect from the next message.
+    ///
+    /// Changing the set of tools part-way through a conversation makes the
+    /// provider read the whole conversation again at full price, since its
+    /// cache is keyed on the tools. Prefer changing them between chats.
     pub fn set_extra_tools(&mut self, tools: Vec<Tool>) {
         self.extra_tools = tools;
     }

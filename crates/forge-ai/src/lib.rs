@@ -3,6 +3,7 @@
 
 mod agent;
 mod anthropic;
+mod http;
 mod mock;
 mod openai;
 mod remote;
@@ -11,7 +12,7 @@ mod sse;
 mod tool;
 
 pub use agent::{Agent, AgentEvent, AgentStream, Approver};
-pub use anthropic::Anthropic;
+pub use anthropic::{Anthropic, CacheLifetime};
 pub use mock::MockModel;
 pub use openai::OpenAiCompatible;
 pub use remote::{ChatFrame, ChatRequest, RemoteModel};
@@ -137,6 +138,14 @@ impl Request {
 pub(crate) fn join_system(configured: Option<&str>, requested: Option<&str>) -> Option<String> {
     let parts: Vec<&str> = [configured, requested].into_iter().flatten().filter(|text| !text.trim().is_empty()).collect();
     (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+/// Tools sorted by name. Providers cache a request by its leading bytes,
+/// and tools come first, so the same set must always be sent the same way.
+pub(crate) fn in_stable_order(tools: &[ToolSpec]) -> Vec<&ToolSpec> {
+    let mut tools: Vec<&ToolSpec> = tools.iter().collect();
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    tools
 }
 
 /// Why the model stopped.

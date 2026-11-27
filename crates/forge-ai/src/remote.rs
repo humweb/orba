@@ -50,7 +50,7 @@ impl RemoteModel {
     /// `base_url` is the server's address, such as `https://api.example.com`.
     pub fn new(base_url: impl Into<String>) -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: crate::http::client(),
             base_url: base_url.into().trim_end_matches('/').to_owned(),
             token: None,
             model: None,
@@ -95,7 +95,9 @@ impl ChatModel for RemoteModel {
         if let Some(token) = &self.token {
             http = http.bearer_auth(token);
         }
-        stream_sse(http, |data| {
+        // A Forge server refuses a used-up quota without a retry time.
+        let retry = crate::http::Retry { rate_limits_without_hint: false, ..Default::default() };
+        stream_sse(http, retry, |data| {
             let Some(data) = data else { return Ok(Vec::new()) };
             match serde_json::from_str::<ChatFrame>(data)? {
                 ChatFrame::Event(event) => Ok(vec![event]),

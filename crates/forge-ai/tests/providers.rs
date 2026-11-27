@@ -4,7 +4,7 @@
 use std::sync::mpsc::{Receiver, channel};
 
 use forge_ai::{
-    Agent, AgentEvent, Anthropic, ChatMessage, ChatModel, Event, Finish, OpenAiCompatible, Part,
+    Agent, AgentEvent, Anthropic, CacheLifetime, ChatMessage, ChatModel, Event, Finish, OpenAiCompatible, Part,
     Request, StopReason, Tool, ToolSpec, Usage, runtime,
 };
 use futures::StreamExt as _;
@@ -192,7 +192,10 @@ fn anthropic_streams_text_and_sends_the_expected_request() {
     assert_eq!(body["thinking"]["type"], "adaptive");
     assert_eq!(body["output_config"]["effort"], "medium");
     assert_eq!(body["fallbacks"], "default");
-    assert_eq!(body["system"], "be brief");
+    // The system prompt is marked for caching, and so is the conversation.
+    assert_eq!(body["system"], json!([{"type": "text", "text": "be brief", "cache_control": {"type": "ephemeral"}}]));
+    assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
+    assert!(body.get("context_management").is_none());
     assert_eq!(body["messages"], json!([{"role": "user", "content": [{"type": "text", "text": "hi"}]}]));
     assert!(body.get("tools").is_none());
 }
@@ -472,4 +475,170 @@ fn openai_compatible_can_leave_usage_out_of_the_request() {
     assert_eq!(finish_of(&events).message, ChatMessage::assistant("Hi"));
     let (_, body) = parse(&requests.recv().unwrap());
     assert!(body.get("stream_options").is_none());
+}
+
+fn spec(name: &str) -> ToolSpec {
+    ToolSpec { name: name.into(), description: format!("The {name} tool."), input_schema: json!({"type": "object", "properties": {}}) }
+}
+
+/// The JSON body Anthropic was sent for `request`.
+fn anthropic_body(model: impl Fn(Anthropic) -> Anthropic, request: Request) -> (String, Value) {
+    let (url, requests) = serve(vec![sse(anthropic_text_turn("ok"))]);
+    let (_, error) = drain(model(Anthropic::new("k").base_url(url)).stream(request));
+    assert_eq!(error, None);
+    parse(&requests.recv().unwrap())
+}
+
+#[test]
+fn anthropic_sends_the_same_bytes_for_the_same_tools_in_any_order() {
+    let request = |names: &[&str]| Request { tools: names.iter().map(|name| spec(name)).collect(), ..hi() };
+    let (_, first) = anthropic_body(|model| model, request(&["zeta", "alpha", "mid"]));
+    let (_, second) = anthropic_body(|model| model, request(&["mid", "zeta", "alpha"]));
+
+    let names: Vec<&str> = first["tools"].as_array().unwrap().iter().map(|tool| tool["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["alpha", "mid", "zeta"]);
+    // The provider caches on the leading bytes of the request, tools first.
+    assert_eq!(first["tools"].to_string(), second["tools"].to_string());
+}
+
+#[test]
+fn anthropic_marks_the_tools_for_caching_when_there_is_no_system_prompt() {
+    let (_, body) = anthropic_body(|model| model, Request { tools: vec![spec("b"), spec("a")], ..hi() });
+    assert!(body.get("system").is_none());
+    assert!(body["tools"][0].get("cache_control").is_none());
+    assert_eq!(body["tools"][1]["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(body["cache_control"], json!({"type": "ephemeral"}));
+}
+
+#[test]
+fn anthropic_caching_can_be_longer_or_off_and_yields_to_a_callers_own_marks() {
+    let (_, hour) = anthropic_body(|model| model.system("s").cache(CacheLifetime::OneHour), hi());
+    let one_hour = json!({"type": "ephemeral", "ttl": "1h"});
+    assert_eq!(hour["cache_control"], one_hour);
+    // A longer-lived entry may not follow a shorter one, so both marks match.
+    assert_eq!(hour["system"][0]["cache_control"], one_hour);
+
+    let (_, off) = anthropic_body(|model| model.system("s").cache(CacheLifetime::Off), Request { tools: vec![spec("a")], ..hi() });
+    assert!(!off.to_string().contains("cache_control"), "{off}");
+
+    // Content that arrives already marked is managing its own caching.
+    let marked = json!({"type": "text", "text": "big document", "cache_control": {"type": "ephemeral"}});
+    let request = Request::new(vec![forge_ai::ChatMessage { role: forge_ai::Role::User, parts: vec![Part::Opaque(marked.clone())] }]);
+    let (_, own) = anthropic_body(|model| model.system("s"), request);
+    assert!(own.get("cache_control").is_none());
+    assert!(own["system"][0].get("cache_control").is_none());
+    assert_eq!(own["messages"][0]["content"][0], marked);
+}
+
+#[test]
+fn anthropic_replays_tool_input_with_its_keys_in_the_models_order() {
+    let call = forge_ai::ToolCall {
+        id: "t1".into(),
+        name: "get_weather".into(),
+        input: serde_json::from_str(r#"{"zebra": 1, "city": "Paris", "apple": true}"#).unwrap(),
+        malformed_input: None,
+    };
+    let history = vec![
+        ChatMessage::user("hi"),
+        forge_ai::ChatMessage { role: forge_ai::Role::Assistant, parts: vec![Part::ToolCall(call)] },
+    ];
+    let (url, requests) = serve(vec![sse(anthropic_text_turn("ok"))]);
+    drain(Anthropic::new("k").base_url(url).stream(Request::new(history)));
+    let raw = requests.recv().unwrap();
+    assert!(raw.contains(r#""input":{"zebra":1,"city":"Paris","apple":true}"#), "{raw}");
+}
+
+#[test]
+fn anthropic_compaction_is_opt_in_and_its_summary_block_is_kept_whole() {
+    let body = [
+        event(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "compaction", "content": ""}})),
+        event(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "compaction_delta", "content": "Earlier: the user "}})),
+        event(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "compaction_delta", "content": "asked about Paris."}})),
+        event(json!({"type": "content_block_stop", "index": 0})),
+        event(json!({"type": "content_block_start", "index": 1, "content_block": {"type": "text", "text": ""}})),
+        event(json!({"type": "content_block_delta", "index": 1, "delta": {"type": "text_delta", "text": "Hello"}})),
+        event(json!({"type": "message_delta", "delta": {"stop_reason": "end_turn"}})),
+        event(json!({"type": "message_stop"})),
+    ]
+    .concat();
+    let (url, requests) = serve(vec![sse(body)]);
+
+    let (events, error) = drain(Anthropic::new("k").base_url(url).compaction(true).stream(hi()));
+
+    assert_eq!(error, None);
+    // The summary must go back to the API unchanged on the next request.
+    let summary = json!({"type": "compaction", "content": "Earlier: the user asked about Paris."});
+    assert_eq!(finish_of(&events).message.parts, vec![Part::Opaque(summary), Part::Text("Hello".into())]);
+    let (head, body) = parse(&requests.recv().unwrap());
+    assert!(head.contains("anthropic-beta: server-side-fallback-2026-07-01,compact-2026-01-12"), "{head}");
+    assert_eq!(body["context_management"], json!({"edits": [{"type": "compact_20260112"}]}));
+}
+
+fn failure(status: &'static str, message: &str) -> Response {
+    Response {
+        status,
+        content_type: "application/json",
+        body: json!({"type": "error", "error": {"type": "api_error", "message": message}}).to_string(),
+    }
+}
+
+#[test]
+fn a_request_that_fails_before_replying_is_retried() {
+    // Overloaded, then rate limited with a time to wait, then fine.
+    let (url, requests) = serve(vec![
+        failure("529 Overloaded", "overloaded"),
+        failure("429 Too Many Requests\r\nretry-after: 0", "slow down"),
+        sse(anthropic_text_turn("Recovered")),
+    ]);
+
+    let (events, error) = drain(Anthropic::new("k").base_url(url).stream(hi()));
+
+    assert_eq!(error, None);
+    assert_eq!(text_of(&events), "Recovered");
+    // The same request each time.
+    let bodies: Vec<Value> = (0..3).map(|_| parse(&requests.recv().unwrap()).1).collect();
+    assert!(bodies[0] == bodies[1] && bodies[1] == bodies[2]);
+}
+
+#[test]
+fn retries_stop_at_the_limit_and_skip_errors_that_would_only_repeat() {
+    // Two retries by default: the third failure is reported.
+    let overloaded = || failure("529 Overloaded\r\nretry-after: 0", "overloaded");
+    let (url, requests) = serve(vec![overloaded(), overloaded(), overloaded(), sse(anthropic_text_turn("never sent"))]);
+    let (events, error) = drain(Anthropic::new("k").base_url(url).stream(hi()));
+    assert!(events.is_empty());
+    assert_eq!(error.unwrap(), "529 Overloaded: overloaded");
+    assert_eq!(requests.try_iter().count(), 3);
+
+    // A bad request is the caller's mistake, and waiting will not fix it.
+    let (url, requests) = serve(vec![failure("400 Bad Request", "prompt is too long"), sse(anthropic_text_turn("never sent"))]);
+    let (_, error) = drain(Anthropic::new("k").base_url(url).stream(hi()));
+    assert_eq!(error.unwrap(), "400 Bad Request: prompt is too long");
+    assert_eq!(requests.try_iter().count(), 1);
+
+    // Retries can be turned off.
+    let (url, requests) = serve(vec![overloaded(), sse(anthropic_text_turn("never sent"))]);
+    let (_, error) = drain(Anthropic::new("k").base_url(url).max_retries(0).stream(hi()));
+    assert!(error.is_some());
+    assert_eq!(requests.try_iter().count(), 1);
+
+    // A wait longer than is reasonable is reported instead of sat through.
+    let (url, requests) = serve(vec![failure("429 Too Many Requests\r\nretry-after: 600", "come back later"), sse("")]);
+    let (_, error) = drain(OpenAiCompatible::new(format!("{url}/v1"), "m").stream(hi()));
+    assert_eq!(error.unwrap(), "429 Too Many Requests: come back later");
+    assert_eq!(requests.try_iter().count(), 1);
+}
+
+#[test]
+fn a_reply_that_breaks_off_part_way_is_not_retried() {
+    let partial = event(json!({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}))
+        + &event(json!({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Half an ans"}}));
+    let (url, requests) = serve(vec![sse(partial), sse(anthropic_text_turn("a second, duplicate answer"))]);
+
+    let (events, error) = drain(Anthropic::new("k").base_url(url).stream(hi()));
+
+    // The caller has already seen the first half; starting over would repeat it.
+    assert_eq!(text_of(&events), "Half an ans");
+    assert!(error.is_some());
+    assert_eq!(requests.try_iter().count(), 1);
 }

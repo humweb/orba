@@ -1,4 +1,6 @@
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
+use std::time::Duration;
 
 use anyhow::{anyhow, bail};
 use futures::channel::mpsc;
@@ -54,11 +56,21 @@ pub struct Agent {
     approver: Option<Arc<dyn Approver>>,
     max_turns: usize,
     conversation: Option<String>,
+    tool_timeout: Option<Duration>,
+    max_tool_output: usize,
 }
 
 impl Agent {
     pub fn new(model: Arc<dyn ChatModel>) -> Self {
-        Self { model, tools: Vec::new(), approver: None, max_turns: 25, conversation: None }
+        Self {
+            model,
+            tools: Vec::new(),
+            approver: None,
+            max_turns: 25,
+            conversation: None,
+            tool_timeout: Some(Duration::from_secs(120)),
+            max_tool_output: 50_000,
+        }
     }
 
     pub fn tool(mut self, tool: Tool) -> Self {
@@ -80,6 +92,23 @@ impl Agent {
     /// The most model turns one run may take before it stops with an error.
     pub fn max_turns(mut self, max_turns: usize) -> Self {
         self.max_turns = max_turns;
+        self
+    }
+
+    /// How long one tool call may run before it is abandoned and reported
+    /// to the model as failed: two minutes unless set, `None` for no limit.
+    /// Time spent waiting for the user's approval does not count.
+    pub fn tool_timeout(mut self, timeout: Option<Duration>) -> Self {
+        self.tool_timeout = timeout;
+        self
+    }
+
+    /// The most characters of a tool's output the model is sent, 50,000
+    /// unless set. Longer output is cut and marked as cut. Everything a tool
+    /// returns is paid for again on every later turn, so one oversized
+    /// result can dominate the cost of a whole conversation.
+    pub fn max_tool_output(mut self, characters: usize) -> Self {
+        self.max_tool_output = characters;
         self
     }
 
@@ -174,6 +203,17 @@ impl Agent {
         bail!("stopped after {} turns without a final reply", self.max_turns)
     }
 
+    /// Cuts output that is longer than the model should be sent, keeping
+    /// the start and saying how much is missing.
+    fn fit(&self, output: String) -> String {
+        let total = output.chars().count();
+        if total <= self.max_tool_output {
+            return output;
+        }
+        let kept: String = output.chars().take(self.max_tool_output).collect();
+        format!("{kept}\n\n[Output cut: the first {} of {total} characters are shown.]", self.max_tool_output)
+    }
+
     /// Runs one tool call. Every failure becomes an error result for the model
     /// rather than ending the run, so it can correct itself.
     async fn execute(&self, call: &ToolCall) -> ToolResult {
@@ -193,7 +233,22 @@ impl Agent {
                     return Err("the user declined this tool call".into());
                 }
             }
-            (tool.handler)(call.input.clone()).await.map_err(|error| format!("{error:#}"))
+            // A tool that panics must not take the whole run down with it.
+            let Ok(started) = catch_unwind(AssertUnwindSafe(|| (tool.handler)(call.input.clone()))) else {
+                return Err("the tool crashed".into());
+            };
+            let running = AssertUnwindSafe(started).catch_unwind();
+            let finished = match self.tool_timeout {
+                Some(limit) => match tokio::time::timeout(limit, running).await {
+                    Ok(finished) => finished,
+                    Err(_) => return Err(format!("the tool did not finish within {} seconds", limit.as_secs())),
+                },
+                None => running.await,
+            };
+            match finished {
+                Ok(result) => result.map(|output| self.fit(output)).map_err(|error| format!("{error:#}")),
+                Err(_) => Err("the tool crashed".into()),
+            }
         }
         .await;
         let (output, is_error) = match outcome {
