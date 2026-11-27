@@ -1,8 +1,10 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use forge_ai::{Agent, AgentEvent, Tool, ToolCall, ToolResult};
-use forge_data::ChatStore;
-use futures::StreamExt as _;
+use forge_data::{ChatStore, Conversation};
+use futures::channel::{mpsc, oneshot};
+use futures::{StreamExt as _, stream};
 use gpui_kit::component::bubble::{Bubble, BubbleContent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -59,6 +61,17 @@ struct ToolRow {
     input: Option<SharedString>,
     /// The tool's output and whether it failed, once it has run.
     result: Option<(SharedString, bool)>,
+    /// Whether the run is paused until the user approves or declines this call.
+    awaiting_approval: bool,
+    /// Whether the reply ended before this call got a result.
+    stopped: bool,
+}
+
+/// What the reply task waits on: the agent's progress, or its request for
+/// the user to approve a tool call.
+enum Incoming {
+    Event(anyhow::Result<AgentEvent>),
+    Approval(ToolCall, oneshot::Sender<bool>),
 }
 
 /// A complete chat view: virtualized history, streaming replies, tool calls
@@ -69,8 +82,13 @@ pub struct ChatShell {
     store: Option<ChatStore>,
     /// The saved conversation being shown. Created on the first message.
     conversation: Option<i64>,
+    /// Saved conversations, most recently used first, for the sidebar.
+    conversations: Vec<Conversation>,
     /// The last failure to load or save history, shown above the composer.
     storage_error: Option<SharedString>,
+    /// Answers owed to the agent for tool calls awaiting approval, by call id.
+    /// Dropping one declines the call.
+    approvals: HashMap<String, oneshot::Sender<bool>>,
     rows: Vec<Row>,
     /// The conversation as the model sees it, including tool calls and
     /// provider blocks that have no row of their own.
@@ -129,7 +147,9 @@ impl ChatShell {
             tools,
             store,
             conversation: None,
+            conversations: Vec::new(),
             storage_error: None,
+            approvals: HashMap::new(),
             rows: Vec::new(),
             transcript: Vec::new(),
             scroller,
@@ -139,19 +159,27 @@ impl ChatShell {
             transcript_synced: false,
             _subscriptions: vec![subscription],
         };
-        this.load_latest(cx);
+        this.refresh_conversations();
+        if let Some(latest) = this.conversations.first().map(|conversation| conversation.id) {
+            this.load(latest, cx);
+        }
         this
     }
 
-    /// Shows the most recently used saved conversation, if there is one.
-    fn load_latest(&mut self, cx: &mut Context<Self>) {
+    fn refresh_conversations(&mut self) {
+        let Some(store) = &self.store else { return };
+        match store.conversations() {
+            Ok(conversations) => self.conversations = conversations,
+            Err(error) => self.storage_error = Some(format!("Could not load history: {error:#}").into()),
+        }
+    }
+
+    /// Replaces the view with a saved conversation.
+    fn load(&mut self, id: i64, cx: &mut Context<Self>) {
         let Some(store) = self.store.clone() else { return };
-        let loaded = store.conversations().and_then(|conversations| match conversations.first() {
-            Some(latest) => Ok(Some((latest.id, store.messages(latest.id)?))),
-            None => Ok(None),
-        });
-        match loaded {
-            Ok(Some((id, messages))) => {
+        match store.messages(id) {
+            Ok(messages) => {
+                self.clear(cx);
                 self.conversation = Some(id);
                 for message in messages {
                     let role = if message.role == "user" { Role::User } else { Role::Assistant };
@@ -162,9 +190,28 @@ impl ChatShell {
                     });
                 }
             }
-            Ok(None) => {}
             Err(error) => self.storage_error = Some(format!("Could not load history: {error:#}").into()),
         }
+    }
+
+    /// Switches to a saved conversation, stopping any reply in progress.
+    pub fn open_conversation(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        if self.conversation == Some(id) {
+            return;
+        }
+        if self.is_streaming() {
+            self.stop(cx);
+        }
+        self.load(id, cx);
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+        cx.notify();
+    }
+
+    fn clear(&mut self, cx: &mut Context<Self>) {
+        self.conversation = None;
+        self.rows.clear();
+        self.transcript.clear();
+        self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
     }
 
     /// Saves one message, creating the conversation on its first message.
@@ -183,6 +230,10 @@ impl ChatShell {
             store.append(conversation, role_name(role), content)
         })();
         self.storage_error = saved.err().map(|error| format!("Could not save history: {error:#}").into());
+        // Saving reorders the list, and may have added a conversation to it.
+        if self.storage_error.is_none() {
+            self.refresh_conversations();
+        }
     }
 
     /// Clears the view and starts a fresh conversation. Saved ones are kept.
@@ -190,10 +241,7 @@ impl ChatShell {
         if self.is_streaming() {
             self.stop(cx);
         }
-        self.conversation = None;
-        self.rows.clear();
-        self.transcript.clear();
-        self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
+        self.clear(cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
@@ -241,7 +289,14 @@ impl ChatShell {
         if let Some(index) = self.rows.iter().position(|row| matches!(row, Row::Tool(tool) if tool.id == id)) {
             return index;
         }
-        let row = ToolRow { id: id.to_owned(), name: name.to_owned().into(), input: None, result: None };
+        let row = ToolRow {
+            id: id.to_owned(),
+            name: name.to_owned().into(),
+            input: None,
+            result: None,
+            awaiting_approval: false,
+            stopped: false,
+        };
         self.push_row(Row::Tool(row), cx);
         self.rows.len() - 1
     }
@@ -284,6 +339,7 @@ impl ChatShell {
             Ok(AgentEvent::ToolResult(ToolResult { call_id, output, is_error })) => {
                 self.update_tool_row(&call_id, "tool", cx, |tool| {
                     tool.result = Some((preview(&output), is_error));
+                    tool.awaiting_approval = false;
                 });
             }
             Ok(AgentEvent::Done { messages }) => {
@@ -301,9 +357,35 @@ impl ChatShell {
         cx.notify();
     }
 
+    /// Pauses on a tool call until the user approves or declines it on its card.
+    fn request_approval(&mut self, call: ToolCall, answer: oneshot::Sender<bool>, cx: &mut Context<Self>) {
+        self.update_tool_row(&call.id, &call.name, cx, |tool| tool.awaiting_approval = true);
+        self.approvals.insert(call.id, answer);
+        self.scroller.update(cx, |scroller, cx| scroller.scroll_to_end(cx));
+        cx.notify();
+    }
+
+    /// Answers a pending approval request from the tool card's buttons.
+    fn resolve_approval(&mut self, call_id: &str, approved: bool, cx: &mut Context<Self>) {
+        if let Some(answer) = self.approvals.remove(call_id) {
+            // The agent only stops listening if the run has already ended.
+            let _ = answer.send(approved);
+        }
+        self.update_tool_row(call_id, "tool", cx, |tool| tool.awaiting_approval = false);
+        cx.notify();
+    }
+
     /// Wraps up a finished, failed or stopped reply: saves its text and keeps
     /// the transcript consistent for the next request.
     fn end_reply(&mut self) {
+        // Anything still awaiting approval is declined by dropping its answer.
+        self.approvals.clear();
+        for row in &mut self.rows {
+            if let Row::Tool(tool) = row {
+                tool.awaiting_approval = false;
+                tool.stopped = tool.result.is_none();
+            }
+        }
         let texts: Vec<String> = self.rows[self.reply_start.min(self.rows.len())..]
             .iter()
             .filter_map(|row| match row {
@@ -341,10 +423,27 @@ impl ChatShell {
             self.push_message_row(Role::Assistant, "*No chat model is registered.*", cx);
             return;
         };
-        let mut events = Agent::new(model).tools(self.tools.clone()).run(self.transcript.clone());
+        // The agent runs off the UI thread, so it asks for approval by sending
+        // the call here along with a channel for the answer.
+        let (ask, questions) = mpsc::unbounded();
+        let agent = Agent::new(model).tools(self.tools.clone()).approver(move |call: &ToolCall| {
+            let (answer, decision) = oneshot::channel();
+            let _ = ask.unbounded_send((call.clone(), answer));
+            // A dropped answer means the reply was stopped: decline.
+            async move { decision.await.unwrap_or(false) }
+        });
+        let events = agent.run(self.transcript.clone()).map(Incoming::Event);
+        // The agent owns the only sender, so `questions` ends when its run does.
+        drop(agent);
+        let questions = questions.map(|(call, answer)| Incoming::Approval(call, answer));
+        let mut incoming = stream::select(events, questions);
         self.reply = Some(cx.spawn(async move |this, cx| {
-            while let Some(event) = events.next().await {
-                if this.update(cx, |this, cx| this.on_agent_event(event, cx)).is_err() {
+            while let Some(item) = incoming.next().await {
+                let handled = this.update(cx, |this, cx| match item {
+                    Incoming::Event(event) => this.on_agent_event(event, cx),
+                    Incoming::Approval(call, answer) => this.request_approval(call, answer, cx),
+                });
+                if handled.is_err() {
                     return;
                 }
             }
@@ -358,12 +457,21 @@ impl ChatShell {
     }
 }
 
-fn tool_card(tool: &ToolRow, cx: &App) -> Div {
+fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> Div {
     let theme = cx.theme();
     let (status, status_color) = match &tool.result {
+        None if tool.awaiting_approval => ("Needs approval", theme.foreground),
+        None if tool.stopped => ("Stopped", theme.muted_foreground),
         None => ("Running…", theme.muted_foreground),
         Some((_, false)) => ("Done", theme.muted_foreground),
         Some((_, true)) => ("Failed", theme.danger),
+    };
+    let decide = |approved: bool| {
+        let shell = shell.clone();
+        let id = tool.id.clone();
+        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+            let _ = shell.update(cx, |shell, cx| shell.resolve_approval(&id, approved, cx));
+        }
     };
     div()
         .v_flex()
@@ -387,12 +495,32 @@ fn tool_card(tool: &ToolRow, cx: &App) -> Div {
         .when_some(tool.result.clone(), |this, (output, is_error)| {
             this.child(div().when(is_error, |this| this.text_color(theme.danger)).child(output))
         })
+        .when(tool.awaiting_approval, |this| {
+            this.child(
+                div()
+                    .h_flex()
+                    .gap_2()
+                    .pt_1()
+                    .child(
+                        Button::new(SharedString::from(format!("approve-{}", tool.id)))
+                            .primary()
+                            .label("Allow")
+                            .on_click(decide(true)),
+                    )
+                    .child(
+                        Button::new(SharedString::from(format!("decline-{}", tool.id)))
+                            .label("Decline")
+                            .on_click(decide(false)),
+                    ),
+            )
+        })
 }
 
 impl Render for ChatShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.rows.clone();
         let streaming = self.is_streaming();
+        let shell = cx.entity().downgrade();
 
         let history = MessageScroller::new("forge-chat", self.scroller.clone(), move |ix, _, cx| {
             match &rows[ix] {
@@ -405,7 +533,7 @@ impl Render for ChatShell {
                 Row::Message { text, .. } => Message::new()
                     .content(MessageContent::new().child(TextView::new(text).selectable(true)))
                     .into_any_element(),
-                Row::Tool(tool) => div().px_3().py_1().child(tool_card(tool, cx)).into_any_element(),
+                Row::Tool(tool) => div().px_3().py_1().child(tool_card(tool, &shell, cx)).into_any_element(),
             }
         })
         .flex_1()
@@ -435,10 +563,42 @@ impl Render for ChatShell {
                     .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx))),
             );
 
-        div()
+        let sidebar = self.store.is_some().then(|| {
+            let current = self.conversation;
+            div()
+                .id("forge-chat-conversations")
+                .v_flex()
+                .flex_none()
+                .w(px(240.))
+                .h_full()
+                .gap_1()
+                .p_2()
+                .overflow_y_scroll()
+                .border_r_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().sidebar)
+                .children(self.conversations.iter().map(|conversation| {
+                    let id = conversation.id;
+                    div()
+                        .id(("forge-chat-conversation", id as u64))
+                        .px_2()
+                        .py_1p5()
+                        .rounded(cx.theme().radius)
+                        .text_sm()
+                        .truncate()
+                        .cursor_pointer()
+                        .when(current == Some(id), |this| this.bg(cx.theme().sidebar_accent).font_medium())
+                        .hover(|this| this.bg(cx.theme().sidebar_accent))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_conversation(id, window, cx)))
+                        .child(SharedString::from(conversation.title.clone()))
+                }))
+        });
+
+        let main = div()
             .v_flex()
-            .size_full()
-            .bg(cx.theme().background)
+            .flex_1()
+            .min_w_0()
+            .h_full()
             .child(header)
             .child(history)
             .when_some(self.storage_error.clone(), |this, error| {
@@ -453,6 +613,14 @@ impl Render for ChatShell {
                     .border_color(cx.theme().border)
                     .child(div().flex_1().child(Input::new(&self.input).disabled(streaming)))
                     .child(action),
-            )
+            );
+
+        div()
+            .h_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            .children(sidebar)
+            .child(main)
     }
 }

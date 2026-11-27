@@ -44,6 +44,27 @@ impl Plugin for Clock {
     }
 }
 
+/// Contributes a tool with a side effect, so each call asks the user first.
+struct Bell;
+
+impl Plugin for Bell {
+    fn id(&self) -> &'static str {
+        "example.bell"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        let ring = Tool::new(
+            "ring_bell",
+            "Ring the terminal bell to get the user's attention. Call this only when the user asks for it.",
+            |_: NoArgs| async {
+                print!("\x07");
+                Ok("The bell rang.".to_owned())
+            },
+        );
+        registry.tool(ring.requires_approval(true));
+    }
+}
+
 /// Opens the history database: `FORGE_CHAT_DB` if set, otherwise the user's app data folder.
 fn open_history() -> anyhow::Result<ChatStore> {
     let path = match std::env::var_os("FORGE_CHAT_DB") {
@@ -54,6 +75,6 @@ fn open_history() -> anyhow::Result<ChatStore> {
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new("Forge Chat").plugin(Models).plugin(Clock).chat_history(open_history()?).run(ChatShell::new);
+    Forge::new("Forge Chat").plugin(Models).plugin(Clock).plugin(Bell).chat_history(open_history()?).run(ChatShell::new);
     Ok(())
 }

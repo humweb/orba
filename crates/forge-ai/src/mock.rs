@@ -35,9 +35,17 @@ impl ChatModel for MockModel {
                 _ => None,
             })
             .collect();
-        let callable = request.tools.iter().find(|tool| {
+        // Prefer a tool the user named, so a demo can pick which one runs.
+        let prompt = last.map(ChatMessage::text).unwrap_or_default();
+        let needs_no_input = |tool: &&crate::ToolSpec| {
             tool.input_schema["required"].as_array().is_none_or(|required| required.is_empty())
-        });
+        };
+        let callable = request
+            .tools
+            .iter()
+            .filter(needs_no_input)
+            .find(|tool| prompt.contains(&tool.name))
+            .or_else(|| request.tools.iter().find(needs_no_input));
 
         let (text, call) = if !tool_results.is_empty() {
             (format!("The tool returned: **{}**\n\nThat came back through the agent loop.\n", tool_results.join(", ")), None)
@@ -50,7 +58,6 @@ impl ChatModel for MockModel {
             };
             (format!("Let me use `{}` for that.\n", tool.name), Some(call))
         } else {
-            let prompt = last.map(ChatMessage::text).unwrap_or_default();
             let reply = format!(
                 "You said: **{prompt}**\n\nThis reply comes from `MockModel`, so no network is involved.\n\n\
                  ```rust\nfn main() {{\n    println!(\"hello from forge\");\n}}\n```\n\n\
