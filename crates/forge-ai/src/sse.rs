@@ -1,12 +1,12 @@
 //! Server-sent events: an incremental parser and the request driver shared by
 //! the HTTP providers.
 
-use anyhow::{Context as _, anyhow, bail};
+use anyhow::{Context as _, bail};
 use futures::channel::{mpsc, oneshot};
 use futures::future::{Either, select};
 use futures::StreamExt as _;
 
-use crate::http::{Retry, retry_after};
+use crate::http::Retry;
 use crate::{Event, EventStream, runtime};
 
 /// Splits a byte stream into SSE events, yielding each event's `data` payload.
@@ -70,36 +70,7 @@ pub(crate) fn stream_sse(
     let error_tx = tx.clone();
     runtime().spawn(async move {
         let run = async move {
-            let mut attempt = 0;
-            let response = loop {
-                // A request whose body cannot be copied gets a single attempt.
-                let (this_try, more) = match request.try_clone() {
-                    Some(copy) => (copy, true),
-                    None => break request.send().await.context("request failed")?,
-                };
-                let wait = match this_try.send().await {
-                    Ok(response) if response.status().is_success() => break response,
-                    Ok(response) => {
-                        let status = response.status();
-                        let wait = more.then(|| retry.after_status(attempt, status, retry_after(&response))).flatten();
-                        match wait {
-                            Some(wait) => wait,
-                            None => {
-                                let body = response.text().await.unwrap_or_default();
-                                // 529 is Anthropic's own code, which has no standard name.
-                                let name = status.canonical_reason().unwrap_or(if status.as_u16() == 529 { "Overloaded" } else { "Error" });
-                                return Err(anyhow!("{} {name}: {}", status.as_u16(), error_message(&body)));
-                            }
-                        }
-                    }
-                    Err(error) => match retry.after_failure(attempt) {
-                        Some(wait) => wait,
-                        None => return Err(error).context("request failed"),
-                    },
-                };
-                tokio::time::sleep(wait).await;
-                attempt += 1;
-            };
+            let response = crate::http::send(request, retry).await?;
             let mut body = response.bytes_stream();
             let mut parser = SseParser::default();
             while let Some(chunk) = body.next().await {
@@ -132,14 +103,6 @@ pub(crate) fn stream_sse(
         let _ = &cancel;
     })
     .boxed()
-}
-
-/// Pulls the human-readable message out of a JSON error body, falling back to the raw text.
-fn error_message(body: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|json| json["error"]["message"].as_str().map(str::to_owned))
-        .unwrap_or_else(|| body.trim().to_owned())
 }
 
 #[cfg(test)]

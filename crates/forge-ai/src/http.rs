@@ -130,3 +130,51 @@ mod tests {
         assert!(retry.after_status(0, status(503), None).is_some());
     }
 }
+
+/// Sends `request`, trying again as `retry` allows when it fails before
+/// answering. Returns the first successful response, or an error carrying
+/// the status and the provider's own message.
+pub(crate) async fn send(request: reqwest::RequestBuilder, retry: Retry) -> anyhow::Result<reqwest::Response> {
+    use anyhow::{Context as _, anyhow};
+
+    let mut attempt = 0;
+    loop {
+        // A request whose body cannot be copied gets a single attempt.
+        let Some(this_try) = request.try_clone() else {
+            return check(request.send().await.context("request failed")?).await;
+        };
+        let wait = match this_try.send().await {
+            Ok(response) if response.status().is_success() => return Ok(response),
+            Ok(response) => match retry.after_status(attempt, response.status(), retry_after(&response)) {
+                Some(wait) => wait,
+                None => return check(response).await,
+            },
+            Err(error) => match retry.after_failure(attempt) {
+                Some(wait) => wait,
+                None => return Err(anyhow!(error)).context("request failed"),
+            },
+        };
+        tokio::time::sleep(wait).await;
+        attempt += 1;
+    }
+}
+
+/// Turns an unsuccessful response into an error.
+async fn check(response: reqwest::Response) -> anyhow::Result<reqwest::Response> {
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let body = response.text().await.unwrap_or_default();
+    // 529 is Anthropic's own code, which has no standard name.
+    let name = status.canonical_reason().unwrap_or(if status.as_u16() == 529 { "Overloaded" } else { "Error" });
+    Err(anyhow::anyhow!("{} {name}: {}", status.as_u16(), error_message(&body)))
+}
+
+/// Pulls the human-readable message out of a JSON error body, falling back to the raw text.
+fn error_message(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|json| json["error"]["message"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| body.trim().to_owned())
+}

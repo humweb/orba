@@ -165,7 +165,7 @@ impl Anthropic {
         self
     }
 
-    fn body(&self, request: &Request) -> Value {
+    pub(crate) fn body(&self, request: &Request) -> Value {
         let messages: Vec<Value> = request.messages.iter().filter_map(wire_message).collect();
         let mut body = json!({
             "model": self.model,
@@ -235,9 +235,27 @@ impl Anthropic {
         body
     }
 
-    fn betas(&self) -> Option<String> {
+    /// A request to `path` with the headers every call needs. Batches
+    /// cannot use fallbacks, so they leave that beta out.
+    pub(crate) fn request(&self, method: reqwest::Method, path: &str, streaming: bool) -> reqwest::RequestBuilder {
+        let mut http = self
+            .client
+            .request(method, format!("{}{path}", self.base_url))
+            .header("x-api-key", &self.api_key)
+            .header("anthropic-version", API_VERSION);
+        if let Some(betas) = self.betas(streaming) {
+            http = http.header("anthropic-beta", betas);
+        }
+        http
+    }
+
+    pub(crate) fn retry(&self) -> Retry {
+        self.retry
+    }
+
+    fn betas(&self, streaming: bool) -> Option<String> {
         let betas: Vec<&str> =
-            [(self.fallbacks, FALLBACK_BETA), (self.compaction, COMPACTION_BETA)].into_iter().filter(|(on, _)| *on).map(|(_, beta)| beta).collect();
+            [(self.fallbacks && streaming, FALLBACK_BETA), (self.compaction, COMPACTION_BETA)].into_iter().filter(|(on, _)| *on).map(|(_, beta)| beta).collect();
         (!betas.is_empty()).then(|| betas.join(","))
     }
 }
@@ -294,15 +312,7 @@ impl ChatModel for Anthropic {
     }
 
     fn stream(&self, request: Request) -> EventStream {
-        let mut http = self
-            .client
-            .post(format!("{}/v1/messages", self.base_url))
-            .header("x-api-key", &self.api_key)
-            .header("anthropic-version", API_VERSION)
-            .json(&self.body(&request));
-        if let Some(betas) = self.betas() {
-            http = http.header("anthropic-beta", betas);
-        }
+        let http = self.request(reqwest::Method::POST, "/v1/messages", true).json(&self.body(&request));
         let mut reply = Reply::default();
         stream_sse(http, self.retry, move |data| data.map_or_else(|| Ok(Vec::new()), |data| reply.on_event(data)))
     }

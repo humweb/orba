@@ -775,3 +775,132 @@ fn anthropic_asks_for_thinking_summaries_and_streams_them() {
     let (_, body) = parse(&requests.recv().unwrap());
     assert_eq!(body["thinking"], json!({"type": "adaptive"}));
 }
+
+fn json_reply(body: Value) -> Response {
+    Response { status: "200 OK", content_type: "application/json", body: body.to_string() }
+}
+
+fn batch_json(status: &str, processing: u64, succeeded: u64) -> Value {
+    json!({
+        "id": "msgbatch_1",
+        "type": "message_batch",
+        "processing_status": status,
+        "request_counts": {"processing": processing, "succeeded": succeeded, "errored": 1, "canceled": 0, "expired": 1},
+    })
+}
+
+#[test]
+fn a_batch_is_submitted_without_the_settings_only_live_requests_use() {
+    use forge_ai::BatchItem;
+    let (url, requests) = serve(vec![json_reply(batch_json("in_progress", 2, 0))]);
+    let claude = Anthropic::new("test-key").base_url(url).system("Summarize briefly.").eager_tool_input(true);
+    let items = vec![
+        BatchItem { id: "doc-1".into(), request: Request { tools: vec![spec("lookup")], ..Request::new(vec![ChatMessage::user("First")]) } },
+        BatchItem { id: "doc-2".into(), request: Request::new(vec![ChatMessage::user("Second")]) },
+    ];
+
+    let status = futures::executor::block_on(claude.submit_batch(items)).unwrap();
+
+    assert_eq!((status.id.as_str(), status.ended, status.processing), ("msgbatch_1", false, 2));
+    let (head, body) = parse(&requests.recv().unwrap());
+    assert!(head.starts_with("post /v1/messages/batches "), "{head}");
+    assert!(head.contains("x-api-key: test-key"));
+    assert!(!head.contains("server-side-fallback"), "batches cannot use fallbacks: {head}");
+    let sent = body["requests"].as_array().unwrap();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0]["custom_id"], "doc-1");
+    let params = &sent[0]["params"];
+    assert_eq!(params["model"], "claude-opus-5-5");
+    assert_eq!(params["messages"][0]["content"][0]["text"], "First");
+    for absent in ["stream", "fallbacks"] {
+        assert!(params.get(absent).is_none(), "{absent} must not be sent in a batch");
+    }
+    assert!(params["tools"][0].get("eager_input_streaming").is_none());
+    // The shared system prompt is still marked, so the requests share its cache.
+    assert_eq!(params["system"][0]["cache_control"], json!({"type": "ephemeral"}));
+    assert_eq!(sent[1]["params"]["system"], params["system"]);
+}
+
+#[test]
+fn batch_ids_are_checked_before_anything_is_sent() {
+    use forge_ai::BatchItem;
+    let claude = Anthropic::new("k").base_url("http://127.0.0.1:1");
+    let item = |id: &str| BatchItem { id: id.into(), request: hi() };
+    let submit = |items| futures::executor::block_on(claude.submit_batch(items)).unwrap_err().to_string();
+
+    assert_eq!(submit(vec![]), "a batch needs at least one request");
+    assert!(submit(vec![item("has space")]).contains("cannot be a batch request id"));
+    assert!(submit(vec![item(&"x".repeat(65))]).contains("cannot be a batch request id"));
+    assert_eq!(submit(vec![item("a"), item("b"), item("a")]), "the batch request id `a` is used more than once");
+}
+
+#[test]
+fn waiting_for_a_batch_polls_until_it_ends_and_reads_every_kind_of_result() {
+    use forge_ai::{BatchOutcome, BatchResult};
+    let lines = [
+        json!({"custom_id": "ok", "result": {"type": "succeeded", "message": {
+            "role": "assistant",
+            "stop_reason": "tool_use",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "sig"},
+                {"type": "text", "text": "Looking it up."},
+                {"type": "tool_use", "id": "t1", "name": "lookup", "input": {"q": "caf\u{e9}"}},
+            ],
+            "usage": {"input_tokens": 10, "output_tokens": 20, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 4},
+        }}}),
+        json!({"custom_id": "bad", "result": {"type": "errored", "error": {"type": "error", "error": {"type": "invalid_request_error", "message": "prompt is too long"}}}}),
+        json!({"custom_id": "late", "result": {"type": "expired"}}),
+        json!({"custom_id": "stopped", "result": {"type": "canceled"}}),
+        json!({"custom_id": "declined", "result": {"type": "succeeded", "message": {"stop_reason": "refusal", "content": [], "stop_details": {"explanation": "not allowed"}}}}),
+    ];
+    let results_body = lines.iter().map(Value::to_string).collect::<Vec<_>>().join("\n") + "\n";
+    let (url, requests) = serve(vec![
+        json_reply(batch_json("in_progress", 3, 0)),
+        json_reply(batch_json("ended", 0, 2)),
+        Response { status: "200 OK", content_type: "application/x-jsonl", body: results_body },
+    ]);
+    let claude = Anthropic::new("k").base_url(url);
+
+    let results = futures::executor::block_on(claude.wait_for_batch("msgbatch_1", std::time::Duration::from_millis(10))).unwrap();
+
+    let paths: Vec<String> = requests.try_iter().map(|request| request.lines().next().unwrap().to_owned()).collect();
+    assert_eq!(
+        paths,
+        ["GET /v1/messages/batches/msgbatch_1 HTTP/1.1", "GET /v1/messages/batches/msgbatch_1 HTTP/1.1", "GET /v1/messages/batches/msgbatch_1/results HTTP/1.1"]
+    );
+    assert_eq!(results.len(), 5);
+    let BatchResult { id, outcome: BatchOutcome::Succeeded { message, stop, usage } } = &results[0] else {
+        panic!("expected a success: {:?}", results[0]);
+    };
+    assert_eq!((id.as_str(), *stop), ("ok", StopReason::ToolUse));
+    assert_eq!(message.text(), "Looking it up.");
+    assert_eq!(message.tool_calls().next().unwrap().input, json!({"q": "caf\u{e9}"}));
+    // The thinking block is kept, so the conversation can be continued live.
+    assert!(matches!(&message.parts[0], Part::Opaque(block) if block["signature"] == "sig"));
+    assert_eq!(*usage, Usage { input_tokens: 10, output_tokens: 20, cache_read_tokens: 300, cache_write_tokens: 4 });
+    let rest: Vec<(&str, &BatchOutcome)> = results[1..].iter().map(|result| (result.id.as_str(), &result.outcome)).collect();
+    assert_eq!(
+        rest,
+        vec![
+            ("bad", &BatchOutcome::Failed("prompt is too long".into())),
+            ("late", &BatchOutcome::Expired),
+            ("stopped", &BatchOutcome::Canceled),
+            ("declined", &BatchOutcome::Failed("the model declined this request: not allowed".into())),
+        ]
+    );
+}
+
+#[test]
+fn a_batch_can_be_cancelled_and_failures_carry_the_providers_message() {
+    let (url, requests) = serve(vec![
+        json_reply(batch_json("canceling", 1, 1)),
+        Response { status: "404 Not Found", content_type: "application/json", body: json!({"type": "error", "error": {"type": "not_found_error", "message": "no such batch"}}).to_string() },
+    ]);
+    let claude = Anthropic::new("k").base_url(url);
+
+    let status = futures::executor::block_on(claude.cancel_batch("msgbatch_1")).unwrap();
+    assert!(!status.ended);
+    assert!(requests.recv().unwrap().starts_with("POST /v1/messages/batches/msgbatch_1/cancel "));
+    let error = futures::executor::block_on(claude.batch_status("msgbatch_404")).unwrap_err();
+    assert_eq!(error.to_string(), "404 Not Found: no such batch");
+}
