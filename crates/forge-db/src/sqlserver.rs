@@ -110,6 +110,12 @@ fn only_changes_rows(sql: &str) -> bool {
 
 /// Runs a statement, sending its values apart from it.
 async fn run(client: &mut Link, statement: &Statement) -> anyhow::Result<QueryResult> {
+    let result = run_unchecked(client, statement).await?;
+    statement.check(&result)?;
+    Ok(result)
+}
+
+async fn run_unchecked(client: &mut Link, statement: &Statement) -> anyhow::Result<QueryResult> {
     if statement.params.iter().any(|value| matches!(value, Value::Bytes(_))) {
         anyhow::bail!("binary values cannot be sent");
     }

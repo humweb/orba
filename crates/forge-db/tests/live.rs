@@ -208,6 +208,19 @@ fn check(address: &str, create: &str, table_schema: Option<&str>, kinds: [Column
     assert_eq!(kept.rows.iter().map(|row| row[0].clone()).collect::<Vec<_>>(), [Value::Int(1), Value::Int(2), Value::Int(3), Value::Int(10)]);
     assert_eq!(kept.rows[0][1], text("Caf\u{e9} \u{1F980}"));
     assert_eq!(kept.rows[2][1], text("renamed"));
+    // A statement can insist on how many rows it changes. When a row it
+    // meant to change is not there, everything grouped with it is undone.
+    let vanished = block_on(db.transaction(vec![
+        db.update_row(&things, &[("label".to_owned(), text("should not stay either"))], &[("id".to_owned(), Value::Int(1))]).unwrap().expecting(1),
+        db.update_row(&things, &[("label".to_owned(), text("nobody"))], &[("id".to_owned(), Value::Int(999))]).unwrap().expecting(1),
+    ]));
+    let error = format!("{:#}", vanished.unwrap_err());
+    assert!(error.contains("changed 0 rows where 1 was expected"), "{error}");
+    assert_eq!(run(&db, &format!("SELECT label FROM {name} WHERE id = 1")).rows[0][0], text("Caf\u{e9} \u{1F980}"));
+    // Writing a row the value it already has still counts as finding it.
+    let same = block_on(db.transaction(vec![db.update_row(&things, &[("label".to_owned(), text("renamed"))], &[("id".to_owned(), Value::Int(3))]).unwrap().expecting(1)]));
+    assert_eq!(same.unwrap_or_else(|error| panic!("{error:#}"))[0].affected, Some(1));
+
     // The connection is not left inside the failed transaction: a change
     // made now stays made.
     exec(&db, db.delete_row(&things, &[("id".to_owned(), Value::Int(10))]).unwrap());
@@ -415,4 +428,9 @@ fn sqlite_needs_no_server_and_passes_the_same_checks() {
     // The row's number is handed out when it is left out.
     exec(&db, db.insert_row(&tasks, &[("title".into(), text("first"))]).unwrap());
     assert_eq!(run(&db, "SELECT id, done, title FROM tasks").rows, [vec![Value::Int(1), Value::Int(0), text("first")]]);
+    // A rule that lists values is SQLite's way of saying a column is a choice.
+    run(&db, "CREATE TABLE picks (id INTEGER PRIMARY KEY, mood TEXT CHECK (mood IN ('sad', 'so-so', 'it''s great')))");
+    let picks = block_on(db.columns(&TableInfo { schema: None, name: "picks".into(), is_view: false })).unwrap();
+    assert_eq!(picks[1].choices, ["sad", "so-so", "it's great"]);
+    assert!(picks[0].choices.is_empty());
 }

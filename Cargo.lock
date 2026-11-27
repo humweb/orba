@@ -2986,6 +2986,7 @@ dependencies = [
  "futures",
  "gpui-kit",
  "image",
+ "jiff",
  "serde",
  "serde_json",
 ]

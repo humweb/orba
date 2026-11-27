@@ -297,6 +297,12 @@ async fn run_plain(client: &impl GenericClient, sql: &str) -> anyhow::Result<Que
 
 /// Runs a statement, sending its values apart from it.
 async fn run(client: &impl GenericClient, statement: &Statement) -> anyhow::Result<QueryResult> {
+    let result = run_unchecked(client, statement).await?;
+    statement.check(&result)?;
+    Ok(result)
+}
+
+async fn run_unchecked(client: &impl GenericClient, statement: &Statement) -> anyhow::Result<QueryResult> {
     if statement.params.is_empty() {
         return run_plain(client, &statement.sql).await;
     }

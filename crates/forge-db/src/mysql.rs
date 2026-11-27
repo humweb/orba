@@ -28,7 +28,10 @@ impl Driver for MySql {
                 .ip_or_hostname(address.host.clone())
                 .tcp_port(address.port.unwrap_or(3306))
                 .user(Some(address.user.clone()))
-                .pass(Some(address.password.clone()));
+                .pass(Some(address.password.clone()))
+                // Count the rows a change found, as the other databases do,
+                // not only those it left different.
+                .client_found_rows(true);
             if !address.database.is_empty() {
                 options = options.db_name(Some(address.database.clone()));
             }
@@ -123,6 +126,12 @@ async fn gather<P: Protocol>(mut results: mysql_async::QueryResult<'_, '_, P>) -
 /// values goes as plain text, which is the only way MySQL takes some
 /// statements.
 async fn run(connection: &mut impl Queryable, statement: &Statement) -> anyhow::Result<QueryResult> {
+    let result = run_unchecked(connection, statement).await?;
+    statement.check(&result)?;
+    Ok(result)
+}
+
+async fn run_unchecked(connection: &mut impl Queryable, statement: &Statement) -> anyhow::Result<QueryResult> {
     if statement.params.is_empty() {
         return gather(connection.query_iter(statement.sql.as_str()).await.map_err(explain)?).await;
     }

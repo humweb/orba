@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
 
-use forge::grid::{Cell, CellEdit, DataGrid, GridColumn, GridEvent, SortOrder};
+use forge::grid::{Cell, CellEdit, CellKind, DataGrid, GridColumn, GridEvent, RowChange, SortOrder};
 use forge::logs::LogView;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Bounds, Entity, Point, Render, TestAppContext, Window, WindowBounds, WindowOptions, px, size};
@@ -452,7 +452,7 @@ fn double_clicking_a_cell_edits_it_and_enter_reports_the_change(cx: &mut TestApp
     type_and(cx, window, "Ada Lovelace", "enter");
 
     assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
-    assert_eq!(*edits.borrow(), [CellEdit { row: 1, column: 1, column_key: "name".into(), text: "Ada Lovelace".into() }]);
+    assert_eq!(*edits.borrow(), [CellEdit { row: 1, column: 1, column_key: "name".into(), value: "Ada Lovelace".into() }]);
     // The grid waits to be told the change was saved.
     assert_eq!(grid.read_with(cx, |grid, cx| grid.row(1, cx).unwrap()[1].clone()), Cell::from("Ada"));
     grid.update(cx, |grid, cx| grid.set_cell(1, 1, "Ada Lovelace".into(), cx));
@@ -492,7 +492,7 @@ fn clicking_away_confirms_and_read_only_cells_cannot_be_edited(cx: &mut TestAppC
         window.click(cell(0, 1), cx);
     });
     cx.run_until_parked();
-    assert_eq!(*edits.borrow(), [CellEdit { row: 2, column: 2, column_key: "age".into(), text: "55".into() }]);
+    assert_eq!(*edits.borrow(), [CellEdit { row: 2, column: 2, column_key: "age".into(), value: 55.into() }]);
 
     // The id column was marked read-only: it has nothing to double-click,
     // and asking for it in code does nothing either.
@@ -520,11 +520,10 @@ fn an_edit_names_the_row_as_given_whatever_the_sort_or_search(cx: &mut TestAppCo
     // Ada is first on screen but was given second.
     in_window(cx, window, |window, cx| window.double_click(cell(1, 2), cx));
     type_and(cx, window, "90", "enter");
-    assert_eq!(edits.borrow()[0], CellEdit { row: 1, column: 2, column_key: "age".into(), text: "90".into() });
+    assert_eq!(edits.borrow()[0], CellEdit { row: 1, column: 2, column_key: "age".into(), value: 90.into() });
 
     // Once saved, the row takes its new place in the sort and stays chosen.
-    let value = edits.borrow()[0].value(&Cell::Int(36));
-    assert_eq!(value, Cell::Int(90));
+    let value = edits.borrow()[0].value.clone();
     grid.update(cx, |grid, cx| {
         grid.select(1, cx);
         grid.set_cell(1, 2, value, cx);
@@ -540,23 +539,541 @@ fn an_edit_names_the_row_as_given_whatever_the_sort_or_search(cx: &mut TestAppCo
 
 #[test]
 fn what_was_typed_becomes_the_kind_of_value_the_cell_held() {
-    let typed = |text: &str| CellEdit { row: 0, column: 0, column_key: "c".into(), text: text.into() };
+    let typed = |text: &str, before: Cell| CellKind::Auto.read(text, &before).unwrap();
     // A number stays a number, whole or not.
-    assert_eq!(typed("42").value(&Cell::Int(1)), Cell::Int(42));
-    assert_eq!(typed(" 19.5 ").value(&Cell::Float(1.0)), Cell::Float(19.5));
-    assert_eq!(typed("7").value(&Cell::Float(1.0)), Cell::Int(7));
+    assert_eq!(typed("42", Cell::Int(1)), Cell::Int(42));
+    assert_eq!(typed(" 19.5 ", Cell::Float(1.0)), Cell::Float(19.5));
+    assert_eq!(typed("7", Cell::Float(1.0)), Cell::Int(7));
     // Text stays text, even when it looks like something else, and keeps its spaces.
-    assert_eq!(typed("42").value(&Cell::from("x")), Cell::from("42"));
-    assert_eq!(typed(" ").value(&Cell::from("x")), Cell::from(" "));
-    assert_eq!(typed("").value(&Cell::from("x")), Cell::from(""));
-    assert_eq!(typed("TRUE").value(&Cell::Bool(false)), Cell::Bool(true));
-    assert_eq!(typed("0").value(&Cell::Bool(true)), Cell::Bool(false));
+    assert_eq!(typed("42", Cell::from("x")), Cell::from("42"));
+    assert_eq!(typed(" ", Cell::from("x")), Cell::from(" "));
+    assert_eq!(typed("", Cell::from("x")), Cell::from(""));
+    assert_eq!(typed("TRUE", Cell::Bool(false)), Cell::Bool(true));
+    assert_eq!(typed("0", Cell::Bool(true)), Cell::Bool(false));
     // Emptying a cell that held a number, or typing NULL, means no value.
-    assert_eq!(typed("").value(&Cell::Int(1)), Cell::Null);
-    assert_eq!(typed("null").value(&Cell::Bool(true)), Cell::Null);
+    assert_eq!(typed("", Cell::Int(1)), Cell::Null);
+    assert_eq!(typed("null", Cell::Bool(true)), Cell::Null);
     // A cell with no value takes a number if one is typed, text otherwise.
-    assert_eq!(typed("3").value(&Cell::Null), Cell::Int(3));
-    assert_eq!(typed("soon").value(&Cell::Null), Cell::from("soon"));
+    assert_eq!(typed("3", Cell::Null), Cell::Int(3));
+    assert_eq!(typed("soon", Cell::Null), Cell::from("soon"));
     // Something that is not a number, typed where a number was, is kept as typed for the app to refuse.
-    assert_eq!(typed("abc").value(&Cell::Int(1)), Cell::from("abc"));
+    assert_eq!(typed("abc", Cell::Int(1)), Cell::from("abc"));
+}
+
+#[test]
+fn a_column_that_says_what_it_holds_reads_only_that() {
+    let read = |kind: CellKind, text: &str| kind.read(text, &Cell::Null);
+    assert_eq!(read(CellKind::Text, "42"), Some(Cell::from("42")));
+    assert_eq!(read(CellKind::Text, ""), Some(Cell::from("")));
+    assert_eq!(read(CellKind::Integer, " 42 "), Some(Cell::Int(42)));
+    assert_eq!(read(CellKind::Integer, "4.2"), None);
+    assert_eq!(read(CellKind::Integer, "-"), None);
+    // Longer than the machine's own whole numbers: kept as written.
+    assert_eq!(read(CellKind::Integer, "123456789012345678901234567890"), Some(Cell::from("123456789012345678901234567890")));
+    assert_eq!(read(CellKind::Decimal, "19.99"), Some(Cell::Float(19.99)));
+    assert_eq!(read(CellKind::Decimal, "7"), Some(Cell::Int(7)));
+    // More digits than a float keeps: kept as written, not rounded.
+    assert_eq!(read(CellKind::Decimal, "0.1234567890123456789"), Some(Cell::from("0.1234567890123456789")));
+    assert_eq!(read(CellKind::Decimal, "1.2.3"), None);
+    assert_eq!(read(CellKind::Bool, "yes"), Some(Cell::Bool(true)));
+    assert_eq!(read(CellKind::Bool, "maybe"), None);
+    assert_eq!(read(CellKind::Date, "2024-02-29"), Some(Cell::from("2024-02-29")));
+    // Not a day that exists.
+    assert_eq!(read(CellKind::Date, "2026-02-30"), None);
+    assert_eq!(read(CellKind::Date, "tomorrow"), None);
+    assert_eq!(read(CellKind::Time, "14:30:00"), Some(Cell::from("14:30:00")));
+    assert_eq!(read(CellKind::Time, "25:00:00"), None);
+    assert_eq!(read(CellKind::DateTime, "2026-11-27 14:30:00"), Some(Cell::from("2026-11-27 14:30:00")));
+    assert_eq!(read(CellKind::DateTime, "2026-11-27 14:30:00.25+00"), Some(Cell::from("2026-11-27 14:30:00.25+00")));
+    assert_eq!(read(CellKind::DateTime, "2026-13-01 00:00:00"), None);
+    // Nothing typed is no value, for everything but text.
+    for kind in [CellKind::Integer, CellKind::Decimal, CellKind::Bool, CellKind::Date, CellKind::Time, CellKind::DateTime] {
+        assert_eq!(read(kind, "  "), Some(Cell::Null));
+    }
+}
+
+/// A grid of orders with a column of every kind, and the edits it reports.
+fn orders(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<DataGrid>, Rc<RefCell<Vec<CellEdit>>>) {
+    let (window, grid) = open(cx, DataGrid::new);
+    let columns = vec![
+        GridColumn::new("id", "ID").read_only().generated(),
+        GridColumn::new("qty", "Qty").kind(CellKind::Integer),
+        GridColumn::new("price", "Price").kind(CellKind::Decimal),
+        GridColumn::new("paid", "Paid").kind(CellKind::Bool).nullable(),
+        GridColumn::new("status", "Status").kind(CellKind::Choice(vec!["new".into(), "packed".into(), "sent".into()])).nullable(),
+        GridColumn::new("due", "Due").kind(CellKind::Date),
+        GridColumn::new("seen", "Seen").kind(CellKind::DateTime),
+        GridColumn::new("at", "At").kind(CellKind::Time),
+        GridColumn::new("note", "Note").kind(CellKind::Text).nullable(),
+    ];
+    let rows = vec![
+        vec![1.into(), 2.into(), 9.5.into(), Cell::Null, "new".into(), "2026-11-10".into(), "2026-11-10 08:15:00".into(), "09:30:00".into(), "fragile".into()],
+        vec![2.into(), 1.into(), 20.into(), true.into(), "sent".into(), Cell::Null, Cell::Null, Cell::Null, Cell::Null],
+        vec![3.into(), 7.into(), 3.25.into(), false.into(), "packed".into(), "2026-12-01".into(), Cell::Null, "23:59:59".into(), "".into()],
+    ];
+    grid.update(cx, |grid, cx| {
+        grid.set_data(columns, rows, cx);
+        grid.set_editable(true, cx);
+    });
+    let edits = Rc::new(RefCell::new(Vec::new()));
+    let seen = edits.clone();
+    cx.update(|cx| {
+        cx.subscribe(&grid, move |_, event: &GridEvent, _| {
+            if let GridEvent::CellEdited(edit) = event {
+                seen.borrow_mut().push(edit.clone());
+            }
+        })
+        .detach()
+    });
+    (window, grid, edits)
+}
+
+/// Clicks the one element with this label.
+fn click_label(window: &mut Window, label: &str, cx: &mut App) {
+    let id = window.find_by_label(label).path().last().expect("an element with an id").clone();
+    window.click(id, cx);
+}
+
+/// The value of the latest edit, which is then forgotten.
+fn latest(edits: &Rc<RefCell<Vec<CellEdit>>>) -> Option<(usize, usize, Cell)> {
+    let edit = edits.borrow_mut().pop()?;
+    assert!(edits.borrow().is_empty(), "more than one edit: {:?}", edits.borrow());
+    Some((edit.row, edit.column, edit.value))
+}
+
+#[gpui_kit::test]
+fn number_cells_take_only_numbers(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 1), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.input("1", cx);
+        // Neither a letter nor a point belongs in a whole number.
+        window.input("x", cx);
+        window.input(".", cx);
+        window.input("2", cx);
+        assert_eq!(window.find("forge-grid-edit").value(), Some("12"));
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 1, Cell::Int(12))));
+
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 2), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        for key in ["-", "7", ".", "2", ".", "5", "e"] {
+            window.input(key, cx);
+        }
+        // One point, and no letters.
+        assert_eq!(window.find("forge-grid-edit").value(), Some("-7.25"));
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 2, Cell::Float(-7.25))));
+
+    // Emptied, a number is no value.
+    in_window(cx, window, |window, cx| window.double_click(cell(2, 1), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((2, 1, Cell::Null)));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+}
+
+#[gpui_kit::test]
+fn a_true_or_false_cell_is_a_checkbox_that_one_click_changes(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+    let check = |row: usize| ("forge-grid-check", row * 4096 + 3);
+    let click = |cx: &mut TestAppContext, row: usize| {
+        in_window(cx, window, |window, cx| window.click(check(row), cx));
+        cx.run_until_parked();
+    };
+    // There is no text to double-click in that column.
+    assert!(in_window(cx, window, |window, _| window.find_all(cell(0, 3)).is_empty()));
+
+    // No value becomes true, true becomes false, and false, where no value
+    // is allowed, becomes no value again.
+    click(cx, 0);
+    assert_eq!(latest(&edits), Some((0, 3, Cell::Bool(true))));
+    click(cx, 1);
+    assert_eq!(latest(&edits), Some((1, 3, Cell::Bool(false))));
+    click(cx, 2);
+    assert_eq!(latest(&edits), Some((2, 3, Cell::Null)));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // Where true and false are kept as 1 and 0, they stay so.
+    grid.update(cx, |grid, cx| grid.set_cell(1, 3, Cell::Int(1), cx));
+    click(cx, 1);
+    assert_eq!(latest(&edits), Some((1, 3, Cell::Int(0))));
+}
+
+#[gpui_kit::test]
+fn a_choice_cell_opens_a_list_to_pick_from(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+    let choice = |index: usize| ("forge-grid-choice", index);
+
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 4), cx));
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    // The choices, then no value, since the column allows it.
+    let labels: Vec<String> = in_window(cx, window, |window, _| (0..4).map(|index| window.find(choice(index)).label().unwrap().to_string()).collect());
+    assert_eq!(labels, ["new", "packed", "sent", "NULL"]);
+    in_window(cx, window, |window, cx| window.click(choice(2), cx));
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 4, Cell::from("sent"))));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // By keyboard: the list opens on what the cell holds, the arrows move, Enter takes.
+    in_window(cx, window, |window, cx| window.double_click(cell(2, 4), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("down", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((2, 4, Cell::Null)));
+    in_window(cx, window, |window, cx| window.double_click(cell(2, 4), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((2, 4, Cell::from("new"))));
+    // The arrow keys moved through the list, not through the rows.
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(2));
+
+    // Picking what is already there, Escape, and a click elsewhere all change nothing.
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 4), cx));
+    in_window(cx, window, |window, cx| window.click(choice(2), cx));
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 4), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("up", cx);
+        window.press("escape", cx);
+    });
+    cx.run_until_parked();
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 4), cx));
+    in_window(cx, window, |window, cx| window.click(cell(0, 1), cx));
+    cx.run_until_parked();
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    assert_eq!(latest(&edits), None);
+}
+
+#[gpui_kit::test]
+fn a_date_cell_is_typed_or_picked_from_a_calendar(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+
+    // Typed.
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 5), cx));
+    in_window(cx, window, |window, _| assert_eq!(window.find("forge-grid-edit").value(), Some("2026-11-10")));
+    type_and(cx, window, "2026-11-25", "enter");
+    assert_eq!(latest(&edits), Some((0, 5, Cell::from("2026-11-25"))));
+
+    // A day that does not exist is not taken.
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 5), cx));
+    type_and(cx, window, "2026-02-30", "enter");
+    assert_eq!(latest(&edits), None);
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // Picked: the calendar opens on the month of the date in the cell.
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 5), cx));
+    in_window(cx, window, |window, cx| click_label(window, "2026-11-15", cx));
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 5, Cell::from("2026-11-15"))));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // Escape gives up, wherever the focus is; a click elsewhere keeps what was typed.
+    in_window(cx, window, |window, cx| window.double_click(cell(2, 5), cx));
+    type_and(cx, window, "2027-01-01", "escape");
+    assert_eq!(latest(&edits), None);
+    in_window(cx, window, |window, cx| window.double_click(cell(2, 5), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.input("2027-01-02", cx);
+        window.click(cell(0, 1), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((2, 5, Cell::from("2027-01-02"))));
+
+    // Emptied, it is no value.
+    in_window(cx, window, |window, cx| window.double_click(cell(2, 5), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((2, 5, Cell::Null)));
+}
+
+#[gpui_kit::test]
+fn a_date_and_time_cell_keeps_its_time_when_a_day_is_picked(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 6), cx));
+    in_window(cx, window, |window, cx| click_label(window, "2026-11-20", cx));
+    cx.run_until_parked();
+    // The day changed, the time did not, and the edit waits for Enter.
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    in_window(cx, window, |window, _| assert_eq!(window.find("forge-grid-edit").value(), Some("2026-11-20 08:15:00")));
+    in_window(cx, window, |window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 6, Cell::from("2026-11-20 08:15:00"))));
+
+    // With no time to keep, the day starts at midnight.
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 6), cx));
+    type_and(cx, window, "2026-12-24 18:00:00", "enter");
+    assert_eq!(latest(&edits), Some((1, 6, Cell::from("2026-12-24 18:00:00"))));
+}
+
+#[gpui_kit::test]
+fn a_time_cell_steps_hours_minutes_and_seconds(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 7), cx));
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    in_window(cx, window, |window, cx| {
+        // The hour goes up one; then across to the minutes, which go down one.
+        window.press("up", cx);
+        window.press("right", cx);
+        window.press("down", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 7, Cell::from("10:29:00"))));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // Opened and left alone, a cell with no time stays without one.
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 7), cx));
+    in_window(cx, window, |window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), None);
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 7), cx));
+    in_window(cx, window, |window, cx| window.press("escape", cx));
+    cx.run_until_parked();
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    assert_eq!(latest(&edits), None);
+}
+
+#[gpui_kit::test]
+fn text_that_may_be_empty_or_missing_can_be_set_to_either(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+
+    // Emptied, text is empty text, which is not the same as no value.
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 8), cx));
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.press("backspace", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 8, Cell::from(""))));
+
+    // The button in the editor says no value.
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 8), cx));
+    in_window(cx, window, |window, cx| window.click("forge-grid-null", cx));
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 8, Cell::Null)));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // A number that looks like one is still text in a text column.
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 8), cx));
+    type_and(cx, window, "42", "enter");
+    assert_eq!(latest(&edits), Some((1, 8, Cell::from("42"))));
+    // Columns that cannot be empty of value offer no such button.
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 1), cx));
+    assert!(in_window(cx, window, |window, _| window.find_all("forge-grid-null").is_empty()));
+}
+
+/// An editable grid of orders that keeps its changes, and how many times it said they changed.
+fn kept(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<DataGrid>, Rc<RefCell<usize>>) {
+    let (window, grid, _) = orders(cx);
+    grid.update(cx, |grid, cx| grid.track_changes(true, cx));
+    let said = Rc::new(RefCell::new(0));
+    let count = said.clone();
+    cx.update(|cx| {
+        cx.subscribe(&grid, move |_, event: &GridEvent, _| match event {
+            GridEvent::Changed => *count.borrow_mut() += 1,
+            GridEvent::CellEdited(edit) => panic!("a grid keeping its changes announced one: {edit:?}"),
+            _ => {}
+        })
+        .detach()
+    });
+    (window, grid, said)
+}
+
+fn changes(cx: &mut TestAppContext, grid: &Entity<DataGrid>) -> Vec<RowChange> {
+    grid.read_with(cx, |grid, cx| grid.changes(cx))
+}
+
+fn value(cx: &mut TestAppContext, grid: &Entity<DataGrid>, row: usize, column: usize) -> Cell {
+    grid.read_with(cx, |grid, cx| grid.row(row, cx).unwrap()[column].clone())
+}
+
+#[gpui_kit::test]
+fn a_grid_keeping_changes_shows_edits_at_once_and_can_undo_them(cx: &mut TestAppContext) {
+    let (window, grid, said) = kept(cx);
+    assert!(changes(cx, &grid).is_empty());
+    assert!(!grid.read_with(cx, |grid, cx| grid.can_undo(cx) || grid.can_redo(cx)));
+
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 1), cx));
+    type_and(cx, window, "5", "enter");
+    in_window(cx, window, |window, cx| window.double_click(cell(0, 8), cx));
+    type_and(cx, window, "handle with care", "enter");
+    in_window(cx, window, |window, cx| window.click(("forge-grid-check", 2usize * 4096 + 3), cx));
+    cx.run_until_parked();
+
+    // The grid shows the new values without being told to.
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(5));
+    in_window(cx, window, |window, _| assert_eq!(window.find(cell(0, 8)).label(), Some("handle with care")));
+    assert_eq!(*said.borrow(), 3);
+    let original = vec![1.into(), 2.into(), 9.5.into(), Cell::Null, "new".into(), "2026-11-10".into(), "2026-11-10 08:15:00".into(), "09:30:00".into(), "fragile".into()];
+    assert_eq!(
+        changes(cx, &grid),
+        [
+            // Both edits to the first row are one change to it, found by what it was.
+            RowChange::Update { row: 0, before: original.clone(), cells: vec![(1, Cell::Int(5)), (8, "handle with care".into())] },
+            RowChange::Update { row: 2, before: vec![3.into(), 7.into(), 3.25.into(), false.into(), "packed".into(), "2026-12-01".into(), Cell::Null, "23:59:59".into(), "".into()], cells: vec![(3, Cell::Null)] },
+        ]
+    );
+
+    // Undo takes them back latest first; redo brings them back.
+    assert!(grid.update(cx, |grid, cx| grid.undo(cx)));
+    assert_eq!(value(cx, &grid, 2, 3), Cell::Bool(false));
+    assert!(grid.update(cx, |grid, cx| grid.undo(cx)));
+    assert_eq!(value(cx, &grid, 0, 8), Cell::from("fragile"));
+    assert_eq!(changes(cx, &grid), [RowChange::Update { row: 0, before: original.clone(), cells: vec![(1, Cell::Int(5))] }]);
+    assert!(grid.update(cx, |grid, cx| grid.redo(cx)));
+    assert_eq!(value(cx, &grid, 0, 8), Cell::from("handle with care"));
+    assert!(grid.read_with(cx, |grid, cx| grid.can_undo(cx) && grid.can_redo(cx)));
+    // A new edit ends what could be redone.
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 1), cx));
+    type_and(cx, window, "4", "enter");
+    assert!(!grid.read_with(cx, |grid, cx| grid.can_redo(cx)));
+    assert!(!grid.update(cx, |grid, cx| grid.redo(cx)));
+
+    // Typing a cell back to what it was is no change, with nothing undone.
+    in_window(cx, window, |window, cx| window.double_click(cell(1, 1), cx));
+    type_and(cx, window, "1", "enter");
+    assert_eq!(changes(cx, &grid).len(), 1);
+    // Everything undone, nothing is left.
+    while grid.update(cx, |grid, cx| grid.undo(cx)) {}
+    assert!(changes(cx, &grid).is_empty());
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row(0, cx).unwrap()), original);
+}
+
+#[gpui_kit::test]
+fn rows_can_be_added_duplicated_and_removed_and_all_of_it_undone(cx: &mut TestAppContext) {
+    let (window, grid, said) = kept(cx);
+
+    // A new row goes at the bottom, chosen, and can be filled in.
+    let added = grid.update(cx, |grid, cx| grid.add_row(Vec::new(), cx)).unwrap();
+    assert_eq!(added, 3);
+    assert_eq!(grid.read_with(cx, |grid, cx| (grid.row_count(cx), grid.shown_rows(cx), grid.selected(cx))), (4, vec![0, 1, 2, 3], Some(3)));
+    in_window(cx, window, |window, cx| window.double_click(cell(3, 1), cx));
+    type_and(cx, window, "9", "enter");
+    // A copy takes everything but what is filled in for it.
+    let copy = grid.update(cx, |grid, cx| grid.duplicate_row(0, cx)).unwrap();
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row(copy, cx).unwrap()[..3].to_vec()), [Cell::Null, 2.into(), 9.5.into()]);
+    grid.update(cx, |grid, cx| grid.delete_row(1, cx));
+    assert!(grid.read_with(cx, |grid, cx| grid.is_deleted(1, cx)));
+    // A row to be removed stays in view until that is final, and cannot be edited.
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_rows(cx)), [0, 1, 2, 3, 4]);
+    assert!(in_window(cx, window, |window, _| window.find_all(cell(1, 1)).is_empty()));
+    assert_eq!(*said.borrow(), 4);
+
+    let all = changes(cx, &grid);
+    // Removals first, then additions.
+    assert!(matches!(&all[0], RowChange::Delete { row: 1, before } if before[0] == Cell::Int(2)));
+    assert!(matches!(&all[1], RowChange::Insert { row: 3, cells } if cells[1] == Cell::Int(9) && cells[0] == Cell::Null));
+    assert!(matches!(&all[2], RowChange::Insert { row: 4, cells } if cells[8] == Cell::from("fragile")));
+    assert_eq!(all.len(), 3);
+
+    // A search or a sort does not hide what was added.
+    grid.update(cx, |grid, cx| grid.set_filter("packed", cx));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_rows(cx)), [2, 3, 4]);
+    grid.update(cx, |grid, cx| {
+        grid.set_filter("", cx);
+        grid.sort_by(Some((1, SortOrder::Descending)), cx);
+    });
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_rows(cx)), [2, 0, 1, 3, 4]);
+    grid.update(cx, |grid, cx| grid.sort_by(None, cx));
+
+    // Removing a row that was only just added simply takes it away again.
+    grid.update(cx, |grid, cx| grid.delete_row(copy, cx));
+    assert_eq!(grid.read_with(cx, |grid, cx| (grid.row_count(cx), grid.shown_rows(cx))), (4, vec![0, 1, 2, 3]));
+    assert_eq!(changes(cx, &grid).len(), 2);
+
+    // Undo walks all of it back: the copy returns, the removal is lifted,
+    // the copy and the new row go.
+    grid.update(cx, |grid, cx| grid.undo(cx));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_rows(cx)), [0, 1, 2, 3, 4]);
+    grid.update(cx, |grid, cx| grid.undo(cx));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_deleted(1, cx)));
+    for _ in 0..3 {
+        grid.update(cx, |grid, cx| grid.undo(cx));
+    }
+    assert_eq!(grid.read_with(cx, |grid, cx| (grid.row_count(cx), grid.shown_rows(cx))), (3, vec![0, 1, 2]));
+    assert!(changes(cx, &grid).is_empty());
+    assert!(!grid.update(cx, |grid, cx| grid.undo(cx)));
+    // And redo walks it forward again.
+    while grid.update(cx, |grid, cx| grid.redo(cx)) {}
+    assert_eq!(changes(cx, &grid).len(), 2);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row(3, cx).unwrap()[1].clone()), Cell::Int(9));
+}
+
+#[gpui_kit::test]
+fn kept_changes_are_made_final_or_thrown_away(cx: &mut TestAppContext) {
+    let (window, grid, _) = kept(cx);
+    let change = |cx: &mut TestAppContext| {
+        in_window(cx, window, |window, cx| window.double_click(cell(0, 1), cx));
+        type_and(cx, window, "50", "enter");
+        grid.update(cx, |grid, cx| {
+            grid.add_row(vec![Cell::Null, 8.into()], cx);
+            grid.delete_row(1, cx);
+        });
+    };
+
+    change(cx);
+    grid.update(cx, |grid, cx| grid.discard_changes(cx));
+    // As given: the edit is gone, the removed row is back, the added one is not.
+    assert_eq!(grid.read_with(cx, |grid, cx| (grid.row_count(cx), grid.shown_rows(cx))), (3, vec![0, 1, 2]));
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(2));
+    assert!(changes(cx, &grid).is_empty() && !grid.read_with(cx, |grid, cx| grid.can_undo(cx)));
+
+    change(cx);
+    grid.update(cx, |grid, cx| grid.accept_changes(cx));
+    // As changed: the edit stays, the removed row is gone, the added one is an ordinary row.
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row_count(cx)), 3);
+    let ids: Vec<Cell> = grid.read_with(cx, |grid, cx| (0..3).map(|row| grid.row(row, cx).unwrap()[0].clone()).collect());
+    assert_eq!(ids, [Cell::Int(1), Cell::Int(3), Cell::Null]);
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(50));
+    assert!(changes(cx, &grid).is_empty() && !grid.read_with(cx, |grid, cx| grid.can_undo(cx)));
+
+    // New data starts clean, and a grid that is not keeping changes adds nothing.
+    change(cx);
+    grid.update(cx, |grid, cx| grid.set_rows(vec![vec![9.into(), 1.into()]], cx));
+    assert!(changes(cx, &grid).is_empty());
+    grid.update(cx, |grid, cx| grid.track_changes(false, cx));
+    assert_eq!(grid.update(cx, |grid, cx| grid.add_row(Vec::new(), cx)), None);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row_count(cx)), 1);
+}
+
+#[gpui_kit::test]
+fn a_row_s_menu_duplicates_and_removes_it(cx: &mut TestAppContext) {
+    let (window, grid, _) = kept(cx);
+    in_window(cx, window, |window, cx| window.right_click(cell(2, 1), cx));
+    in_window(cx, window, |window, cx| click_label(window, "Duplicate row", cx));
+    cx.run_until_parked();
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row_count(cx)), 4);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row(3, cx).unwrap()[1].clone()), Cell::Int(7));
+
+    in_window(cx, window, |window, cx| window.right_click(cell(0, 1), cx));
+    in_window(cx, window, |window, cx| click_label(window, "Delete row", cx));
+    cx.run_until_parked();
+    assert!(grid.read_with(cx, |grid, cx| grid.is_deleted(0, cx)));
+    assert_eq!(changes(cx, &grid).len(), 2);
 }

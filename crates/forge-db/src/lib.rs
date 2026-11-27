@@ -131,11 +131,35 @@ impl<T: Into<Value>> From<Option<T>> for Value {
 pub struct Statement {
     pub sql: String,
     pub params: Vec<Value>,
+    /// How many rows the statement must change, if that matters. See
+    /// [`expecting`](Self::expecting).
+    pub expected: Option<u64>,
 }
 
 impl Statement {
     pub fn new(sql: impl Into<String>) -> Self {
-        Self { sql: sql.into(), params: Vec::new() }
+        Self { sql: sql.into(), params: Vec::new(), expected: None }
+    }
+
+    /// Makes the statement fail unless it changes exactly this many rows.
+    /// In a [transaction](Connection::transaction) that undoes everything,
+    /// which is how to save a change to a row only if the row is still
+    /// there. Run on its own, a statement that changed the wrong number
+    /// of rows has already changed them, and the error only says so.
+    pub fn expecting(mut self, rows: u64) -> Self {
+        self.expected = Some(rows);
+        self
+    }
+
+    /// Checks a result against what was expected. For drivers to call.
+    pub fn check(&self, result: &QueryResult) -> anyhow::Result<()> {
+        match (self.expected, result.affected) {
+            (Some(expected), Some(changed)) if changed != expected => {
+                bail!("the statement changed {changed} rows where {expected} was expected; a row may have been changed or removed by someone else")
+            }
+            (Some(_), None) => bail!("the statement was expected to change rows, but the database gave no count"),
+            _ => Ok(()),
+        }
     }
 
     /// Supplies the value for the next `?`.
@@ -390,6 +414,7 @@ pub trait Connection: Send + Sync + 'static {
         Ok(Statement {
             sql: format!("INSERT INTO {} ({}) VALUES ({marks})", self.table_name(table), names.join(", ")),
             params: values.iter().map(|(_, value)| value.clone()).collect(),
+            expected: None,
         })
     }
 
@@ -405,13 +430,13 @@ pub trait Connection: Send + Sync + 'static {
         let sets: Vec<String> = changes.iter().map(|(name, _)| format!("{} = ?", self.quote(name))).collect();
         let mut params: Vec<Value> = changes.iter().map(|(_, value)| value.clone()).collect();
         params.extend(key_values);
-        Ok(Statement { sql: format!("UPDATE {} SET {} WHERE {condition}", self.table_name(table), sets.join(", ")), params })
+        Ok(Statement { sql: format!("UPDATE {} SET {} WHERE {condition}", self.table_name(table), sets.join(", ")), params, expected: None })
     }
 
     /// A statement that removes the one row identified by `key`.
     fn delete_row(&self, table: &TableInfo, key: &[(String, Value)]) -> anyhow::Result<Statement> {
         let (condition, params) = self.row_condition(table, key)?;
-        Ok(Statement { sql: format!("DELETE FROM {} WHERE {condition}", self.table_name(table)), params })
+        Ok(Statement { sql: format!("DELETE FROM {} WHERE {condition}", self.table_name(table)), params, expected: None })
     }
 
     /// The part of a statement that picks out one row by its key.
@@ -600,7 +625,7 @@ impl Address {
 
 /// Reads a number the database sent as text, keeping it as text if a float
 /// could not hold it exactly.
-pub(crate) fn number(text: &str) -> Value {
+pub fn number(text: &str) -> Value {
     if let Ok(whole) = text.parse::<i64>() {
         return Value::Int(whole);
     }
