@@ -72,6 +72,7 @@ fn open(cx: &mut TestAppContext) -> Fixture {
             cx.new(|cx| {
                 AppShell::new("Studio", window, cx)
                     .page("inbox", "Inbox", page("inbox"))
+                    .icon(forge::icons::Lucide::Inbox)
                     .page_in("Library", "notes", "Notes", page("notes"))
                     .page_in("Library", "files", "Files", page("files"))
                     .with_settings()

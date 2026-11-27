@@ -283,6 +283,9 @@ fn the_choice_and_the_appearance_are_there_the_next_time_the_app_opens(cx: &mut 
     fixture.click(cx, "forge-settings-save");
     fixture.click(cx, "forge-settings-dark");
     assert_eq!(fixture.settings.get::<String>(THEME_SETTING).unwrap().as_deref(), Some("dark"));
+    // Leave the shared theme as other tests expect to find it.
+    fixture.click(cx, "forge-settings-light");
+    fixture.settings.set(THEME_SETTING, &"dark").unwrap();
 
     // A second launch over the same stores, before anything is clicked.
     let reopened = open(cx, fixture.settings.clone(), fixture.secrets.clone());
@@ -335,4 +338,76 @@ fn a_plugin_can_add_a_provider_that_then_works_like_the_built_in_ones(cx: &mut T
     assert!(request.starts_with("post /v1/chat/completions "), "{request}");
     assert!(request.contains("authorization: bearer xai-key-1"));
     assert!(request.contains("\"model\":\"grok-test\""));
+}
+
+const BRAND_THEMES: &str = r##"{
+  "name": "Acme",
+  "themes": [
+    {"name": "Acme Dark", "mode": "dark", "radius": 2, "colors": {"background": "#0b1020", "primary.background": "#7c3aed"}},
+    {"name": "Acme Paper", "mode": "light", "colors": {"background": "#fdf6e3"}}
+  ]
+}"##;
+
+#[gpui_kit::test]
+fn the_app_can_be_light_dark_or_follow_the_system_and_remembers_which(cx: &mut TestAppContext) {
+    use forge::theme::{self, Appearance};
+    let fixture = fresh(cx);
+    // Until the user chooses, the app follows the system.
+    fixture.page.read_with(cx, |_, cx| assert_eq!(theme::appearance(cx), Appearance::System));
+
+    fixture.click(cx, "forge-settings-dark");
+    fixture.page.read_with(cx, |_, cx| {
+        assert_eq!(theme::appearance(cx), Appearance::Dark);
+        assert!(gpui_kit::component::Theme::global(cx).is_dark());
+    });
+    assert_eq!(fixture.settings.get::<Appearance>(THEME_SETTING).unwrap(), Some(Appearance::Dark));
+
+    fixture.click(cx, "forge-settings-light");
+    fixture.page.read_with(cx, |_, cx| assert!(!gpui_kit::component::Theme::global(cx).is_dark()));
+
+    fixture.click(cx, "forge-settings-system");
+    assert_eq!(fixture.settings.get::<Appearance>(THEME_SETTING).unwrap(), Some(Appearance::System));
+}
+
+#[gpui_kit::test]
+fn an_apps_own_themes_can_be_chosen_one_for_light_and_one_for_dark(cx: &mut TestAppContext) {
+    use forge::theme::{self, Appearance};
+    use gpui_kit::component::{ActiveTheme as _, Theme};
+    let fixture = fresh(cx);
+    // With only the built-in pair there is nothing to choose between.
+    assert!(fixture.in_window(cx, |window, _| window.find_all("forge-settings-theme-Default Dark").is_empty()));
+
+    let added = cx.update(|cx| theme::register(BRAND_THEMES, cx)).unwrap();
+    assert_eq!(added, ["Acme Dark", "Acme Paper"]);
+    // Registering the same themes again adds nothing.
+    assert!(cx.update(|cx| theme::register(BRAND_THEMES, cx)).unwrap().is_empty());
+    assert!(cx.update(|cx| theme::register("not json", cx)).is_err());
+    cx.run_until_parked();
+
+    fixture.click(cx, "forge-settings-dark");
+    let default_background = fixture.page.read_with(cx, |_, cx| cx.theme().background);
+    fixture.click(cx, "forge-settings-theme-Acme Dark");
+
+    fixture.page.read_with(cx, |_, cx| {
+        assert_eq!(cx.theme().theme_name().as_ref(), "Acme Dark");
+        assert_ne!(cx.theme().background, default_background);
+        assert_eq!(cx.theme().radius, gpui_kit::px(2.));
+        assert_eq!(theme::selected(true, cx), "Acme Dark");
+        // The light look is untouched.
+        assert_eq!(theme::selected(false, cx), "Default Light");
+    });
+    assert_eq!(fixture.settings.get::<String>(theme::DARK_THEME_SETTING).unwrap().as_deref(), Some("Acme Dark"));
+
+    // Switching to light shows the light theme; back to dark, the chosen one.
+    fixture.click(cx, "forge-settings-light");
+    fixture.page.read_with(cx, |_, cx| assert_eq!(cx.theme().theme_name().as_ref(), "Default Light"));
+    fixture.click(cx, "forge-settings-theme-Acme Paper");
+    fixture.page.read_with(cx, |_, cx| assert_eq!(cx.theme().theme_name().as_ref(), "Acme Paper"));
+    fixture.click(cx, "forge-settings-dark");
+    fixture.page.read_with(cx, |_, cx| {
+        assert_eq!(cx.theme().theme_name().as_ref(), "Acme Dark");
+        assert_eq!(theme::appearance(cx), Appearance::Dark);
+        assert!(Theme::global(cx).is_dark());
+    });
+    assert!(cx.update(|cx| theme::select("No Such Theme", cx)).is_err());
 }

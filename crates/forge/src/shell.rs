@@ -43,6 +43,8 @@ struct Page {
     group: Option<SharedString>,
     /// Listed at the foot of the sidebar, apart from the app's own pages.
     pinned: bool,
+    /// The asset path of the icon shown beside the title, if any.
+    icon: Option<SharedString>,
     build: BuildPage,
 }
 
@@ -96,7 +98,25 @@ impl AppShell {
         title: impl Into<SharedString>,
         build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
-        self.pages.push(Page { id: id.into(), title: title.into(), group: None, pinned: false, build: Rc::new(build) });
+        self.pages.push(Page { id: id.into(), title: title.into(), group: None, pinned: false, icon: None, build: Rc::new(build) });
+        self
+    }
+
+    /// Gives the page just added an icon, such as `Lucide::Database`. With
+    /// icons, a collapsed sidebar shows them instead of initials.
+    pub fn icon(mut self, icon: impl crate::icons::IconNamed) -> Self {
+        if let Some(page) = self.pages.last_mut() {
+            page.icon = Some(icon.path());
+        }
+        self
+    }
+
+    /// Gives the page just added an icon from one of the app's own
+    /// [`IconSet`](crate::icons::IconSet)s.
+    pub fn custom_icon(mut self, name: &str) -> Self {
+        if let Some(page) = self.pages.last_mut() {
+            page.icon = Some(format!("icons/{name}.svg").into());
+        }
         self
     }
 
@@ -109,7 +129,7 @@ impl AppShell {
         title: impl Into<SharedString>,
         build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
-        self.pages.push(Page { id: id.into(), title: title.into(), group: Some(group.into()), pinned: false, build: Rc::new(build) });
+        self.pages.push(Page { id: id.into(), title: title.into(), group: Some(group.into()), pinned: false, icon: None, build: Rc::new(build) });
         self
     }
 
@@ -117,7 +137,7 @@ impl AppShell {
     /// user picks a model provider and enters its key.
     pub fn with_settings(mut self) -> Self {
         let build: BuildPage = Rc::new(|window, cx| cx.new(|cx| SettingsPage::new(window, cx)).into());
-        self.pages.push(Page { id: "settings".into(), title: "Settings".into(), group: None, pinned: true, build });
+        self.pages.push(Page { id: "settings".into(), title: "Settings".into(), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
         self
     }
 
@@ -218,11 +238,12 @@ impl AppShell {
     fn nav_item(&self, index: usize, page: &Page, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let selected = index == self.active;
         let id = page.id.clone();
-        // Collapsed, a page is its initial.
-        let shown: SharedString = if self.collapsed {
-            page.title.chars().next().map(|initial| initial.to_string()).unwrap_or_default().into()
-        } else {
-            page.title.clone()
+        // Collapsed, a page is its icon, or its initial if it has none.
+        let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).small());
+        let label: Option<SharedString> = match (self.collapsed, icon.is_some()) {
+            (false, _) => Some(page.title.clone()),
+            (true, true) => None,
+            (true, false) => Some(page.title.chars().next().map(|initial| initial.to_string()).unwrap_or_default().into()),
         };
         div()
             .id(SharedString::from(format!("forge-nav-{id}")))
@@ -230,19 +251,22 @@ impl AppShell {
             .role(gpui_kit::Role::Button)
             .aria_label(page.title.clone())
             .aria_selected(selected)
+            .h_flex()
+            .items_center()
+            .gap_2()
             .px_2()
             .py_1p5()
             .rounded(cx.theme().radius)
             .text_sm()
-            .truncate()
             .cursor_pointer()
-            .when(self.collapsed, |this| this.text_center())
+            .when(self.collapsed, |this| this.justify_center())
             .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
             .hover(|this| this.bg(cx.theme().sidebar_accent))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_page(&id, window, cx);
             }))
-            .child(shown)
+            .children(icon)
+            .children(label.map(|label| div().truncate().child(label)))
     }
 }
 

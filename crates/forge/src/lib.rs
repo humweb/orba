@@ -5,10 +5,12 @@
 //! [`chat::ChatShell`] read from it.
 
 pub mod chat;
+pub mod icons;
 pub mod models;
 pub mod notify;
 pub mod settings;
 pub mod shell;
+pub mod theme;
 pub mod ui;
 mod plugin;
 
@@ -30,11 +32,13 @@ pub struct Forge {
     chat_history: Option<forge_data::ChatStore>,
     settings: Option<forge_data::Settings>,
     secrets: Option<std::sync::Arc<dyn forge_data::SecretStore>>,
+    themes: Vec<String>,
+    icons: icons::IconSet,
 }
 
 impl Forge {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), icons: icons::IconSet::new() }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -47,6 +51,20 @@ impl Forge {
     /// [`chat::ChatShell::new`] reload the most recent one on launch.
     pub fn chat_history(mut self, store: forge_data::ChatStore) -> Self {
         self.chat_history = Some(store);
+        self
+    }
+
+    /// Adds themes of the app's own, as JSON. See [`theme`] for the format.
+    /// They appear in the settings page for the user to choose from.
+    pub fn themes(mut self, json: impl Into<String>) -> Self {
+        self.themes.push(json.into());
+        self
+    }
+
+    /// Adds icons of the app's own. See [`icons`]. Every Lucide icon is
+    /// available without this.
+    pub fn icons(mut self, icons: icons::IconSet) -> Self {
+        self.icons = std::mem::take(&mut self.icons).with(icons);
         self
     }
 
@@ -84,11 +102,16 @@ impl Forge {
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, icons } = self;
         gpui_kit::application()
-            .with_assets(gpui_kit::assets::Assets)
+            .with_assets(icons::ForgeAssets { icons })
             .run(move |cx| {
                 gpui_kit::init(cx);
+                for json in &themes {
+                    if let Err(error) = theme::register(json, cx) {
+                        eprintln!("forge: a theme was not loaded: {error:#}");
+                    }
+                }
 
                 let mut registry = Registry::default();
                 for plugin in &plugins {
@@ -133,8 +156,10 @@ impl Forge {
                     titlebar: Some(TitlebarOptions { title: Some(title), ..Default::default() }),
                     ..Default::default()
                 };
-                gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| build(window, cx)))
+                let (window, _) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| build(window, cx)))
                     .expect("failed to open window");
+                // Light or dark as the system is, unless the user fixed one.
+                let _ = window.update(cx, |_, window, cx| theme::follow_system(window, cx));
                 cx.activate(true);
             });
     }

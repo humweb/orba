@@ -4,24 +4,20 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
-use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::models::{self, AppSecrets, AppSettings, MODEL_SETTING, ModelChoice, ProviderSpec};
+use crate::theme::{self, Appearance};
 
-/// Where the appearance setting is stored: `"light"` or `"dark"`.
-pub const THEME_SETTING: &str = "forge.theme";
+pub use crate::theme::APPEARANCE_SETTING as THEME_SETTING;
 
 /// Applies saved settings when the app starts: the appearance, and the
 /// chosen model. A model that cannot be built yet, say because its key was
 /// removed, is left for the settings page to report.
 pub(crate) fn apply_saved(cx: &mut App) {
-    let dark = cx.try_global::<AppSettings>().map(|settings| settings.0.get_or(THEME_SETTING, String::new()) == "dark");
-    if dark == Some(true) {
-        Theme::change(ThemeMode::Dark, None, cx);
-    }
+    theme::apply_saved(cx);
     let _ = models::activate_saved(cx);
 }
 
@@ -135,10 +131,14 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn set_theme(&mut self, mode: ThemeMode, window: &mut Window, cx: &mut Context<Self>) {
-        Theme::change(mode, Some(window), cx);
-        if let Some(settings) = cx.try_global::<AppSettings>() {
-            let _ = settings.0.set(THEME_SETTING, &if mode == ThemeMode::Dark { "dark" } else { "light" });
+    fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
+        theme::set_appearance(appearance, Some(window), cx);
+        cx.notify();
+    }
+
+    fn pick_theme(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Err(error) = theme::select(name, cx) {
+            self.status = Some((format!("{error:#}").into(), true));
         }
         cx.notify();
     }
@@ -154,7 +154,6 @@ fn labelled(label: impl Into<SharedString>, control: impl IntoElement) -> Div {
 
 impl Render for SettingsPage {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let dark = cx.theme().mode == ThemeMode::Dark;
         let muted = cx.theme().muted_foreground;
         let spec = self.spec().cloned();
 
@@ -231,18 +230,38 @@ impl Render for SettingsPage {
                 )
             });
 
-        let theme_button = |id: &'static str, label: &'static str, mode: ThemeMode, selected: bool| {
+        let chosen = theme::appearance(cx);
+        let appearance_button = |id: &'static str, label: &'static str, appearance: Appearance| {
             let button = Button::new(id).label(label);
-            let button = if selected { button.primary() } else { button };
-            button.on_click(cx.listener(move |this, _, window, cx| this.set_theme(mode, window, cx)))
+            let button = if appearance == chosen { button.primary() } else { button };
+            button.on_click(cx.listener(move |this, _, window, cx| this.set_appearance(appearance, window, cx)))
         };
-        let appearance = section("Appearance", cx).child(
+        let mut appearance = section("Appearance", cx).child(
             div()
                 .h_flex()
                 .gap_2()
-                .child(theme_button("forge-settings-light", "Light", ThemeMode::Light, !dark))
-                .child(theme_button("forge-settings-dark", "Dark", ThemeMode::Dark, dark)),
+                .child(appearance_button("forge-settings-system", "Match system", Appearance::System))
+                .child(appearance_button("forge-settings-light", "Light", Appearance::Light))
+                .child(appearance_button("forge-settings-dark", "Dark", Appearance::Dark)),
         );
+        // A choice of theme is offered only where the app has more than one.
+        let themes = theme::available(cx);
+        for (dark, label) in [(false, "Light theme"), (true, "Dark theme")] {
+            let options: Vec<&theme::ThemeInfo> = themes.iter().filter(|theme| theme.dark == dark).collect();
+            if options.len() < 2 {
+                continue;
+            }
+            let current = theme::selected(dark, cx);
+            appearance = appearance.child(labelled(
+                label,
+                div().h_flex().flex_wrap().gap_2().children(options.into_iter().map(|option| {
+                    let name = option.name.clone();
+                    let button = Button::new(SharedString::from(format!("forge-settings-theme-{name}"))).small().label(name.clone());
+                    let button = if name == current { button.primary() } else { button };
+                    button.on_click(cx.listener(move |this, _, _, cx| this.pick_theme(&name, cx)))
+                })),
+            ));
+        }
 
         div()
             .id("forge-settings")
