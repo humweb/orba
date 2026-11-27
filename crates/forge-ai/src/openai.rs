@@ -78,6 +78,9 @@ impl OpenAiCompatible {
             wire_message(message, &mut messages);
         }
         let mut body = json!({ "model": self.model, "stream": true, "messages": messages });
+        if let Some(schema) = &request.output_schema {
+            body["response_format"] = json!({ "type": "json_schema", "json_schema": { "name": "output", "schema": schema } });
+        }
         if let Some(limit) = request.max_output_tokens {
             body["max_completion_tokens"] = json!(limit);
         }
@@ -123,10 +126,31 @@ fn wire_message(message: &ChatMessage, out: &mut Vec<Value>) {
             })
         })
         .collect();
-    if text.is_empty() && calls.is_empty() {
+    if text.is_empty() && calls.is_empty() && message.files().next().is_none() {
         return;
     }
-    let mut wire = json!({ "role": message.role.as_str(), "content": text });
+    // Plain text stays a plain string, which every compatible server reads.
+    // Attachments need the list form.
+    let content = if message.files().next().is_none() {
+        json!(text)
+    } else {
+        let parts: Vec<Value> = message
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) if !text.is_empty() => Some(json!({ "type": "text", "text": text })),
+                Part::File(file) if file.is_image() => Some(json!({ "type": "image_url", "image_url": { "url": file.data_url() } })),
+                Part::File(file) if file.media_type == "application/pdf" => Some(json!({
+                    "type": "file",
+                    "file": { "filename": file.name.as_deref().unwrap_or("document.pdf"), "file_data": file.data_url() },
+                })),
+                Part::File(file) => Some(json!({ "type": "text", "text": file.as_text_block() })),
+                _ => None,
+            })
+            .collect();
+        json!(parts)
+    };
+    let mut wire = json!({ "role": message.role.as_str(), "content": content });
     if !calls.is_empty() {
         wire["tool_calls"] = json!(calls);
     }

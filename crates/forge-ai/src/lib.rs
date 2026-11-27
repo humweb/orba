@@ -3,21 +3,25 @@
 
 mod agent;
 mod anthropic;
+mod attachment;
 mod http;
 mod mock;
 mod openai;
 mod remote;
 mod runtime;
 mod sse;
+mod structured;
 mod tool;
 
 pub use agent::{Agent, AgentEvent, AgentStream, Approver};
 pub use anthropic::{Anthropic, CacheLifetime};
+pub use attachment::Attachment;
 pub use mock::MockModel;
 pub use openai::OpenAiCompatible;
 pub use remote::{ChatFrame, ChatRequest, RemoteModel};
 pub use runtime::runtime;
 pub use sse::SseParser;
+pub use structured::{extract, schema_for};
 pub use tool::{NoArgs, Tool, ToolSpec};
 
 use futures::stream::BoxStream;
@@ -64,6 +68,8 @@ pub struct ToolResult {
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Part {
     Text(String),
+    /// An image or document the user attached.
+    File(Attachment),
     ToolCall(ToolCall),
     ToolResult(ToolResult),
     /// A provider-specific block, such as Claude's signed thinking, kept
@@ -83,6 +89,21 @@ pub struct ChatMessage {
 impl ChatMessage {
     pub fn user(text: impl Into<String>) -> Self {
         Self { role: Role::User, parts: vec![Part::Text(text.into())] }
+    }
+
+    /// A user message with files attached. The files come first, which is
+    /// where models read them best.
+    pub fn user_with(text: impl Into<String>, files: impl IntoIterator<Item = Attachment>) -> Self {
+        let mut parts: Vec<Part> = files.into_iter().map(Part::File).collect();
+        parts.push(Part::Text(text.into()));
+        Self { role: Role::User, parts }
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = &Attachment> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::File(file) => Some(file),
+            _ => None,
+        })
     }
 
     pub fn assistant(text: impl Into<String>) -> Self {
@@ -126,6 +147,10 @@ pub struct Request {
     /// cap keeps its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u32>,
+    /// A JSON Schema the reply must match. The reply is then JSON text of
+    /// that shape and nothing else. See [`extract`] for the typed way in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<Value>,
 }
 
 impl Request {
@@ -209,6 +234,9 @@ pub enum Event {
     Text(String),
     /// The model began a tool call; its input is still streaming.
     ToolCallStarted { id: String, name: String },
+    /// A piece of the model's reasoning, to show while it works. It is not
+    /// part of the reply.
+    Thinking(String),
     /// A complete provider-specific block, such as Claude's thinking, sent
     /// at the point in the reply where it occurred. The same block is in
     /// the finished message; this only tells a relay where it belongs.

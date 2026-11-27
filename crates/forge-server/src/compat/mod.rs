@@ -25,7 +25,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use axum::http::HeaderMap;
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use forge_ai::{ChatMessage, Event, Finish, Part, StopReason, ToolCall, Usage};
+use forge_ai::{Attachment, ChatMessage, Event, Finish, Part, StopReason, ToolCall, Usage};
 use forge_net::ApiError;
 use futures::{Stream, StreamExt as _, stream};
 use serde_json::Value;
@@ -69,6 +69,8 @@ pub(crate) fn blocks(message: &ChatMessage) -> Vec<Block> {
                 _ => blocks.push(Block::Text(text.clone())),
             },
             Part::Opaque(value) => blocks.push(Block::Opaque(value.clone())),
+            // Files go to a model, never come from one.
+            Part::File(_) => {}
             Part::ToolCall(call) => blocks.push(Block::Tool(call.clone())),
             // A model does not answer its own tool calls.
             Part::ToolResult(_) => {}
@@ -120,6 +122,9 @@ impl Sequencer {
         let mut steps = Vec::new();
         match event {
             Some(Ok(Event::Usage(usage))) => self.usage = Some(usage),
+            // Reasoning text is for Forge's own apps; the finished block,
+            // which these formats do carry, arrives as an opaque block.
+            Some(Ok(Event::Thinking(_))) => {}
             Some(Ok(Event::Text(_) | Event::Opaque(_))) if self.holding => {}
             Some(Ok(Event::Text(delta))) => {
                 if self.open.is_none() {
@@ -234,6 +239,16 @@ pub(crate) async fn collect(
 pub(crate) fn named(json: Value) -> SseEvent {
     let name = json["type"].as_str().unwrap_or("message").to_owned();
     SseEvent::default().event(name).data(json.to_string())
+}
+
+/// A file given inline as base64, as both formats allow.
+pub(crate) fn inline_file(media_type: &str, data: &str, name: Option<&str>) -> Attachment {
+    Attachment { media_type: media_type.to_owned(), data: data.to_owned(), name: name.map(str::to_owned) }
+}
+
+/// Splits a `data:<type>;base64,<data>` URL into its type and data.
+pub(crate) fn data_url(url: &str) -> Option<(&str, &str)> {
+    url.strip_prefix("data:")?.split_once(";base64,")
 }
 
 pub(crate) fn bad(message: impl Into<String>) -> ApiError {

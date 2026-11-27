@@ -4,7 +4,7 @@
 use std::sync::mpsc::{Receiver, channel};
 
 use forge_ai::{
-    Agent, AgentEvent, Anthropic, CacheLifetime, ChatMessage, ChatModel, Event, Finish, OpenAiCompatible, Part,
+    Agent, AgentEvent, Anthropic, Attachment, CacheLifetime, ChatMessage, MockModel, ChatModel, Event, Finish, OpenAiCompatible, Part,
     Request, StopReason, Tool, ToolSpec, Usage, runtime,
 };
 use futures::StreamExt as _;
@@ -283,9 +283,11 @@ fn agent_runs_the_tool_and_replays_the_assistant_turn_unchanged() {
             AgentEvent::ToolCallStarted { .. } => "started",
             AgentEvent::ToolCall(_) => "call",
             AgentEvent::ToolResult(_) => "result",
+            AgentEvent::Thinking(_) => "thinking",
             AgentEvent::Usage(_) => "usage",
             AgentEvent::Done { .. } => "done",
         })
+        .filter(|kind| *kind != "thinking")
         .collect();
     assert_eq!(kinds, ["text", "text", "started", "call", "result", "text", "done"]);
     let result = events.iter().find_map(|event| match event {
@@ -641,4 +643,135 @@ fn a_reply_that_breaks_off_part_way_is_not_retried() {
     assert_eq!(text_of(&events), "Half an ans");
     assert!(error.is_some());
     assert_eq!(requests.try_iter().count(), 1);
+}
+
+fn attachments() -> Vec<Attachment> {
+    vec![
+        Attachment::from_bytes("image/png", &[1, 2, 3]).named("chart.png"),
+        Attachment::from_bytes("application/pdf", b"%PDF-1.7").named("report.pdf"),
+        Attachment::from_bytes("text/plain", "caf\u{e9} menu".as_bytes()).named("notes.txt"),
+        Attachment::from_bytes("application/zip", &[0x50, 0x4b]).named("data.zip"),
+    ]
+}
+
+#[test]
+fn anthropic_sends_each_kind_of_attachment_in_a_form_the_model_can_read() {
+    let request = Request::new(vec![ChatMessage::user_with("What is in these?", attachments())]);
+    let (_, body) = anthropic_body(|model| model, request);
+
+    assert_eq!(
+        body["messages"][0]["content"],
+        json!([
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AQID"}},
+            {"type": "document", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0xLjc="}},
+            {"type": "text", "text": "<file name=\"notes.txt\">\ncaf\u{e9} menu\n</file>"},
+            {"type": "text", "text": "[The attached file data.zip (application/zip) is in a format this model cannot read.]"},
+            {"type": "text", "text": "What is in these?"},
+        ])
+    );
+}
+
+#[test]
+fn openai_compatible_sends_attachments_as_content_parts_and_plain_text_as_a_string() {
+    let body = "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n";
+    let (url, requests) = serve(vec![sse(body)]);
+    let request = Request::new(vec![ChatMessage::user("Earlier question"), ChatMessage::user_with("What is in these?", attachments())]);
+    let (_, error) = drain(OpenAiCompatible::new(format!("{url}/v1"), "m").stream(request));
+    assert_eq!(error, None);
+
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert_eq!(body["messages"][0]["content"], "Earlier question");
+    assert_eq!(
+        body["messages"][1]["content"],
+        json!([
+            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AQID"}},
+            {"type": "file", "file": {"filename": "report.pdf", "file_data": "data:application/pdf;base64,JVBERi0xLjc="}},
+            {"type": "text", "text": "<file name=\"notes.txt\">\ncaf\u{e9} menu\n</file>"},
+            {"type": "text", "text": "[The attached file data.zip (application/zip) is in a format this model cannot read.]"},
+            {"type": "text", "text": "What is in these?"},
+        ])
+    );
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize, schemars::JsonSchema)]
+struct Contact {
+    name: String,
+    wants_demo: bool,
+    seats: Option<u32>,
+}
+
+#[test]
+fn extract_asks_each_provider_for_the_schema_and_decodes_the_reply() {
+    let reply = r#"{"name": "Jane Doe", "wants_demo": true, "seats": 12}"#;
+    let expected = Contact { name: "Jane Doe".into(), wants_demo: true, seats: Some(12) };
+    let schema = forge_ai::schema_for::<Contact>();
+    assert_eq!(schema["additionalProperties"], false);
+
+    let (url, requests) = serve(vec![sse(anthropic_text_turn(reply))]);
+    let claude = Anthropic::new("k").base_url(url);
+    let contact: Contact = futures::executor::block_on(forge_ai::extract(&claude, hi())).unwrap();
+    assert_eq!(contact, expected);
+    let (_, body) = parse(&requests.recv().unwrap());
+    // Alongside the effort setting, not instead of it.
+    assert_eq!(body["output_config"], json!({"effort": "medium", "format": {"type": "json_schema", "schema": schema}}));
+
+    let chunk = json!({"choices": [{"delta": {"content": reply}, "finish_reason": "stop"}]});
+    let (url, requests) = serve(vec![sse(format!("data: {chunk}\n\ndata: [DONE]\n\n"))]);
+    let local = OpenAiCompatible::new(format!("{url}/v1"), "m");
+    let contact: Contact = futures::executor::block_on(forge_ai::extract(&local, hi())).unwrap();
+    assert_eq!(contact, expected);
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert_eq!(body["response_format"], json!({"type": "json_schema", "json_schema": {"name": "output", "schema": schema}}));
+}
+
+#[test]
+fn extract_reports_replies_that_are_cut_off_or_the_wrong_shape() {
+    let cut_off = anthropic_text_turn(r#"{"name": "Ja"#).replace("end_turn", "max_tokens");
+    let wrong = anthropic_text_turn(r#"{"name": 7}"#);
+    let (url, _) = serve(vec![sse(cut_off), sse(wrong)]);
+    let claude = Anthropic::new("k").base_url(url);
+
+    let error = futures::executor::block_on(forge_ai::extract::<Contact>(&claude, hi())).unwrap_err();
+    assert_eq!(error.to_string(), "the reply was cut off at the output limit before it was complete");
+    let error = futures::executor::block_on(forge_ai::extract::<Contact>(&claude, hi())).unwrap_err();
+    assert!(error.to_string().contains("did not match the expected shape"), "{error}");
+}
+
+#[test]
+fn the_offline_model_answers_structured_requests_and_notices_attachments() {
+    let model = MockModel { delay: std::time::Duration::ZERO };
+    let contact: Contact = futures::executor::block_on(forge_ai::extract(&model, hi())).unwrap();
+    assert_eq!(contact, Contact { name: String::new(), wants_demo: false, seats: Some(0) });
+
+    let request = Request::new(vec![ChatMessage::user_with("look", attachments().into_iter().take(1))]);
+    let (events, error) = drain(model.stream(request));
+    assert_eq!(error, None);
+    assert!(text_of(&events).contains("You attached: chart.png (image/png, 3 bytes)."), "{}", text_of(&events));
+}
+
+#[test]
+fn anthropic_asks_for_thinking_summaries_and_streams_them() {
+    let (url, requests) = serve(vec![sse(anthropic_tool_turn()), sse(anthropic_text_turn("ok"))]);
+
+    let (events, error) = drain(Anthropic::new("k").base_url(url.clone()).stream(hi()));
+
+    assert_eq!(error, None);
+    let thought: String = events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Thinking(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(thought, "Need the weather.");
+    // Shown as it happens: before the reply's first text.
+    let first_thought = events.iter().position(|event| matches!(event, Event::Thinking(_))).unwrap();
+    let first_text = events.iter().position(|event| matches!(event, Event::Text(_))).unwrap();
+    assert!(first_thought < first_text);
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert_eq!(body["thinking"], json!({"type": "adaptive", "display": "summarized"}));
+
+    drain(Anthropic::new("k").base_url(url).show_thinking(false).stream(hi()));
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert_eq!(body["thinking"], json!({"type": "adaptive"}));
 }

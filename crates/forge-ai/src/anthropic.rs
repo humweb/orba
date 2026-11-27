@@ -44,6 +44,7 @@ pub struct Anthropic {
     eager_tool_input: bool,
     cache: CacheLifetime,
     compaction: bool,
+    show_thinking: bool,
     retry: Retry,
     client: reqwest::Client,
 }
@@ -61,6 +62,7 @@ impl Anthropic {
             eager_tool_input: true,
             cache: CacheLifetime::FiveMinutes,
             compaction: false,
+            show_thinking: true,
             retry: Retry::default(),
             client: crate::http::client(),
         }
@@ -133,6 +135,14 @@ impl Anthropic {
         self
     }
 
+    /// Whether to ask for a summary of the model's reasoning, to show while
+    /// it works. On by default; without it current models keep their
+    /// reasoning to themselves.
+    pub fn show_thinking(mut self, show: bool) -> Self {
+        self.show_thinking = show;
+        self
+    }
+
     /// How many times a request that failed before replying is tried
     /// again, 2 unless set. Covers rate limits, overload and lost connections.
     pub fn max_retries(mut self, retries: u32) -> Self {
@@ -165,6 +175,12 @@ impl Anthropic {
             "output_config": { "effort": self.effort },
             "messages": messages,
         });
+        if self.show_thinking {
+            body["thinking"]["display"] = json!("summarized");
+        }
+        if let Some(schema) = &request.output_schema {
+            body["output_config"]["format"] = json!({ "type": "json_schema", "schema": schema });
+        }
         // A request that already carries cache markers, from a client of a
         // Forge server's Messages endpoint, is left to manage its own.
         let marker = match self.cache {
@@ -240,6 +256,17 @@ fn wire_message(message: &ChatMessage) -> Option<Value> {
             // The API rejects empty text blocks.
             Part::Text(text) if text.is_empty() => None,
             Part::Text(text) => Some(json!({ "type": "text", "text": text })),
+            Part::File(file) => Some(match file.media_type.as_str() {
+                "image/png" | "image/jpeg" | "image/gif" | "image/webp" => json!({
+                    "type": "image",
+                    "source": { "type": "base64", "media_type": file.media_type, "data": file.data },
+                }),
+                "application/pdf" => json!({
+                    "type": "document",
+                    "source": { "type": "base64", "media_type": file.media_type, "data": file.data },
+                }),
+                _ => json!({ "type": "text", "text": file.as_text_block() }),
+            }),
             Part::ToolCall(call) => Some(json!({
                 "type": "tool_use",
                 "id": call.id,
@@ -324,8 +351,9 @@ impl Reply {
                         Ok(vec![Event::Text(text.to_owned())])
                     }
                     Some("thinking_delta") => {
-                        append(&mut block.json, "thinking", delta["thinking"].as_str().unwrap_or_default());
-                        Ok(Vec::new())
+                        let thinking = delta["thinking"].as_str().unwrap_or_default();
+                        append(&mut block.json, "thinking", thinking);
+                        Ok(if thinking.is_empty() { Vec::new() } else { vec![Event::Thinking(thinking.to_owned())] })
                     }
                     Some("signature_delta") => {
                         block.json["signature"] = delta["signature"].clone();

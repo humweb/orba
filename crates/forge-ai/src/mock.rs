@@ -47,7 +47,16 @@ impl ChatModel for MockModel {
             .find(|tool| prompt.contains(&tool.name))
             .or_else(|| request.tools.iter().find(needs_no_input));
 
-        let (text, call) = if !tool_results.is_empty() {
+        let attached: Vec<String> = last
+            .into_iter()
+            .flat_map(ChatMessage::files)
+            .map(|file| format!("{} ({}, {} bytes)", file.name.as_deref().unwrap_or("unnamed"), file.media_type, file.bytes().len()))
+            .collect();
+
+        let (text, call) = if let Some(schema) = &request.output_schema {
+            // Structured output is JSON and nothing else.
+            (crate::structured::placeholder(schema).to_string(), None)
+        } else if !tool_results.is_empty() {
             (format!("The tool returned: **{}**\n\nThat came back through the agent loop.\n", tool_results.join(", ")), None)
         } else if let Some(tool) = callable {
             let call = ToolCall {
@@ -57,6 +66,8 @@ impl ChatModel for MockModel {
                 malformed_input: None,
             };
             (format!("Let me use `{}` for that.\n", tool.name), Some(call))
+        } else if !attached.is_empty() {
+            (format!("You said: **{prompt}**\n\nYou attached: {}.\n", attached.join(", ")), None)
         } else {
             let reply = format!(
                 "You said: **{prompt}**\n\nThis reply comes from `MockModel`, so no network is involved.\n\n\
@@ -78,7 +89,11 @@ impl ChatModel for MockModel {
 
         let delay = self.delay;
         let (tx, rx) = mpsc::unbounded();
+        let structured = request.output_schema.is_some();
         thread::spawn(move || {
+            if !structured && tx.unbounded_send(Ok(Event::Thinking("Working out how to reply.".into()))).is_err() {
+                return;
+            }
             let chars: Vec<char> = text.chars().collect();
             for piece in chars.chunks(4) {
                 // A send error means the receiver was dropped: the reply was cancelled.

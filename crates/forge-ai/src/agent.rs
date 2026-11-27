@@ -37,6 +37,8 @@ pub enum AgentEvent {
     /// A tool call is complete and about to be approved and run.
     ToolCall(ToolCall),
     ToolResult(ToolResult),
+    /// A piece of the model's reasoning, to show while it works.
+    Thinking(String),
     /// What one model call of the run consumed, sent when that call ends.
     Usage(Usage),
     /// The run ended normally. `messages` is the whole conversation, including
@@ -159,6 +161,7 @@ impl Agent {
                 match event? {
                     Event::Text(text) => emit!(AgentEvent::Text(text)),
                     Event::ToolCallStarted { id, name } => emit!(AgentEvent::ToolCallStarted { id, name }),
+                    Event::Thinking(text) => emit!(AgentEvent::Thinking(text)),
                     Event::Usage(latest) => usage = Some(latest),
                     // Already part of the finished message.
                     Event::Opaque(_) => {}

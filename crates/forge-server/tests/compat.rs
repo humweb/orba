@@ -572,7 +572,8 @@ fn responses_marks_cut_off_and_failed_replies_and_refuses_what_it_cannot_do() {
     let stored = refused(json!({"previous_response_id": "resp_123"}));
     assert!(stored.0 == 400 && stored.1.contains("does not store responses"), "{stored:?}");
     let image = refused(json!({"input": [{"role": "user", "content": [{"type": "input_image", "image_url": "https://x/y.png"}]}]}));
-    assert!(image.0 == 400 && image.1.contains("input_image"), "{image:?}");
+    // An image the server would have to fetch; one given inline is accepted.
+    assert!(image.0 == 400 && image.1.contains("inline as a `data:` URL"), "{image:?}");
     assert_eq!(refused(json!({"tools": [{"type": "web_search"}]})).0, 400);
     assert_eq!(refused(json!({"tool_choice": "required"})).0, 400);
     assert_eq!(refused(json!({"input": [{"type": "computer_call", "call_id": "c"}]})).0, 400);
@@ -632,4 +633,50 @@ fn the_model_list_is_readable_by_both_sdks() {
     });
     assert_eq!(listed["data"][0]["id"], "claude-test");
     assert_eq!(listed["models"], json!(["claude-test"]));
+}
+
+#[test]
+fn both_formats_accept_inline_files_and_a_schema_for_the_reply() {
+    let model = Scripted::new(vec![text_turn("{}", StopReason::EndTurn), text_turn("{}", StopReason::EndTurn)]);
+    let handle = serve(model.clone());
+    let schema = json!({"type": "object", "properties": {"animal": {"type": "string"}}, "additionalProperties": false});
+    let png = forge_ai::Attachment { media_type: "image/png".into(), data: "AQID".into(), name: None };
+    let pdf = forge_ai::Attachment { media_type: "application/pdf".into(), data: "JVBERi0=".into(), name: Some("report.pdf".into()) };
+    let expected = vec![ChatMessage {
+        role: Role::User,
+        parts: vec![Part::File(png), Part::File(pdf), Part::Text("What animal is this?".into())],
+    }];
+
+    let anthropic = json!({
+        "model": "claude-test",
+        "max_tokens": 100,
+        "output_config": {"format": {"type": "json_schema", "schema": schema}},
+        "messages": [{"role": "user", "content": [
+            {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "AQID"}},
+            {"type": "document", "title": "report.pdf", "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="}},
+            {"type": "text", "text": "What animal is this?"},
+        ]}],
+    });
+    assert_eq!(post(&handle, "/v1/messages", ANTHROPIC_AUTH, anthropic).status, 200);
+    assert_eq!(model.request(0).messages, expected);
+    assert_eq!(model.request(0).output_schema, Some(schema.clone()));
+
+    let openai = json!({
+        "model": "claude-test",
+        "text": {"format": {"type": "json_schema", "name": "animal", "schema": schema, "strict": true}},
+        "input": [{"role": "user", "content": [
+            {"type": "input_image", "image_url": "data:image/png;base64,AQID"},
+            {"type": "input_file", "filename": "report.pdf", "file_data": "data:application/pdf;base64,JVBERi0="},
+            {"type": "input_text", "text": "What animal is this?"},
+        ]}],
+    });
+    assert_eq!(post(&handle, "/v1/responses", OPENAI_AUTH, openai).status, 200);
+    assert_eq!(model.request(1).messages, expected);
+    assert_eq!(model.request(1).output_schema, Some(schema));
+
+    // A file the server would have to go and fetch is refused, not dropped.
+    let by_url = json!({"model": "claude-test", "input": [{"role": "user", "content": [{"type": "input_file", "file_id": "file_1"}]}]});
+    let refused = post(&handle, "/v1/responses", OPENAI_AUTH, by_url);
+    assert_eq!(refused.status, 400);
+    assert!(refused.json()["error"]["message"].as_str().unwrap().contains("inline"));
 }

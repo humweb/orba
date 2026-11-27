@@ -83,7 +83,10 @@ fn a_turn_arrives_unchanged_and_the_model_sees_the_same_request() {
     let handle = server(model.clone()).spawn("127.0.0.1:0").unwrap();
 
     let request = Request {
-        messages: vec![ChatMessage::user("Weather in Paris?")],
+        messages: vec![ChatMessage::user_with(
+            "Weather in Paris?",
+            [forge_ai::Attachment::from_bytes("image/png", &[1, 2, 3]).named("map.png")],
+        )],
         tools: vec![ToolSpec {
             name: "get_weather".into(),
             description: "Look up the weather.".into(),
@@ -92,6 +95,7 @@ fn a_turn_arrives_unchanged_and_the_model_sees_the_same_request() {
         conversation: Some("chat-1".into()),
         system: Some("Be brief.".into()),
         max_output_tokens: Some(512),
+        output_schema: Some(json!({"type": "object", "properties": {"answer": {"type": "string"}}})),
     };
     let received = collect(&RemoteModel::new(handle.url()).token(TOKEN), request.clone());
 

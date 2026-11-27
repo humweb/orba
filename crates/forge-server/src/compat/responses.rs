@@ -8,7 +8,7 @@ use forge_ai::{ChatMessage, ChatRequest, Event, Finish, Part, Role, StopReason, 
 use forge_net::ApiError;
 use serde_json::{Value, json};
 
-use super::{Block, Sequencer, Step, arguments, bad, blocks, named, new_id, plain_text};
+use super::{Block, Sequencer, Step, arguments, bad, blocks, data_url, inline_file, named, new_id, plain_text};
 use crate::usage::now;
 
 /// Marks a reasoning item's `encrypted_content` as a provider block this
@@ -40,9 +40,14 @@ pub(crate) fn parse(body: &Value) -> Result<(ChatRequest, bool), ApiError> {
                 let at = format!("input.{index}");
                 match item["type"].as_str().unwrap_or("message") {
                     "message" => {
-                        let text = message_text(&at, &item["content"])?;
+                        let (text, files) = message_content(&at, &item["content"])?;
                         match item["role"].as_str() {
-                            Some("user") => add(Role::User, Part::Text(text)),
+                            Some("user") => {
+                                files.into_iter().for_each(|file| add(Role::User, file));
+                                if !text.is_empty() {
+                                    add(Role::User, Part::Text(text));
+                                }
+                            }
                             Some("assistant") => add(Role::Assistant, Part::Text(text)),
                             Some("system" | "developer") => system.push(text),
                             _ => return Err(bad(format!("{at}.role: must be user, assistant, system or developer"))),
@@ -110,21 +115,41 @@ pub(crate) fn parse(body: &Value) -> Result<(ChatRequest, bool), ApiError> {
         conversation: None,
         system: (!system.is_empty()).then_some(system),
         max_output_tokens: body["max_output_tokens"].as_u64().map(|limit| limit.min(u32::MAX as u64) as u32),
+        output_schema: match &body["text"]["format"] {
+            format if format["type"] == "json_schema" && !format["schema"].is_null() => Some(format["schema"].clone()),
+            _ => None,
+        },
     };
     Ok((request, body["stream"].as_bool().unwrap_or(false)))
 }
 
-/// The text of a message's content, refusing content that is not text.
-fn message_text(at: &str, content: &Value) -> Result<String, ApiError> {
-    if let Value::Array(parts) = content {
-        for (index, part) in parts.iter().enumerate() {
-            let kind = part["type"].as_str().unwrap_or_default();
-            if !matches!(kind, "input_text" | "output_text" | "text" | "refusal") {
-                return Err(bad(format!("{at}.content.{index}: `{kind}` content is not supported by this server, only text")));
+/// A message's text and any files given inline with it. Files given by
+/// URL or by an uploaded file's id are refused: this server fetches nothing
+/// and stores nothing.
+fn message_content(at: &str, content: &Value) -> Result<(String, Vec<Part>), ApiError> {
+    let mut files = Vec::new();
+    for (index, part) in content.as_array().into_iter().flatten().enumerate() {
+        let here = format!("{at}.content.{index}");
+        match part["type"].as_str().unwrap_or_default() {
+            "input_text" | "output_text" | "text" | "refusal" => {}
+            "input_image" => {
+                let (media_type, data) = part["image_url"]
+                    .as_str()
+                    .and_then(data_url)
+                    .ok_or_else(|| bad(format!("{here}: images must be given inline as a `data:` URL on this server")))?;
+                files.push(Part::File(inline_file(media_type, data, None)));
             }
+            "input_file" => {
+                let (media_type, data) = part["file_data"]
+                    .as_str()
+                    .and_then(data_url)
+                    .ok_or_else(|| bad(format!("{here}: files must be given inline as `file_data` on this server")))?;
+                files.push(Part::File(inline_file(media_type, data, part["filename"].as_str())));
+            }
+            kind => return Err(bad(format!("{here}: `{kind}` content is not supported by this server"))),
         }
     }
-    Ok(plain_text(content))
+    Ok((plain_text(content), files))
 }
 
 fn message_item(id: &str, text: &str, status: &str) -> Value {

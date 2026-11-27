@@ -278,7 +278,7 @@ impl ChatShell {
                     self.update_tool_row(&result.call_id, "tool", cx, |tool| tool.result = Some((output, result.is_error)));
                 }
                 // Empty text and provider blocks have nothing to show.
-                Part::Text(_) | Part::Opaque(_) => {}
+                Part::Text(_) | Part::Opaque(_) | Part::File(_) => {}
             }
         }
     }
@@ -415,6 +415,7 @@ impl ChatShell {
                     tool.awaiting_approval = false;
                 });
             }
+            Ok(AgentEvent::Thinking(_)) => {}
             Ok(AgentEvent::Usage(usage)) => {
                 self.usage.add(&usage);
                 cx.notify();

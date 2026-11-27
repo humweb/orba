@@ -5,7 +5,7 @@ use forge_ai::{ChatMessage, ChatRequest, Event, Finish, Part, Role, StopReason, 
 use forge_net::ApiError;
 use serde_json::{Value, json};
 
-use super::{Block, Sequencer, Step, arguments, bad, blocks, named, new_id, plain_text};
+use super::{Block, Sequencer, Step, arguments, bad, blocks, inline_file, named, new_id, plain_text};
 
 /// Reads a Messages request. Returns the turn to run and whether to stream it.
 pub(crate) fn parse(body: &Value) -> Result<(ChatRequest, bool), ApiError> {
@@ -44,6 +44,10 @@ pub(crate) fn parse(body: &Value) -> Result<(ChatRequest, bool), ApiError> {
         conversation: None,
         system: (!system.is_empty()).then_some(system),
         max_output_tokens: body["max_tokens"].as_u64().map(|limit| limit.min(u32::MAX as u64) as u32),
+        output_schema: match &body["output_config"]["format"]["schema"] {
+            Value::Null => None,
+            schema => Some(schema.clone()),
+        },
     };
     Ok((request, body["stream"].as_bool().unwrap_or(false)))
 }
@@ -76,8 +80,18 @@ fn parse_block(block: &Value) -> Part {
             output: plain_text(&block["content"]),
             is_error: block["is_error"].as_bool().unwrap_or(false),
         }),
-        // Thinking, images and anything newer go to the model untouched. A
-        // Claude model reads them; other models never see them.
+        // An image or document given inline is something every model can be
+        // sent. One that carries its own cache mark is left as it came.
+        Some("image" | "document") if block["source"]["type"] == "base64" && block["cache_control"].is_null() => {
+            let source = &block["source"];
+            Part::File(inline_file(
+                source["media_type"].as_str().unwrap_or_default(),
+                source["data"].as_str().unwrap_or_default(),
+                block["title"].as_str(),
+            ))
+        }
+        // Thinking, files given by URL and anything newer go to the model
+        // untouched. A Claude model reads them; other models never see them.
         _ => Part::Opaque(block.clone()),
     }
 }

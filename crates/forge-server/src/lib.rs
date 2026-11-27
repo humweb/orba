@@ -655,6 +655,7 @@ impl Shared {
             conversation: body.conversation,
             system: body.system,
             max_output_tokens: body.max_output_tokens,
+            output_schema: body.output_schema,
         });
         Ok((name.clone(), usage::Metered::new(events, self.usage.clone(), caller.id, name.clone(), conversation)))
     }

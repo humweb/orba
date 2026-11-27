@@ -24,6 +24,9 @@ pub struct ChatRequest {
     pub system: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_output_tokens: Option<u32>,
+    /// A JSON Schema the reply must match. See [`Request::output_schema`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
 }
 
 /// One server-sent event of a `POST /v1/chat` response.
@@ -90,6 +93,7 @@ impl ChatModel for RemoteModel {
             conversation: request.conversation,
             system: request.system,
             max_output_tokens: request.max_output_tokens,
+            output_schema: request.output_schema,
         };
         let mut http = self.client.post(format!("{}/v1/chat", self.base_url)).json(&body);
         if let Some(token) = &self.token {
