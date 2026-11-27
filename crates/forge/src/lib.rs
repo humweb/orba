@@ -6,6 +6,7 @@
 
 pub mod chat;
 pub mod models;
+pub mod notify;
 pub mod settings;
 pub mod shell;
 pub mod ui;
