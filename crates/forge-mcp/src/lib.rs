@@ -1,5 +1,14 @@
 //! Forge MCP: connects to Model Context Protocol servers and exposes their
 //! tools through the same [`Tool`] interface as tools written in Rust.
+//!
+//! A server can also publish [skills](skills): instructions for a kind
+//! of task, with the files they refer to, which a model loads only when
+//! it takes on that task. [`McpServer::skill_tools`] gives a model the
+//! means to do that.
+
+mod skills;
+
+pub use skills::{Skill, SkillFile};
 
 use std::sync::Arc;
 use std::time::Duration;
