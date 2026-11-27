@@ -987,34 +987,30 @@ impl Rows {
                 if !offer_null {
                     return frame.child(field).into_any_element();
                 }
-                frame
-                    .h_flex()
-                    .gap_1()
-                    .child(div().flex_1().min_w_0().child(field))
-                    .child(
-                        div()
-                            .id("forge-grid-null")
-                            .test_support()
-                            .aria_label("Set to NULL")
-                            .px_1()
-                            .rounded_sm()
-                            .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .bg(cx.theme().muted)
-                            .cursor_pointer()
-                            .child("NULL")
-                            // On the press, not the click: the press also takes the
-                            // focus from the field, which would confirm what it holds.
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(|table, _, window, cx| {
-                                    Rows::finish(table, Some(Cell::Null), cx);
-                                    window.prevent_default();
-                                    cx.stop_propagation();
-                                }),
-                            ),
-                    )
-                    .into_any_element()
+                // It floats under the cell, so that a narrow column keeps
+                // all of its width for typing.
+                let null = div()
+                    .id("forge-grid-null")
+                    .test_support()
+                    .aria_label("Set to NULL")
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .cursor_pointer()
+                    .hover(|this| this.bg(cx.theme().accent))
+                    .child("Set to NULL")
+                    // On the press, not the click: the press also takes the
+                    // focus from the field, which would confirm what it holds.
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|table, _, window, cx| {
+                            Rows::finish(table, Some(Cell::Null), cx);
+                            window.prevent_default();
+                            cx.stop_propagation();
+                        }),
+                    );
+                frame.child(field).child(Rows::popup(editing, true, null, cx)).into_any_element()
             }
             Editor::Date { input, calendar, .. } => frame
                 .child(Input::new(input).id("forge-grid-edit").xsmall())
@@ -1203,7 +1199,7 @@ impl TableDelegate for Rows {
         if let (Some(original), true, Some(spec)) = (original, can_edit, spec.filter(|spec| spec.kind == CellKind::Bool)) {
             let nullable = spec.nullable;
             let held = cell.clone();
-            return marked(div().w_full())
+            return marked(div().w_full().h_5().h_flex().items_center())
                 .child(
                     Checkbox::new(("forge-grid-check", original * 4096 + column))
                         .checked(is_true(&cell))

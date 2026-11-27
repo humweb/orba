@@ -142,16 +142,20 @@ impl Client {
             grid.set_editable(false, cx);
             grid.set_loading(true, cx);
         });
-        // Three questions at once: how rows are told apart, what each
-        // column holds, and the first rows.
+        // Two questions at once: how rows are told apart, and what each
+        // column holds. Then the first rows.
         let info = self.tables[table].clone();
         let key = if info.is_view { Box::pin(async { Ok(Vec::new()) }) } else { self.db.primary_key(&info) };
         let details = self.db.columns(&info);
-        // The table's name comes from the database's own list and is
-        // quoted by the driver, so an odd name cannot be read as SQL.
-        let page = self.db.query(&self.db.select_page(&info, PAGE, 0));
+        let db = self.db.clone();
         cx.spawn(async move |this, cx| {
-            let (key, details, page) = futures::join!(key, details, page);
+            let (key, details) = futures::join!(key, details);
+            let key = key.unwrap_or_default();
+            // Rows are read in the order of their key, so that a page read
+            // later neither repeats nor skips any. The names come from the
+            // database's own lists and are quoted by the driver, so an odd
+            // one cannot be read as SQL.
+            let page = db.query(&db.select_ordered(&info, &key, PAGE, 0)).await;
             let _ = this.update(cx, |this, cx| {
                 // An answer for a table the user has since left is dropped.
                 if this.table != Some(table) {
@@ -162,7 +166,7 @@ impl Client {
                         this.more = result.rows.len() as u64 == PAGE;
                         this.loaded = result.rows.len() as u64;
                         this.error = None;
-                        this.key = key.unwrap_or_default();
+                        this.key = key;
                         let (mut columns, rows) = grid::from_result(result);
                         grid::describe(&mut columns, &details.unwrap_or_default());
                         // Rows can be edited when there is a way to tell them apart.
@@ -266,7 +270,7 @@ impl Client {
     fn load_page(&mut self, cx: &mut Context<Self>) {
         let Some(table) = self.table else { return };
         let offset = self.loaded;
-        let page = self.db.query(&self.db.select_page(&self.tables[table], PAGE, offset));
+        let page = self.db.query(&self.db.select_ordered(&self.tables[table], &self.key, PAGE, offset));
         cx.spawn(async move |this, cx| {
             let page = page.await;
             let _ = this.update(cx, |this, cx| {

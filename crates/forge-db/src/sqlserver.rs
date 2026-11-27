@@ -231,8 +231,9 @@ impl Connection for SqlServerConnection {
         }
     }
 
-    fn select_page(&self, table: &TableInfo, limit: u64, offset: u64) -> String {
-        // SQL Server pages only over an ordering, so one that changes nothing is given.
-        format!("SELECT * FROM {} ORDER BY (SELECT NULL) OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY", self.table_name(table))
+    fn select_ordered(&self, table: &TableInfo, by: &[String], limit: u64, offset: u64) -> String {
+        // SQL Server pages only over an ordering, so when none is asked for one that changes nothing is given.
+        let order = if by.is_empty() { "(SELECT NULL)".to_owned() } else { by.iter().map(|name| self.quote(name)).collect::<Vec<_>>().join(", ") };
+        format!("SELECT * FROM {} ORDER BY {order} OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY", self.table_name(table))
     }
 }

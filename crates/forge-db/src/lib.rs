@@ -374,7 +374,16 @@ pub trait Connection: Send + Sync + 'static {
     /// A statement that reads `limit` rows of a table starting `offset`
     /// rows in. Databases differ in how this is said.
     fn select_page(&self, table: &TableInfo, limit: u64, offset: u64) -> String {
-        format!("SELECT * FROM {} LIMIT {limit} OFFSET {offset}", self.table_name(table))
+        self.select_ordered(table, &[], limit, offset)
+    }
+
+    /// The same, with the rows in the order of the columns named in
+    /// `by`. Give it the table's primary key: a database is free to hand
+    /// back unordered rows differently each time, so only ordered pages
+    /// are sure not to repeat or skip rows.
+    fn select_ordered(&self, table: &TableInfo, by: &[String], limit: u64, offset: u64) -> String {
+        let order = if by.is_empty() { String::new() } else { format!(" ORDER BY {}", by.iter().map(|name| self.quote(name)).collect::<Vec<_>>().join(", ")) };
+        format!("SELECT * FROM {}{order} LIMIT {limit} OFFSET {offset}", self.table_name(table))
     }
 
     /// A value written so the database reads it as that value and nothing

@@ -11,14 +11,14 @@ This file records what is built, what is left, and the known limits of what is b
 | UI | `forge` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
 | App shell | `forge::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
 | Chat | `forge::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
-| Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid and a log viewer |
+| Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes; a log viewer |
 | Look | `forge::theme`, `forge::icons` | Light, dark and follow-system; custom themes; every Lucide icon; custom icon sets |
 | Notifications | `forge::notify` | Toasts and operating-system notifications |
 | Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins |
 | Models | `forge-ai` | Claude, OpenAI-compatible servers, Ollama, a Forge server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
 | Tools | `forge-mcp`, `forge-plugin` | MCP servers; JavaScript plugins with approval and their own tools |
 | Local data | `forge-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
-| Databases | `forge-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server; other databases are added as drivers |
+| Databases | `forge-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
 | Retrieval | `forge-retrieval` | Index documents and let a model search them |
 | Sync | `forge-sync` | Work offline, reconcile with a server later |
 | Networking | `forge-net` | Typed calls and streams between app and server |
@@ -79,16 +79,23 @@ These are gaps in what is already built. Each is a candidate for a later round.
 ### Databases
 
 - Tested against PostgreSQL 17, MySQL 8 and SQL Server 2022 in local containers. Encrypted connections to them, and other versions or hosted variants, are untested.
-- A connection runs one statement at a time; there is no connection pool for PostgreSQL or SQL Server, and no transactions API beyond sending `BEGIN` and `COMMIT` yourself.
-- There is no parameter binding. Values are put into a statement with `Connection::literal`, which is tested against each database with hostile text; SQL an app assembles any other way is not protected.
-- The database client edits one cell at a time, with no undo and no transaction around several edits. It does not notice a row someone else has changed since it was read, unless the row's key changed.
+- A connection runs one statement at a time; there is no connection pool for PostgreSQL or SQL Server.
+- A transaction is a list of statements given up front (`Connection::transaction`). There is no way to read inside one and then decide what to write. On MySQL a statement that changes a table's structure commits whatever came before it, as MySQL always does.
+- Bound values are text, numbers, true/false and no value. Binary data cannot be bound.
+- On PostgreSQL, a statement that binds values gets its results in a different form from one that does not. Common types read the same either way (tested: numbers, text, dates and times, UUID, JSON, one-dimensional arrays, enums). Less common ones, such as ranges, intervals and nested arrays, come back as text only from a statement without bound values, and as a size otherwise. The `?` JSON operator cannot be written in a statement that binds values; `jsonb_exists` can.
 - Values arrive as a small set of kinds (number, text, true/false, nothing, binary size). Dates, JSON, arrays and exact decimals too large for a float come back as text.
-- SQL Server reports no count of changed rows.
+- SQL Server gives a count of changed rows for INSERT, UPDATE, DELETE and MERGE, but not for those using OUTPUT or for other statements.
+- A column is recognized as a choice from a PostgreSQL enum, a MySQL `ENUM`, or a SQLite rule of the form `CHECK (column IN ('a', 'b'))`. SQL Server check constraints, other shapes of rule, and MySQL `SET` are not read, and those columns edit as text.
+- The database client saves pending changes together and requires each to find exactly one row by its primary key, so a row someone else removed stops the save. It does not notice that someone else changed other columns of a row; the later save wins for the columns it writes.
+- After a save the client reads the table again from the top, losing the scroll position and sort. A new row leaves its empty cells to the database, so it cannot put "no value" into a column that has a default. Tables without a primary key, and views, are read-only.
+- In the app itself the editors were driven against PostgreSQL and SQLite. MySQL and SQL Server are covered by the driver tests only.
 
 ### Theming, icons, notifications and data views
 
 - System notifications are tested only as far as handing them to the operating system. None has been confirmed appearing in the macOS notification centre.
-- Grid cells are edited as text in a plain field. There are no pickers for dates, true/false or a fixed list of choices, and no way to add or delete rows.
+- Grid editing is by mouse: a double-click starts an edit and undo is a method the app calls (the database client has buttons). There is no key to start editing a cell, no Cmd-Z, no selecting several cells, and no copy and paste of cells.
+- The time editor works in whole seconds. The date-and-time editor picks the day from the calendar; the time is typed. Neither offers a time zone.
+- Rows added to a grid stay at the bottom until saved. Pending changes live in memory: replacing the grid's data, or quitting, drops them.
 - The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.
 - There is no Forge wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
 - The database client's SQL box is a single line, with no highlighting or completion.

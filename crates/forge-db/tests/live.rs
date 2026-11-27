@@ -90,6 +90,11 @@ fn check(address: &str, create: &str, table_schema: Option<&str>, kinds: [Column
     let page = run(&db, &db.select_page(&things, 2, 1));
     assert_eq!(page.rows.len(), 2);
     assert_eq!(run(&db, &db.select_page(&things, 10, 3)).rows.len(), 0);
+    // In a stated order, the pages are the rows in that order.
+    let by = ["price".to_owned(), "id".to_owned()];
+    let ids = |limit, offset| run(&db, &db.select_ordered(&things, &by, limit, offset)).rows.iter().map(|row| row[0].clone()).collect::<Vec<_>>();
+    assert_eq!(ids(2, 0), [Value::Int(2), Value::Int(3)]);
+    assert_eq!(ids(2, 2), [Value::Int(1)]);
 
     // The table is listed, the database's own are not.
     let tables = block_on(db.tables()).unwrap();
