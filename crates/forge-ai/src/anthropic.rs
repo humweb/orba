@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use anyhow::{Context as _, anyhow, bail};
 use serde_json::{Value, json};
 
-use crate::sse::{Step, stream_sse};
-use crate::{ChatMessage, ChatModel, ChatStream};
+use crate::sse::stream_sse;
+use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall};
 
 const API_VERSION: &str = "2026-10-21";
 /// Enables `fallbacks`: on a safety decline the API re-runs the request on a
@@ -19,6 +21,7 @@ pub struct Anthropic {
     effort: String,
     system: Option<String>,
     fallbacks: bool,
+    eager_tool_input: bool,
     client: reqwest::Client,
 }
 
@@ -32,6 +35,7 @@ impl Anthropic {
             effort: "medium".into(),
             system: None,
             fallbacks: true,
+            eager_tool_input: true,
             client: reqwest::Client::new(),
         }
     }
@@ -74,17 +78,24 @@ impl Anthropic {
         self
     }
 
-    /// Points at a different host, e.g. a proxy that keeps the API key server-side.
-    pub fn base_url(mut self, base_url: impl Into<String>) -> Self {
-        self.base_url = base_url.into().trim_end_matches('/').to_owned();
+    /// Whether tool input streams as it is generated rather than arriving in
+    /// one burst once complete. On by default against the Anthropic API.
+    pub fn eager_tool_input(mut self, eager: bool) -> Self {
+        self.eager_tool_input = eager;
         self
     }
 
-    fn body(&self, messages: &[ChatMessage]) -> Value {
-        let messages: Vec<Value> = messages
-            .iter()
-            .map(|m| json!({ "role": m.role.as_str(), "content": m.content }))
-            .collect();
+    /// Points at a different host, e.g. a proxy that keeps the API key
+    /// server-side. This turns off [`Self::eager_tool_input`], which some
+    /// gateways reject; turn it back on if yours forwards to the real API.
+    pub fn base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into().trim_end_matches('/').to_owned();
+        self.eager_tool_input = false;
+        self
+    }
+
+    fn body(&self, request: &Request) -> Value {
+        let messages: Vec<Value> = request.messages.iter().filter_map(wire_message).collect();
         let mut body = json!({
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -99,8 +110,56 @@ impl Anthropic {
         if self.fallbacks {
             body["fallbacks"] = json!("default");
         }
+        if !request.tools.is_empty() {
+            let tools: Vec<Value> = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    let mut wire = json!({
+                        "name": tool.name,
+                        "description": tool.description,
+                        "input_schema": tool.input_schema,
+                    });
+                    if self.eager_tool_input {
+                        wire["eager_input_streaming"] = json!(true);
+                    }
+                    wire
+                })
+                .collect();
+            body["tools"] = json!(tools);
+        }
         body
     }
+}
+
+/// Converts a message to the API's shape, or `None` if it has nothing to send.
+fn wire_message(message: &ChatMessage) -> Option<Value> {
+    let content: Vec<Value> = message
+        .parts
+        .iter()
+        .filter_map(|part| match part {
+            // The API rejects empty text blocks.
+            Part::Text(text) if text.is_empty() => None,
+            Part::Text(text) => Some(json!({ "type": "text", "text": text })),
+            Part::ToolCall(call) => Some(json!({
+                "type": "tool_use",
+                "id": call.id,
+                "name": call.name,
+                // Malformed input was already reported to the model in the
+                // tool result; the block itself must still carry an object.
+                "input": if call.input.is_object() { call.input.clone() } else { json!({}) },
+            })),
+            Part::ToolResult(result) => Some(json!({
+                "type": "tool_result",
+                "tool_use_id": result.call_id,
+                "content": result.output,
+                "is_error": result.is_error,
+            })),
+            // Thinking and other provider blocks go back exactly as received.
+            Part::Opaque(block) => Some(block.clone()),
+        })
+        .collect();
+    (!content.is_empty()).then(|| json!({ "role": message.role.as_str(), "content": content }))
 }
 
 impl ChatModel for Anthropic {
@@ -108,40 +167,140 @@ impl ChatModel for Anthropic {
         self.model.clone()
     }
 
-    fn stream(&self, messages: Vec<ChatMessage>) -> ChatStream {
-        let mut request = self
+    fn stream(&self, request: Request) -> EventStream {
+        let mut http = self
             .client
             .post(format!("{}/v1/messages", self.base_url))
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", API_VERSION)
-            .json(&self.body(&messages));
+            .json(&self.body(&request));
         if self.fallbacks {
-            request = request.header("anthropic-beta", FALLBACK_BETA);
+            http = http.header("anthropic-beta", FALLBACK_BETA);
         }
-        stream_sse(request, on_event)
+        let mut reply = Reply::default();
+        stream_sse(http, move |data| reply.on_event(data))
     }
 }
 
-fn on_event(data: &str) -> anyhow::Result<Step> {
-    let event: Value = serde_json::from_str(data).context("malformed event from the API")?;
-    match event["type"].as_str() {
-        Some("content_block_delta") if event["delta"]["type"] == "text_delta" => {
-            Ok(Step::Delta(event["delta"]["text"].as_str().unwrap_or_default().to_owned()))
-        }
-        Some("message_delta") => match event["delta"]["stop_reason"].as_str() {
-            // The model (and any fallback) declined; text streamed so far is partial.
-            Some("refusal") => {
-                let reason = event["delta"]["stop_details"]["explanation"].as_str();
-                Err(anyhow!("the model declined this request{}", reason.map(|r| format!(": {r}")).unwrap_or_default()))
+/// Rebuilds the assistant message from stream events.
+///
+/// Each content block is kept as the JSON the API sent, with deltas applied,
+/// so blocks this code does not interpret (thinking and its signature, and
+/// anything added later) survive intact for the next request.
+#[derive(Default)]
+struct Reply {
+    blocks: BTreeMap<u64, Block>,
+    stop: Option<StopReason>,
+}
+
+struct Block {
+    json: Value,
+    /// Tool input arrives as fragments of JSON text.
+    input_json: String,
+}
+
+impl Reply {
+    fn on_event(&mut self, data: &str) -> anyhow::Result<Vec<Event>> {
+        let event: Value = serde_json::from_str(data).context("malformed event from the API")?;
+        let index = event["index"].as_u64().unwrap_or(0);
+        match event["type"].as_str() {
+            Some("content_block_start") => {
+                let json = event["content_block"].clone();
+                let started = (json["type"] == "tool_use").then(|| Event::ToolCallStarted {
+                    id: json["id"].as_str().unwrap_or_default().to_owned(),
+                    name: json["name"].as_str().unwrap_or_default().to_owned(),
+                });
+                self.blocks.insert(index, Block { json, input_json: String::new() });
+                Ok(started.into_iter().collect())
             }
-            Some("max_tokens") => Err(anyhow!("the reply was cut off at the max_tokens limit")),
-            _ => Ok(Step::Skip),
-        },
-        Some("message_stop") => Ok(Step::Done),
-        Some("error") => {
-            bail!("{}", event["error"]["message"].as_str().unwrap_or("the API reported an error"))
+            Some("content_block_delta") => {
+                let Some(block) = self.blocks.get_mut(&index) else { return Ok(Vec::new()) };
+                let delta = &event["delta"];
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        let text = delta["text"].as_str().unwrap_or_default();
+                        append(&mut block.json, "text", text);
+                        Ok(vec![Event::Text(text.to_owned())])
+                    }
+                    Some("thinking_delta") => {
+                        append(&mut block.json, "thinking", delta["thinking"].as_str().unwrap_or_default());
+                        Ok(Vec::new())
+                    }
+                    Some("signature_delta") => {
+                        block.json["signature"] = delta["signature"].clone();
+                        Ok(Vec::new())
+                    }
+                    Some("input_json_delta") => {
+                        block.input_json.push_str(delta["partial_json"].as_str().unwrap_or_default());
+                        Ok(Vec::new())
+                    }
+                    _ => Ok(Vec::new()),
+                }
+            }
+            Some("message_delta") => {
+                self.stop = match event["delta"]["stop_reason"].as_str() {
+                    // The model (and any fallback) declined. A refusal can cut
+                    // a tool call off mid-input, so the turn is discarded.
+                    Some("refusal") => {
+                        let reason = event["delta"]["stop_details"]["explanation"].as_str();
+                        return Err(anyhow!(
+                            "the model declined this request{}",
+                            reason.map(|r| format!(": {r}")).unwrap_or_default()
+                        ));
+                    }
+                    Some("tool_use") => Some(StopReason::ToolUse),
+                    Some("max_tokens") => Some(StopReason::MaxTokens),
+                    Some("pause_turn") => Some(StopReason::Pause),
+                    Some(_) => Some(StopReason::EndTurn),
+                    None => self.stop,
+                };
+                Ok(Vec::new())
+            }
+            Some("message_stop") => Ok(vec![Event::Finished(self.finish())]),
+            Some("error") => {
+                bail!("{}", event["error"]["message"].as_str().unwrap_or("the API reported an error"))
+            }
+            // `message_start`, `content_block_stop` and `ping` need no action.
+            _ => Ok(Vec::new()),
         }
-        // Thinking, tool and ping events carry no reply text.
-        _ => Ok(Step::Skip),
     }
+
+    fn finish(&mut self) -> Finish {
+        let parts = std::mem::take(&mut self.blocks)
+            .into_values()
+            .filter_map(|block| match block.json["type"].as_str() {
+                Some("text") => {
+                    let text = block.json["text"].as_str().unwrap_or_default();
+                    (!text.is_empty()).then(|| Part::Text(text.to_owned()))
+                }
+                Some("tool_use") => {
+                    // No fragments means the tool takes no input. Parse
+                    // strictly: with eager streaming the API does not validate
+                    // the JSON, so a parse failure is reported, never guessed at.
+                    let raw = if block.input_json.is_empty() { "{}" } else { &block.input_json };
+                    let (input, malformed_input) = match serde_json::from_str::<Value>(raw) {
+                        Ok(input) if input.is_object() => (input, None),
+                        _ => (json!({}), Some(raw.to_owned())),
+                    };
+                    Some(Part::ToolCall(ToolCall {
+                        id: block.json["id"].as_str().unwrap_or_default().to_owned(),
+                        name: block.json["name"].as_str().unwrap_or_default().to_owned(),
+                        input,
+                        malformed_input,
+                    }))
+                }
+                _ => Some(Part::Opaque(block.json)),
+            })
+            .collect();
+        Finish {
+            message: ChatMessage { role: Role::Assistant, parts },
+            stop: self.stop.unwrap_or(StopReason::EndTurn),
+        }
+    }
+}
+
+/// Appends `text` to the string field `key` of a JSON object.
+fn append(block: &mut Value, key: &str, text: &str) {
+    let current = block[key].as_str().unwrap_or_default();
+    block[key] = Value::String(format!("{current}{text}"));
 }

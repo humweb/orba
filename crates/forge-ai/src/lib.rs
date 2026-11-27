@@ -1,18 +1,23 @@
-//! Forge AI: the model interface and providers. No UI dependencies, so the
-//! same code runs in a desktop app and on a server.
+//! Forge AI: the model interface, providers, tools and the agent loop. No UI
+//! dependencies, so the same code runs in a desktop app and on a server.
 
+mod agent;
 mod anthropic;
 mod mock;
 mod openai;
 mod runtime;
 mod sse;
+mod tool;
 
+pub use agent::{Agent, AgentEvent, AgentStream, Approver};
 pub use anthropic::Anthropic;
 pub use mock::MockModel;
 pub use openai::OpenAiCompatible;
 pub use runtime::runtime;
+pub use tool::{NoArgs, Tool, ToolSpec};
 
 use futures::stream::BoxStream;
+use serde_json::Value;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -29,32 +34,128 @@ impl Role {
     }
 }
 
-#[derive(Clone, Debug)]
+/// A model's request to run a tool.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
+    /// The raw text the model produced when it was not valid JSON. The agent
+    /// loop reports it back to the model instead of running the tool.
+    pub malformed_input: Option<String>,
+}
+
+/// What a tool returned, sent back to the model.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToolResult {
+    pub call_id: String,
+    pub output: String,
+    pub is_error: bool,
+}
+
+/// One piece of a message.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Text(String),
+    ToolCall(ToolCall),
+    ToolResult(ToolResult),
+    /// A provider-specific block, such as Claude's signed thinking, kept
+    /// exactly as received. It must be sent back unchanged to the provider
+    /// that produced it; other providers skip it.
+    Opaque(Value),
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChatMessage {
     pub role: Role,
-    pub content: String,
+    pub parts: Vec<Part>,
 }
 
 impl ChatMessage {
-    pub fn user(content: impl Into<String>) -> Self {
-        Self { role: Role::User, content: content.into() }
+    pub fn user(text: impl Into<String>) -> Self {
+        Self { role: Role::User, parts: vec![Part::Text(text.into())] }
     }
 
-    pub fn assistant(content: impl Into<String>) -> Self {
-        Self { role: Role::Assistant, content: content.into() }
+    pub fn assistant(text: impl Into<String>) -> Self {
+        Self { role: Role::Assistant, parts: vec![Part::Text(text.into())] }
+    }
+
+    /// The message's text parts joined together.
+    pub fn text(&self) -> String {
+        self.parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Text(text) => Some(text.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCall> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::ToolCall(call) => Some(call),
+            _ => None,
+        })
     }
 }
 
-/// A stream of text deltas for one assistant reply.
-pub type ChatStream = BoxStream<'static, anyhow::Result<String>>;
+/// What to send to a model for one turn.
+#[derive(Clone, Debug, Default)]
+pub struct Request {
+    pub messages: Vec<ChatMessage>,
+    /// Tools the model may call this turn.
+    pub tools: Vec<ToolSpec>,
+}
+
+impl Request {
+    pub fn new(messages: Vec<ChatMessage>) -> Self {
+        Self { messages, tools: Vec::new() }
+    }
+}
+
+/// Why the model stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StopReason {
+    /// The reply is complete.
+    EndTurn,
+    /// The model is waiting for the results of its tool calls.
+    ToolUse,
+    /// The reply hit the output limit and is cut off. Any tool call in it may
+    /// be truncated and must not be run.
+    MaxTokens,
+    /// The provider paused a long turn; send the conversation again to resume.
+    Pause,
+}
+
+/// The end of one model turn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Finish {
+    /// The complete assistant message. Append it to the conversation as is:
+    /// it can carry [`Part::Opaque`] blocks the provider needs to see again.
+    pub message: ChatMessage,
+    pub stop: StopReason,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Event {
+    /// Reply text to append.
+    Text(String),
+    /// The model began a tool call; its input is still streaming.
+    ToolCallStarted { id: String, name: String },
+    /// Always the last event of a successful turn.
+    Finished(Finish),
+}
+
+/// The events of one model turn. A refusal or failure arrives as an `Err`.
+pub type EventStream = BoxStream<'static, anyhow::Result<Event>>;
 
 /// A model that turns a conversation into a streamed reply.
 ///
 /// The returned stream can be polled from any executor, including a UI
-/// thread: providers do their I/O on [`runtime`] and forward deltas through a
+/// thread: providers do their I/O on [`runtime`] and forward events through a
 /// channel. Dropping the stream cancels the request.
 pub trait ChatModel: Send + Sync + 'static {
     fn name(&self) -> String;
 
-    fn stream(&self, messages: Vec<ChatMessage>) -> ChatStream;
+    fn stream(&self, request: Request) -> EventStream;
 }

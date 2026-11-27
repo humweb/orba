@@ -1,12 +1,10 @@
 //! Server-sent events: an incremental parser and the request driver shared by
 //! the HTTP providers.
 
-use std::ops::ControlFlow;
-
-use anyhow::{Context as _, anyhow};
+use anyhow::{Context as _, anyhow, bail};
 use futures::{StreamExt as _, channel::mpsc};
 
-use crate::{ChatStream, runtime};
+use crate::{Event, EventStream, runtime};
 
 /// Splits a byte stream into SSE events, yielding each event's `data` payload.
 ///
@@ -48,23 +46,14 @@ impl SseParser {
     }
 }
 
-/// What a provider extracted from one SSE event.
-pub(crate) enum Step {
-    /// Text to append to the reply.
-    Delta(String),
-    /// Nothing to show for this event.
-    Skip,
-    /// The reply is complete.
-    Done,
-}
-
-/// Sends `request` on the shared runtime and turns its SSE response into a
-/// [`ChatStream`], using `on_event` to interpret each event's data.
+/// Sends `request` on the shared runtime and turns its SSE response into an
+/// [`EventStream`], using `on_event` to interpret each event's data. The
+/// stream ends after the first [`Event::Finished`].
 pub(crate) fn stream_sse(
     request: reqwest::RequestBuilder,
-    mut on_event: impl FnMut(&str) -> anyhow::Result<Step> + Send + 'static,
-) -> ChatStream {
-    let (tx, rx) = mpsc::unbounded::<anyhow::Result<String>>();
+    mut on_event: impl FnMut(&str) -> anyhow::Result<Vec<Event>> + Send + 'static,
+) -> EventStream {
+    let (tx, rx) = mpsc::unbounded::<anyhow::Result<Event>>();
     runtime().spawn(async move {
         let run = async {
             let response = request.send().await.context("request failed")?;
@@ -78,19 +67,17 @@ pub(crate) fn stream_sse(
             while let Some(chunk) = body.next().await {
                 let chunk = chunk.context("connection lost mid-reply")?;
                 for data in parser.feed(&chunk) {
-                    match on_event(&data)? {
-                        Step::Delta(text) => {
-                            // The receiver was dropped: the reply was cancelled.
-                            if tx.unbounded_send(Ok(text)).is_err() {
-                                return Ok(ControlFlow::Break(()));
-                            }
+                    for event in on_event(&data)? {
+                        let finished = matches!(event, Event::Finished(_));
+                        // A failed send means the receiver was dropped: the
+                        // reply was cancelled.
+                        if tx.unbounded_send(Ok(event)).is_err() || finished {
+                            return Ok(());
                         }
-                        Step::Skip => {}
-                        Step::Done => return Ok(ControlFlow::Break(())),
                     }
                 }
             }
-            Ok(ControlFlow::Continue(()))
+            bail!("the connection closed before the reply finished")
         };
         // Returning from this task drops the response, which closes the connection.
         if let Err(error) = run.await {

@@ -1,12 +1,16 @@
 use std::{thread, time::Duration};
 
 use futures::{StreamExt as _, channel::mpsc};
+use serde_json::json;
 
-use crate::{ChatMessage, ChatModel, ChatStream};
+use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall};
 
-/// An offline model that streams a canned markdown reply. For demos and tests.
+/// An offline model that streams canned markdown. For demos and tests.
+///
+/// Given a tool that needs no input, it calls that tool once and then quotes
+/// the result, which exercises the whole agent loop without a network.
 pub struct MockModel {
-    /// Delay between deltas.
+    /// Delay between text deltas.
     pub delay: Duration,
 }
 
@@ -21,25 +25,64 @@ impl ChatModel for MockModel {
         "mock".into()
     }
 
-    fn stream(&self, messages: Vec<ChatMessage>) -> ChatStream {
-        let prompt = messages.last().map(|m| m.content.clone()).unwrap_or_default();
-        let reply = format!(
-            "You said: **{prompt}**\n\nThis reply comes from `MockModel`, so no network is involved.\n\n\
-             ```rust\nfn main() {{\n    println!(\"hello from forge\");\n}}\n```\n\n\
-             - Streaming goes through the same `ChatModel` trait real providers use.\n\
-             - Swap the model by registering a different one in a plugin.\n"
-        );
+    fn stream(&self, request: Request) -> EventStream {
+        let last = request.messages.last();
+        let tool_results: Vec<&str> = last
+            .into_iter()
+            .flat_map(|message| &message.parts)
+            .filter_map(|part| match part {
+                Part::ToolResult(result) => Some(result.output.as_str()),
+                _ => None,
+            })
+            .collect();
+        let callable = request.tools.iter().find(|tool| {
+            tool.input_schema["required"].as_array().is_none_or(|required| required.is_empty())
+        });
+
+        let (text, call) = if !tool_results.is_empty() {
+            (format!("The tool returned: **{}**\n\nThat came back through the agent loop.\n", tool_results.join(", ")), None)
+        } else if let Some(tool) = callable {
+            let call = ToolCall {
+                id: format!("mock_call_{}", request.messages.len()),
+                name: tool.name.clone(),
+                input: json!({}),
+                malformed_input: None,
+            };
+            (format!("Let me use `{}` for that.\n", tool.name), Some(call))
+        } else {
+            let prompt = last.map(ChatMessage::text).unwrap_or_default();
+            let reply = format!(
+                "You said: **{prompt}**\n\nThis reply comes from `MockModel`, so no network is involved.\n\n\
+                 ```rust\nfn main() {{\n    println!(\"hello from forge\");\n}}\n```\n\n\
+                 - Streaming goes through the same `ChatModel` trait real providers use.\n\
+                 - Swap the model by registering a different one in a plugin.\n"
+            );
+            (reply, None)
+        };
+
         let delay = self.delay;
         let (tx, rx) = mpsc::unbounded();
         thread::spawn(move || {
-            let chars: Vec<char> = reply.chars().collect();
+            let chars: Vec<char> = text.chars().collect();
             for piece in chars.chunks(4) {
                 // A send error means the receiver was dropped: the reply was cancelled.
-                if tx.unbounded_send(Ok(piece.iter().collect::<String>())).is_err() {
+                if tx.unbounded_send(Ok(Event::Text(piece.iter().collect()))).is_err() {
                     return;
                 }
                 thread::sleep(delay);
             }
+            let mut parts = vec![Part::Text(text)];
+            let stop = match call {
+                Some(call) => {
+                    let started = Event::ToolCallStarted { id: call.id.clone(), name: call.name.clone() };
+                    let _ = tx.unbounded_send(Ok(started));
+                    parts.push(Part::ToolCall(call));
+                    StopReason::ToolUse
+                }
+                None => StopReason::EndTurn,
+            };
+            let message = ChatMessage { role: Role::Assistant, parts };
+            let _ = tx.unbounded_send(Ok(Event::Finished(Finish { message, stop })));
         });
         rx.boxed()
     }

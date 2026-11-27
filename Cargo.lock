@@ -1763,6 +1763,7 @@ dependencies = [
  "forge-data",
  "futures",
  "gpui-kit",
+ "serde_json",
 ]
 
 [[package]]
@@ -1772,6 +1773,8 @@ dependencies = [
  "anyhow",
  "futures",
  "reqwest",
+ "schemars",
+ "serde",
  "serde_json",
  "tokio",
 ]

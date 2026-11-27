@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
+
 use anyhow::Context as _;
 use serde_json::{Value, json};
 
-use crate::sse::{Step, stream_sse};
-use crate::{ChatMessage, ChatModel, ChatStream};
+use crate::sse::stream_sse;
+use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall};
 
 /// Any server speaking the OpenAI chat-completions protocol: OpenAI itself,
 /// Ollama, LM Studio, vLLM and most gateways.
@@ -41,6 +43,64 @@ impl OpenAiCompatible {
         self.system = Some(system.into());
         self
     }
+
+    fn body(&self, request: &Request) -> Value {
+        let mut messages: Vec<Value> = Vec::new();
+        if let Some(system) = &self.system {
+            messages.push(json!({ "role": "system", "content": system }));
+        }
+        for message in &request.messages {
+            wire_message(message, &mut messages);
+        }
+        let mut body = json!({ "model": self.model, "stream": true, "messages": messages });
+        if !request.tools.is_empty() {
+            let tools: Vec<Value> = request
+                .tools
+                .iter()
+                .map(|tool| {
+                    json!({
+                        "type": "function",
+                        "function": {
+                            "name": tool.name,
+                            "description": tool.description,
+                            "parameters": tool.input_schema,
+                        },
+                    })
+                })
+                .collect();
+            body["tools"] = json!(tools);
+        }
+        body
+    }
+}
+
+/// Appends the protocol's messages for one of ours: each tool result is its
+/// own `tool` message, and provider-specific blocks from other APIs are skipped.
+fn wire_message(message: &ChatMessage, out: &mut Vec<Value>) {
+    for part in &message.parts {
+        if let Part::ToolResult(result) = part {
+            out.push(json!({ "role": "tool", "tool_call_id": result.call_id, "content": result.output }));
+        }
+    }
+    let text = message.text();
+    let calls: Vec<Value> = message
+        .tool_calls()
+        .map(|call| {
+            json!({
+                "id": call.id,
+                "type": "function",
+                "function": { "name": call.name, "arguments": call.input.to_string() },
+            })
+        })
+        .collect();
+    if text.is_empty() && calls.is_empty() {
+        return;
+    }
+    let mut wire = json!({ "role": message.role.as_str(), "content": text });
+    if !calls.is_empty() {
+        wire["tool_calls"] = json!(calls);
+    }
+    out.push(wire);
 }
 
 impl ChatModel for OpenAiCompatible {
@@ -48,34 +108,97 @@ impl ChatModel for OpenAiCompatible {
         self.model.clone()
     }
 
-    fn stream(&self, messages: Vec<ChatMessage>) -> ChatStream {
-        let mut wire: Vec<Value> = Vec::with_capacity(messages.len() + 1);
-        if let Some(system) = &self.system {
-            wire.push(json!({ "role": "system", "content": system }));
-        }
-        wire.extend(messages.iter().map(|m| json!({ "role": m.role.as_str(), "content": m.content })));
-
-        let mut request = self
+    fn stream(&self, request: Request) -> EventStream {
+        let mut http = self
             .client
             .post(format!("{}/chat/completions", self.base_url))
-            .json(&json!({ "model": self.model, "stream": true, "messages": wire }));
+            .json(&self.body(&request));
         if let Some(key) = &self.api_key {
-            request = request.bearer_auth(key);
+            http = http.bearer_auth(key);
         }
-        stream_sse(request, on_event)
+        let mut reply = Reply::default();
+        stream_sse(http, move |data| reply.on_event(data))
     }
 }
 
-fn on_event(data: &str) -> anyhow::Result<Step> {
-    if data == "[DONE]" {
-        return Ok(Step::Done);
+#[derive(Default)]
+struct Reply {
+    text: String,
+    calls: BTreeMap<u64, PendingCall>,
+}
+
+#[derive(Default)]
+struct PendingCall {
+    id: String,
+    name: String,
+    arguments: String,
+}
+
+impl Reply {
+    fn on_event(&mut self, data: &str) -> anyhow::Result<Vec<Event>> {
+        if data == "[DONE]" {
+            // Servers that omit `finish_reason` still end with this marker.
+            return Ok(vec![Event::Finished(self.finish(None))]);
+        }
+        let event: Value = serde_json::from_str(data).context("malformed event from the server")?;
+        if let Some(message) = event["error"]["message"].as_str() {
+            anyhow::bail!("{message}");
+        }
+        let choice = &event["choices"][0];
+        let mut events = Vec::new();
+
+        if let Some(text) = choice["delta"]["content"].as_str().filter(|text| !text.is_empty()) {
+            self.text.push_str(text);
+            events.push(Event::Text(text.to_owned()));
+        }
+        for delta in choice["delta"]["tool_calls"].as_array().into_iter().flatten() {
+            let index = delta["index"].as_u64().unwrap_or(0);
+            let is_new = !self.calls.contains_key(&index);
+            let call = self.calls.entry(index).or_default();
+            if let Some(id) = delta["id"].as_str() {
+                call.id = id.to_owned();
+            }
+            if let Some(name) = delta["function"]["name"].as_str() {
+                call.name.push_str(name);
+            }
+            if let Some(arguments) = delta["function"]["arguments"].as_str() {
+                call.arguments.push_str(arguments);
+            }
+            if is_new {
+                events.push(Event::ToolCallStarted { id: call.id.clone(), name: call.name.clone() });
+            }
+        }
+        if let Some(reason) = choice["finish_reason"].as_str() {
+            events.push(Event::Finished(self.finish(Some(reason))));
+        }
+        Ok(events)
     }
-    let event: Value = serde_json::from_str(data).context("malformed event from the server")?;
-    if let Some(message) = event["error"]["message"].as_str() {
-        anyhow::bail!("{message}");
-    }
-    match event["choices"][0]["delta"]["content"].as_str() {
-        Some(text) if !text.is_empty() => Ok(Step::Delta(text.to_owned())),
-        _ => Ok(Step::Skip),
+
+    fn finish(&mut self, reason: Option<&str>) -> Finish {
+        let mut parts = Vec::new();
+        if !self.text.is_empty() {
+            parts.push(Part::Text(std::mem::take(&mut self.text)));
+        }
+        for (index, call) in std::mem::take(&mut self.calls) {
+            let raw = if call.arguments.trim().is_empty() { "{}" } else { call.arguments.as_str() };
+            let (input, malformed_input) = match serde_json::from_str::<Value>(raw) {
+                Ok(input) if input.is_object() => (input, None),
+                _ => (json!({}), Some(raw.to_owned())),
+            };
+            parts.push(Part::ToolCall(ToolCall {
+                // Some local servers leave the id out; results still need one to refer to.
+                id: if call.id.is_empty() { format!("call_{index}") } else { call.id },
+                name: call.name,
+                input,
+                malformed_input,
+            }));
+        }
+        let has_calls = parts.iter().any(|part| matches!(part, Part::ToolCall(_)));
+        let stop = match reason {
+            Some("length") => StopReason::MaxTokens,
+            _ if has_calls => StopReason::ToolUse,
+            _ => StopReason::EndTurn,
+        };
+        Finish { message: ChatMessage { role: Role::Assistant, parts }, stop }
     }
 }
