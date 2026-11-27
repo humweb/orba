@@ -1,13 +1,16 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use anyhow::{Context as _, anyhow};
+use anyhow::anyhow;
+use forge_ai::Tool;
 use gpui_kit::{App, Entity, Global, Window};
 use gpui_shell::plugin::{MANIFEST_FILE, PluginManager, PluginManifest};
 use gpui_shell::{HostModule, ScriptView, ShellRuntime};
 use serde_json::Value;
 
 use crate::approvals::{Approvals, describe, fingerprint};
+use crate::tools::ToolBridge;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PluginStatus {
@@ -36,6 +39,9 @@ struct Entry {
     /// The manifest the permissions shown to the user were read from.
     manifest: PluginManifest,
     fingerprint: String,
+    /// Each plugin has its own manager, because a manager's host modules are
+    /// shared by everything it loads and each plugin needs modules of its own.
+    manager: PluginManager,
 }
 
 /// Marks that the script runtime has been set up for this app.
@@ -43,11 +49,15 @@ struct ShellReady;
 
 impl Global for ShellReady {}
 
+type HostModules = Box<dyn Fn(&str) -> Vec<HostModule>>;
+
 /// The plugins installed in one folder: discovery, approval, loading.
 pub struct ScriptPlugins {
-    manager: PluginManager,
     runtime: Rc<ShellRuntime>,
     directory: PathBuf,
+    data_home: PathBuf,
+    host_modules: HostModules,
+    tools: ToolBridge,
     approvals: Approvals,
     entries: Vec<Entry>,
     problems: Vec<String>,
@@ -57,12 +67,14 @@ impl ScriptPlugins {
     /// Prepares to load plugins from the subfolders of `directory`.
     ///
     /// `data_home` is where each plugin's own data and the record of the
-    /// user's approvals are kept. `host_modules` are the Rust functions every
-    /// plugin may import; they are the whole of the app's API to plugins.
+    /// user's approvals are kept. `host_modules` is called with a plugin's id
+    /// and returns the Rust functions that plugin may import; together with
+    /// the built-in `forge-tools` module they are the whole of the app's API
+    /// to plugins.
     pub fn new(
         directory: impl Into<PathBuf>,
         data_home: impl Into<PathBuf>,
-        host_modules: Vec<HostModule>,
+        host_modules: impl Fn(&str) -> Vec<HostModule> + 'static,
         cx: &mut App,
     ) -> anyhow::Result<Self> {
         let (directory, data_home) = (directory.into(), data_home.into());
@@ -70,46 +82,53 @@ impl ScriptPlugins {
             gpui_shell::init(cx);
             cx.set_global(ShellReady);
         }
-        let mut manager = PluginManager::new(vec![directory.clone()]).with_data_home(data_home.clone());
-        for module in host_modules {
-            manager = manager.with_host_module(module).map_err(|error| anyhow!("{error:?}"))?;
-        }
         Ok(Self {
-            manager,
             runtime: gpui_shell::components::new_isolated_runtime()?,
-            directory,
             approvals: Approvals::load(data_home.join("plugin-approvals.json")),
+            directory,
+            data_home,
+            host_modules: Box::new(host_modules),
+            tools: ToolBridge::new(),
             entries: Vec::new(),
             problems: Vec::new(),
         })
     }
 
+    /// How long a plugin's script has to answer one tool call. One minute by
+    /// default. Set this before the first [`Self::scan`].
+    pub fn tool_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.tools = ToolBridge::new().call_timeout(timeout);
+        self
+    }
+
     /// Reads every plugin's manifest and starts the ones the user has already
     /// enabled. Reading manifests runs no plugin code.
     pub fn scan(&mut self, window: &mut Window, cx: &mut App) {
-        for id in self.loaded_ids() {
-            self.manager.unload(&id);
-        }
+        self.unload_all();
         self.entries.clear();
         self.problems.clear();
 
-        for result in self.manager.discover() {
-            match result {
-                Ok(manifest) => match self.read_request(&manifest) {
-                    Ok(capabilities) => self.entries.push(Entry {
-                        info: PluginInfo {
-                            id: manifest.id().to_owned(),
-                            name: manifest.name().to_owned(),
-                            version: manifest.version().to_owned(),
-                            permissions: describe(&capabilities),
-                            status: PluginStatus::NeedsApproval,
-                        },
-                        fingerprint: fingerprint(&capabilities),
-                        manifest,
-                    }),
-                    Err(error) => self.problems.push(format!("{error:#}")),
-                },
-                Err(error) => self.problems.push(error.to_string()),
+        let mut roots: Vec<PathBuf> = std::fs::read_dir(&self.directory)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.join(MANIFEST_FILE).is_file())
+            .collect();
+        // Folder order differs between filesystems; a list that reorders
+        // itself between launches would be confusing.
+        roots.sort();
+
+        let mut seen = BTreeSet::new();
+        for root in roots {
+            match self.discover(&root) {
+                Ok(entry) if seen.insert(entry.info.id.clone()) => self.entries.push(entry),
+                Ok(entry) => self.problems.push(format!(
+                    "{}: another plugin already uses the id `{}`",
+                    root.display(),
+                    entry.info.id
+                )),
+                Err(error) => self.problems.push(format!("{error:#}")),
             }
         }
 
@@ -124,28 +143,41 @@ impl ScriptPlugins {
         }
     }
 
-    /// Finds the request a discovered manifest makes, as written in its file.
-    ///
-    /// The file is read again here, so it is checked against the manifest the
-    /// plugin manager holds: what the user is shown must be what gets granted.
-    fn read_request(&self, manifest: &PluginManifest) -> anyhow::Result<Value> {
-        let candidates = std::fs::read_dir(&self.directory)
-            .with_context(|| format!("could not read {}", self.directory.display()))?
-            .flatten()
-            .map(|entry| entry.path().join(MANIFEST_FILE))
-            .chain([self.directory.join(MANIFEST_FILE)]);
-        for path in candidates {
-            let Ok(source) = std::fs::read_to_string(&path) else { continue };
-            if PluginManifest::parse(&source).ok().as_ref() == Some(manifest) {
-                let json: Value = serde_json::from_str(&source)?;
-                return Ok(json.get("capabilities").cloned().unwrap_or(Value::Null));
-            }
-        }
-        Err(anyhow!("the manifest of plugin `{}` changed while it was being read; scan again", manifest.id()))
-    }
+    /// Reads one plugin folder without running anything in it.
+    fn discover(&self, root: &Path) -> anyhow::Result<Entry> {
+        let path = root.join(MANIFEST_FILE);
+        let source = std::fs::read_to_string(&path).map_err(|error| anyhow!("{}: {error}", path.display()))?;
+        let id = PluginManifest::parse(&source).map_err(|error| anyhow!("{}: {error}", path.display()))?.id().to_owned();
 
-    fn loaded_ids(&self) -> Vec<String> {
-        self.manager.loaded().map(|plugin| plugin.id().to_owned()).collect()
+        let mut manager = PluginManager::new(vec![root.to_path_buf()]).with_data_home(self.data_home.clone());
+        let modules = (self.host_modules)(&id).into_iter().chain([self.tools.host_module(&id)]);
+        for module in modules {
+            manager = manager.with_host_module(module).map_err(|error| anyhow!("{error:?}"))?;
+        }
+        let manifest = match manager.discover().pop() {
+            Some(Ok(manifest)) => manifest,
+            Some(Err(error)) => return Err(anyhow!("{error}")),
+            None => return Err(anyhow!("{}: no plugin found", root.display())),
+        };
+        // The manager read the file itself. What the user is shown must be
+        // what the manager will grant, so the two readings have to agree.
+        if PluginManifest::parse(&source).ok().as_ref() != Some(&manifest) {
+            return Err(anyhow!("{}: the manifest changed while it was being read; scan again", path.display()));
+        }
+        let json: Value = serde_json::from_str(&source)?;
+        let capabilities = json.get("capabilities").cloned().unwrap_or(Value::Null);
+        Ok(Entry {
+            info: PluginInfo {
+                id: manifest.id().to_owned(),
+                name: manifest.name().to_owned(),
+                version: manifest.version().to_owned(),
+                permissions: describe(&capabilities),
+                status: PluginStatus::NeedsApproval,
+            },
+            fingerprint: fingerprint(&capabilities),
+            manifest,
+            manager,
+        })
     }
 
     fn entry_mut(&mut self, id: &str) -> Option<&mut Entry> {
@@ -154,19 +186,33 @@ impl ScriptPlugins {
 
     /// Starts an approved plugin, recording the outcome in its status.
     fn load(&mut self, id: &str, window: &mut Window, cx: &mut App) {
-        let Some(entry) = self.entries.iter().find(|entry| entry.info.id == id) else { return };
-        let allowed = self.approvals.allows(id, &entry.fingerprint);
+        let runtime = self.runtime.clone();
+        let Some(index) = self.entries.iter().position(|entry| entry.info.id == id) else { return };
+        let allowed = self.approvals.allows(id, &self.entries[index].fingerprint);
+        let entry = &mut self.entries[index];
         let shown = entry.manifest.clone();
         // The manager grants what the manifest it holds asks for, so that must
         // be the very manifest the user's approval was given for.
-        let outcome = self.manager.load(&self.runtime, id, |loading| allowed && *loading == shown, window, cx);
-        let status = match outcome {
+        let outcome = entry.manager.load(&runtime, id, |loading| allowed && *loading == shown, window, cx);
+        entry.info.status = match outcome {
             Ok(()) => PluginStatus::Loaded,
             Err(_) if !allowed => PluginStatus::NeedsApproval,
             Err(error) => PluginStatus::Failed(format!("{error:#}")),
         };
+    }
+
+    /// Stops one plugin's script and withdraws the tools it provided.
+    fn unload(&mut self, id: &str) {
         if let Some(entry) = self.entry_mut(id) {
-            entry.info.status = status;
+            entry.manager.unload(id);
+        }
+        self.tools.remove(id);
+    }
+
+    fn unload_all(&mut self) {
+        let ids: Vec<String> = self.entries.iter().map(|entry| entry.info.id.clone()).collect();
+        for id in ids {
+            self.unload(&id);
         }
     }
 
@@ -185,7 +231,7 @@ impl ScriptPlugins {
 
     /// Stops `id` and forgets that the user enabled it.
     pub fn revoke(&mut self, id: &str) -> anyhow::Result<()> {
-        self.manager.unload(id);
+        self.unload(id);
         if let Some(entry) = self.entry_mut(id) {
             entry.info.status = PluginStatus::NeedsApproval;
         }
@@ -208,7 +254,23 @@ impl ScriptPlugins {
 
     /// The view a running plugin draws, for placing in the app's layout.
     pub fn panel(&self, id: &str) -> Option<Entity<ScriptView>> {
-        self.manager.plugin(id).map(|plugin| plugin.view().clone())
+        let entry = self.entries.iter().find(|entry| entry.info.id == id)?;
+        entry.manager.plugin(id).map(|plugin| plugin.view().clone())
+    }
+
+    /// The chat tools provided by running plugins, each requiring the user's
+    /// approval per call. Read this again after enabling or disabling a plugin.
+    ///
+    /// A plugin's tool runs that plugin's script with the access the user
+    /// granted it, on input chosen by the model, so approval is the default.
+    pub fn tools(&self) -> Vec<Tool> {
+        self.tools.tools(true)
+    }
+
+    /// The same tools without approval prompts. Use only when every installed
+    /// plugin is one you wrote or reviewed.
+    pub fn trusted_tools(&self) -> Vec<Tool> {
+        self.tools.tools(false)
     }
 
     pub fn directory(&self) -> &Path {
@@ -218,8 +280,6 @@ impl ScriptPlugins {
 
 impl Drop for ScriptPlugins {
     fn drop(&mut self) {
-        for id in self.loaded_ids() {
-            self.manager.unload(&id);
-        }
+        self.unload_all();
     }
 }

@@ -2788,10 +2788,13 @@ name = "forge-plugin"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "forge-ai",
+ "futures",
  "gpui-kit",
  "gpui-shell",
  "serde_json",
  "tempfile",
+ "tokio",
 ]
 
 [[package]]

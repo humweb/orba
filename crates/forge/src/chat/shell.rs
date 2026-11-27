@@ -80,6 +80,8 @@ enum Incoming {
 pub struct ChatShell {
     model: Option<Arc<dyn ChatModel>>,
     tools: Vec<Tool>,
+    /// Tools supplied after creation, such as those of plugins enabled later.
+    extra_tools: Vec<Tool>,
     store: Option<ChatStore>,
     /// The saved conversation being shown. Created on the first message.
     conversation: Option<i64>,
@@ -146,6 +148,7 @@ impl ChatShell {
         let mut this = Self {
             model,
             tools,
+            extra_tools: Vec::new(),
             store,
             conversation: None,
             conversations: Vec::new(),
@@ -245,6 +248,12 @@ impl ChatShell {
         self.clear(cx);
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
+    }
+
+    /// Replaces the tools available on top of those plugins registered at
+    /// startup. Takes effect from the next message.
+    pub fn set_extra_tools(&mut self, tools: Vec<Tool>) {
+        self.extra_tools = tools;
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -437,7 +446,7 @@ impl ChatShell {
         // The agent runs off the UI thread, so it asks for approval by sending
         // the call here along with a channel for the answer.
         let (ask, questions) = mpsc::unbounded();
-        let agent = Agent::new(model).tools(self.tools.clone()).approver(move |call: &ToolCall| {
+        let agent = Agent::new(model).tools(self.tools.clone()).tools(self.extra_tools.clone()).approver(move |call: &ToolCall| {
             let (answer, decision) = oneshot::channel();
             let _ = ask.unbounded_send((call.clone(), answer));
             // A dropped answer means the reply was stopped: decline.

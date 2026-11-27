@@ -83,10 +83,13 @@ impl Sandbox {
             if !cx.has_global::<gpui_kit::component::Theme>() {
                 gpui_kit::init(cx);
             }
-            let module = HostModule::new("host").function("record", move |arguments| {
-                reports.borrow_mut().push(arguments.value(0)?.as_str().unwrap_or_default().to_owned());
-                Ok(HostValue::Null)
-            });
+            let modules = move |_: &str| {
+                let reports = reports.clone();
+                vec![HostModule::new("host").function("record", move |arguments| {
+                    reports.borrow_mut().push(arguments.value(0)?.as_str().unwrap_or_default().to_owned());
+                    Ok(HostValue::Null)
+                })]
+            };
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(Bounds {
                     origin: Point::default(),
@@ -95,7 +98,9 @@ impl Sandbox {
                 ..Default::default()
             };
             let (window, host) = gpui_kit::open_window(options, cx, |window, cx| {
-                let plugins = ScriptPlugins::new(plugins, data, vec![module], cx).expect("set up plugins");
+                let plugins = ScriptPlugins::new(plugins, data, modules, cx)
+                    .expect("set up plugins")
+                    .tool_timeout(Duration::from_millis(400));
                 cx.new(|cx| PluginHost::new(plugins, window, cx))
             })
             .expect("open test window");
@@ -266,4 +271,196 @@ fn a_broken_plugin_is_reported_without_hiding_the_others(cx: &mut TestAppContext
         window.click("forge-plugin-enable", cx);
     });
     assert_eq!(status(cx, &host, NOTES), PluginStatus::Loaded);
+}
+
+/// A plugin that provides chat tools: one that works, one that throws, and
+/// one that never answers.
+const TOOLS_SCRIPT: &str = r#"
+import { View, div } from "gpui-kit";
+import { register, next_call, finish } from "forge-tools";
+
+register({
+  name: "shout",
+  description: "Upper-case some text.",
+  input_schema: {
+    type: "object",
+    properties: { text: { type: "string" }, times: { type: "integer" } },
+    required: ["text", "times"],
+  },
+});
+register({ name: "explode", description: "Always throws.", input_schema: { type: "object", properties: {} } });
+register({ name: "stall", description: "Never answers.", input_schema: { type: "object", properties: {} } });
+
+(async () => {
+  for (;;) {
+    const call = await next_call();
+    if (call.tool === "stall") continue;
+    try {
+      if (call.tool === "explode") throw new Error("kaboom");
+      finish(call.id, `${call.input.text.toUpperCase()} x${call.input.times}`, false);
+    } catch (error) {
+      finish(call.id, error.message, true);
+    }
+  }
+})();
+
+export default class Tools extends View {
+  render() { return div().child("Tools panel"); }
+}
+"#;
+
+const TOOLS: &str = "com.example.tools";
+
+mod agent {
+    use std::sync::Arc;
+
+    use forge_ai::{
+        Agent, AgentEvent, ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role,
+        StopReason, Tool, ToolCall, ToolResult,
+    };
+    use futures::StreamExt as _;
+
+    /// A model that calls one tool, then stops.
+    struct OneCall(ToolCall);
+
+    impl ChatModel for OneCall {
+        fn name(&self) -> String {
+            "one-call".into()
+        }
+
+        fn stream(&self, request: Request) -> EventStream {
+            let finish = if request.messages.len() == 1 {
+                Finish {
+                    message: ChatMessage { role: Role::Assistant, parts: vec![Part::ToolCall(self.0.clone())] },
+                    stop: StopReason::ToolUse,
+                }
+            } else {
+                Finish { message: ChatMessage::assistant("done"), stop: StopReason::EndTurn }
+            };
+            futures::stream::iter([Ok(Event::Finished(finish))]).boxed()
+        }
+    }
+
+    /// Starts an agent run that calls `name` once, on its own thread, and
+    /// returns where its result will arrive.
+    pub fn start(tools: Vec<Tool>, name: &str, input: serde_json::Value) -> std::sync::mpsc::Receiver<ToolResult> {
+        let call = ToolCall { id: "1".into(), name: name.into(), input, malformed_input: None };
+        let agent = Agent::new(Arc::new(OneCall(call))).tools(tools);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut events = agent.run(vec![ChatMessage::user("go")]);
+            futures::executor::block_on(async {
+                while let Some(event) = events.next().await {
+                    if let Ok(AgentEvent::ToolResult(result)) = event {
+                        let _ = tx.send(result);
+                        return;
+                    }
+                }
+            });
+        });
+        rx
+    }
+}
+
+/// Runs one tool call to completion, letting the plugin's script run meanwhile.
+fn call_tool(cx: &mut TestAppContext, tools: Vec<forge_ai::Tool>, name: &str, input: serde_json::Value) -> forge_ai::ToolResult {
+    let pending = agent::start(tools, name, input);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if let Ok(result) = pending.try_recv() {
+            return result;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for `{name}`");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn open_with_tools(cx: &mut TestAppContext) -> (Sandbox, AnyWindowHandle, Entity<PluginHost>) {
+    let sandbox = Sandbox::new();
+    write_plugin(&sandbox.plugins, "tools", "{}", TOOLS_SCRIPT);
+    let (window, host) = sandbox.open(cx);
+    (sandbox, window, host)
+}
+
+fn enable(cx: &mut TestAppContext, window: AnyWindowHandle, id: &str) {
+    in_window(cx, window, |window, cx| {
+        window.click(gpui_kit::SharedString::from(format!("forge-plugin-row-{id}")), cx);
+        window.click("forge-plugin-enable", cx);
+    });
+}
+
+#[gpui_kit::test]
+fn a_plugin_provides_tools_only_while_it_is_enabled(cx: &mut TestAppContext) {
+    let (_sandbox, window, host) = open_with_tools(cx);
+    assert!(host.read_with(cx, |host, _| host.plugins().tools().is_empty()));
+
+    enable(cx, window, TOOLS);
+
+    let tools = host.read_with(cx, |host, _| host.plugins().trusted_tools());
+    let names: Vec<&str> = tools.iter().map(|tool| tool.spec().name.as_str()).collect();
+    assert_eq!(names, ["plugin__tools__shout", "plugin__tools__explode", "plugin__tools__stall"]);
+    assert_eq!(tools[0].spec().description, "Upper-case some text.");
+    assert_eq!(tools[0].spec().input_schema["required"], serde_json::json!(["text", "times"]));
+
+    // The script receives the model's input and its answer comes back.
+    let result = call_tool(cx, tools.clone(), "plugin__tools__shout", serde_json::json!({"text": "hi", "times": 2}));
+    assert_eq!((result.output.as_str(), result.is_error), ("HI x2", false));
+
+    // Disabling withdraws the tools, and one obtained earlier stops working.
+    in_window(cx, window, |window, cx| window.click("forge-plugin-disable", cx));
+    assert!(host.read_with(cx, |host, _| host.plugins().tools().is_empty()));
+    let late = call_tool(cx, tools, "plugin__tools__shout", serde_json::json!({"text": "hi", "times": 2}));
+    assert_eq!((late.output.as_str(), late.is_error), ("the plugin that provides this tool is not running", true));
+}
+
+#[gpui_kit::test]
+fn plugin_tools_need_approval_unless_trusted(cx: &mut TestAppContext) {
+    let (_sandbox, window, host) = open_with_tools(cx);
+    enable(cx, window, TOOLS);
+    let gated = host.read_with(cx, |host, _| host.plugins().tools());
+
+    // With no approver configured, the agent refuses approval-gated tools.
+    let result = call_tool(cx, gated, "plugin__tools__shout", serde_json::json!({"text": "hi", "times": 1}));
+    assert_eq!(result.output, "this tool needs approval, and this app cannot ask for it");
+    assert!(result.is_error);
+}
+
+#[gpui_kit::test]
+fn a_tool_that_throws_or_never_answers_reports_an_error(cx: &mut TestAppContext) {
+    let (_sandbox, window, host) = open_with_tools(cx);
+    enable(cx, window, TOOLS);
+    let tools = host.read_with(cx, |host, _| host.plugins().trusted_tools());
+
+    let thrown = call_tool(cx, tools.clone(), "plugin__tools__explode", serde_json::json!({}));
+    assert_eq!((thrown.output.as_str(), thrown.is_error), ("kaboom", true));
+
+    let stalled = call_tool(cx, tools.clone(), "plugin__tools__stall", serde_json::json!({}));
+    assert!(stalled.is_error);
+    assert!(stalled.output.contains("did not answer within 400ms"), "{}", stalled.output);
+
+    // The script is still serving after both failures.
+    let after = call_tool(cx, tools, "plugin__tools__shout", serde_json::json!({"text": "ok", "times": 1}));
+    assert_eq!(after.output, "OK x1");
+}
+
+#[gpui_kit::test]
+fn disabling_a_plugin_fails_a_call_in_flight_at_once(cx: &mut TestAppContext) {
+    let (_sandbox, window, host) = open_with_tools(cx);
+    enable(cx, window, TOOLS);
+    let tools = host.read_with(cx, |host, _| host.plugins().trusted_tools());
+
+    let started = Instant::now();
+    let pending = agent::start(tools, "plugin__tools__stall", serde_json::json!({}));
+    // Let the call reach the script, which will never answer it.
+    for _ in 0..10 {
+        cx.run_until_parked();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    in_window(cx, window, |window, cx| window.click("forge-plugin-disable", cx));
+
+    let result = pending.recv_timeout(Duration::from_secs(5)).expect("the call should have failed");
+    assert!(result.is_error);
+    assert!(result.output.contains("was stopped before `stall` answered"), "{}", result.output);
+    assert!(started.elapsed() < Duration::from_millis(350), "the call waited for its timeout instead");
 }

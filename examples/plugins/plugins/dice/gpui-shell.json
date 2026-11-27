@@ -1,0 +1,6 @@
+{
+  "id": "com.example.dice",
+  "name": "Dice",
+  "version": "1.0.0",
+  "entry": "main.js"
+}

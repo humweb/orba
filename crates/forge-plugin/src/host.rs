@@ -6,6 +6,12 @@ use gpui_kit::*;
 
 use crate::{PluginStatus, ScriptPlugins};
 
+/// Emitted when a plugin is enabled or disabled, which changes the tools
+/// that [`ScriptPlugins::tools`] returns.
+pub struct PluginsChanged;
+
+impl EventEmitter<PluginsChanged> for PluginHost {}
+
 /// A ready-made view for an app's plugins: a list of what is installed, a
 /// permission prompt for anything not yet enabled, and the selected plugin's
 /// own panel once it is running.
@@ -36,12 +42,14 @@ impl PluginHost {
     /// Enables a plugin with the permissions shown for it, and starts it.
     pub fn enable(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.error = self.plugins.approve(id, window, cx).err().map(|error| format!("{error:#}").into());
+        cx.emit(PluginsChanged);
         cx.notify();
     }
 
     /// Stops a plugin and withdraws the user's approval.
     pub fn disable(&mut self, id: &str, cx: &mut Context<Self>) {
         self.error = self.plugins.revoke(id).err().map(|error| format!("{error:#}").into());
+        cx.emit(PluginsChanged);
         cx.notify();
     }
 }
