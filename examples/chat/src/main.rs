@@ -1,4 +1,4 @@
-use forge::ai::{Anthropic, MockModel, OpenAiCompatible};
+use forge::ai::{Anthropic, MockModel, NoArgs, OpenAiCompatible, Tool};
 use forge::chat::ChatShell;
 use forge::data::{ChatStore, Database, app_data_dir};
 use forge::{Forge, Plugin, Registry};
@@ -24,6 +24,26 @@ impl Plugin for Models {
     }
 }
 
+/// Contributes a tool the model can call to learn the current time.
+struct Clock;
+
+impl Plugin for Clock {
+    fn id(&self) -> &'static str {
+        "example.clock"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        registry.tool(Tool::new(
+            "current_time",
+            "Get the current time. Call this whenever the user asks what time or date it is.",
+            |_: NoArgs| async {
+                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+                Ok(format!("{} seconds since the Unix epoch (UTC)", now.as_secs()))
+            },
+        ));
+    }
+}
+
 /// Opens the history database: `FORGE_CHAT_DB` if set, otherwise the user's app data folder.
 fn open_history() -> anyhow::Result<ChatStore> {
     let path = match std::env::var_os("FORGE_CHAT_DB") {
@@ -34,6 +54,6 @@ fn open_history() -> anyhow::Result<ChatStore> {
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new("Forge Chat").plugin(Models).chat_history(open_history()?).run(ChatShell::new);
+    Forge::new("Forge Chat").plugin(Models).plugin(Clock).chat_history(open_history()?).run(ChatShell::new);
     Ok(())
 }

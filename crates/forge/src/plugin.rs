@@ -2,6 +2,8 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::{App, Global, SharedString, Window};
 
+use forge_ai::Tool;
+
 use crate::chat::ChatModel;
 
 /// A unit of functionality compiled into the app.
@@ -32,6 +34,7 @@ pub struct Command {
 pub struct Registry {
     current: &'static str,
     models: Vec<Arc<dyn ChatModel>>,
+    tools: Vec<Tool>,
     commands: Vec<Command>,
 }
 
@@ -44,6 +47,12 @@ impl Registry {
 
     pub fn model(&mut self, model: impl ChatModel) -> &mut Self {
         self.models.push(Arc::new(model));
+        self
+    }
+
+    /// Adds a tool the chat model may call.
+    pub fn tool(&mut self, tool: Tool) -> &mut Self {
+        self.tools.push(tool);
         self
     }
 
@@ -64,6 +73,10 @@ impl Registry {
 
     pub fn models(&self) -> &[Arc<dyn ChatModel>] {
         &self.models
+    }
+
+    pub fn tools(&self) -> &[Tool] {
+        &self.tools
     }
 
     pub fn commands(&self) -> &[Command] {

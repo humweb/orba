@@ -1,7 +1,7 @@
 //! Forge: a framework for building AI desktop apps on GPUI Kit.
 //!
 //! An app is a [`Forge`] builder plus a set of [`Plugin`]s. Plugins contribute
-//! chat models and commands to a shared [`Registry`]; shells such as
+//! chat models, tools and commands to a shared [`Registry`]; shells such as
 //! [`chat::ChatShell`] read from it.
 
 pub mod chat;

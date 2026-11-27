@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use forge_ai::{Agent, AgentEvent, Tool, ToolCall, ToolResult};
+use forge_data::ChatStore;
 use futures::StreamExt as _;
 use gpui_kit::component::bubble::{Bubble, BubbleContent};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -10,8 +12,6 @@ use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-
-use forge_data::ChatStore;
 
 use super::{ChatMessage, ChatModel, Role};
 use crate::Registry;
@@ -30,50 +30,87 @@ fn role_name(role: Role) -> &'static str {
 
 /// Longest conversation title, in characters, taken from the first prompt.
 const TITLE_LENGTH: usize = 60;
+/// Longest tool input or output, in characters, shown on a tool card.
+const TOOL_PREVIEW_LENGTH: usize = 600;
 
-struct Row {
-    role: Role,
-    text: Entity<TextViewState>,
-    /// Source text, kept so the conversation can be sent back to the model.
-    content: String,
+fn preview(text: &str) -> SharedString {
+    match text.char_indices().nth(TOOL_PREVIEW_LENGTH) {
+        Some((end, _)) => format!("{}…", &text[..end]).into(),
+        None => text.to_owned().into(),
+    }
 }
 
-/// A complete chat view: virtualized history, streaming replies and a composer.
+#[derive(Clone)]
+enum Row {
+    Message {
+        role: Role,
+        text: Entity<TextViewState>,
+        /// Source text, kept for saving and for rebuilding the conversation.
+        content: String,
+    },
+    Tool(ToolRow),
+}
+
+#[derive(Clone)]
+struct ToolRow {
+    id: String,
+    name: SharedString,
+    /// The call's input, once it has finished streaming.
+    input: Option<SharedString>,
+    /// The tool's output and whether it failed, once it has run.
+    result: Option<(SharedString, bool)>,
+}
+
+/// A complete chat view: virtualized history, streaming replies, tool calls
+/// shown as cards, and a composer.
 pub struct ChatShell {
     model: Option<Arc<dyn ChatModel>>,
+    tools: Vec<Tool>,
     store: Option<ChatStore>,
     /// The saved conversation being shown. Created on the first message.
     conversation: Option<i64>,
     /// The last failure to load or save history, shown above the composer.
     storage_error: Option<SharedString>,
     rows: Vec<Row>,
+    /// The conversation as the model sees it, including tool calls and
+    /// provider blocks that have no row of their own.
+    transcript: Vec<ChatMessage>,
     scroller: Entity<MessageScrollerState>,
     input: Entity<InputState>,
-    /// The in-flight reply. Dropping it cancels the stream.
+    /// The in-flight reply. Dropping it cancels the run.
     reply: Option<Task<()>>,
+    /// Index of the first row belonging to the in-flight reply.
+    reply_start: usize,
+    /// Whether the in-flight run has already handed back its full transcript.
+    transcript_synced: bool,
     _subscriptions: Vec<Subscription>,
 }
 
 impl ChatShell {
-    /// Creates a shell using the first model registered by a plugin and, if
-    /// the app has chat history, reloads the most recent conversation.
+    /// Creates a shell using the first model and all tools registered by
+    /// plugins and, if the app has chat history, reloads the most recent
+    /// conversation.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let model = cx.try_global::<Registry>().and_then(|r| r.models().first().cloned());
+        let (model, tools) = cx
+            .try_global::<Registry>()
+            .map(|registry| (registry.models().first().cloned(), registry.tools().to_vec()))
+            .unwrap_or_default();
         let store = cx.try_global::<ChatHistory>().map(|history| history.0.clone());
-        Self::build(model, store, window, cx)
+        Self::build(model, tools, store, window, cx)
     }
 
-    /// Creates a shell bound to a specific model, without saved history.
+    /// Creates a shell bound to a specific model, without tools or saved history.
     pub fn with_model(
         model: Arc<dyn ChatModel>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        Self::build(Some(model), None, window, cx)
+        Self::build(Some(model), Vec::new(), None, window, cx)
     }
 
     fn build(
         model: Option<Arc<dyn ChatModel>>,
+        tools: Vec<Tool>,
         store: Option<ChatStore>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -89,13 +126,17 @@ impl ChatShell {
         input.update(cx, |input, cx| input.focus(window, cx));
         let mut this = Self {
             model,
+            tools,
             store,
             conversation: None,
             storage_error: None,
             rows: Vec::new(),
+            transcript: Vec::new(),
             scroller,
             input,
             reply: None,
+            reply_start: 0,
+            transcript_synced: false,
             _subscriptions: vec![subscription],
         };
         this.load_latest(cx);
@@ -114,7 +155,11 @@ impl ChatShell {
                 self.conversation = Some(id);
                 for message in messages {
                     let role = if message.role == "user" { Role::User } else { Role::Assistant };
-                    self.push_row(role, &message.content, cx);
+                    self.push_message_row(role, &message.content, cx);
+                    self.transcript.push(match role {
+                        Role::User => ChatMessage::user(message.content),
+                        Role::Assistant => ChatMessage::assistant(message.content),
+                    });
                 }
             }
             Ok(None) => {}
@@ -140,15 +185,6 @@ impl ChatShell {
         self.storage_error = saved.err().map(|error| format!("Could not save history: {error:#}").into());
     }
 
-    /// Saves the assistant reply at the end of the list, once it is complete or stopped.
-    fn save_reply(&mut self) {
-        let reply = match self.rows.last() {
-            Some(row) if row.role == Role::Assistant && !row.content.is_empty() => row.content.clone(),
-            _ => return,
-        };
-        self.save(Role::Assistant, &reply);
-    }
-
     /// Clears the view and starts a fresh conversation. Saved ones are kept.
     pub fn new_chat(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_streaming() {
@@ -156,6 +192,7 @@ impl ChatShell {
         }
         self.conversation = None;
         self.rows.clear();
+        self.transcript.clear();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -168,33 +205,120 @@ impl ChatShell {
     /// Stops the in-flight reply, keeping what has streamed so far.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         if self.reply.take().is_some() {
-            self.save_reply();
+            self.end_reply();
         }
         cx.notify();
     }
 
-    fn push_row(&mut self, role: Role, content: &str, cx: &mut Context<Self>) {
-        let text = cx.new(|cx| TextViewState::markdown(content, cx));
-        self.rows.push(Row { role, text, content: content.to_string() });
+    fn push_row(&mut self, row: Row, cx: &mut Context<Self>) {
+        self.rows.push(row);
         self.scroller.update(cx, |scroller, cx| {
             scroller.append(1, cx);
             scroller.scroll_to_end(cx);
         });
     }
 
-    fn append_to_reply(&mut self, delta: &str, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.last_mut() {
-            row.content.push_str(delta);
-            row.text.update(cx, |text, cx| text.push_str(delta, cx));
+    fn push_message_row(&mut self, role: Role, content: &str, cx: &mut Context<Self>) {
+        let text = cx.new(|cx| TextViewState::markdown(content, cx));
+        self.push_row(Row::Message { role, text, content: content.to_string() }, cx);
+    }
+
+    /// The assistant text row at the end of the list, adding one if the last
+    /// row is something else (the user's message or a tool card).
+    fn reply_row(&mut self, cx: &mut Context<Self>) -> (&Entity<TextViewState>, &mut String) {
+        let ends_with_reply =
+            matches!(self.rows.last(), Some(Row::Message { role: Role::Assistant, .. }));
+        if !ends_with_reply || self.rows.len() <= self.reply_start {
+            self.push_message_row(Role::Assistant, "", cx);
+        }
+        match self.rows.last_mut() {
+            Some(Row::Message { text, content, .. }) => (text, content),
+            _ => unreachable!("an assistant row was just ensured"),
         }
     }
 
-    /// Shows a failure under the reply without making it part of the
-    /// conversation, so it is neither saved nor sent back to the model.
-    fn show_reply_error(&mut self, error: &anyhow::Error, cx: &mut Context<Self>) {
-        if let Some(row) = self.rows.last() {
-            let note = format!("\n\n**Error:** {error:#}");
-            row.text.update(cx, |text, cx| text.push_str(&note, cx));
+    fn tool_row(&mut self, id: &str, name: &str, cx: &mut Context<Self>) -> usize {
+        if let Some(index) = self.rows.iter().position(|row| matches!(row, Row::Tool(tool) if tool.id == id)) {
+            return index;
+        }
+        let row = ToolRow { id: id.to_owned(), name: name.to_owned().into(), input: None, result: None };
+        self.push_row(Row::Tool(row), cx);
+        self.rows.len() - 1
+    }
+
+    fn update_tool_row(
+        &mut self,
+        id: &str,
+        name: &str,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut ToolRow),
+    ) {
+        let index = self.tool_row(id, name, cx);
+        if let Row::Tool(tool) = &mut self.rows[index] {
+            update(tool);
+        }
+        // The card's height changed, so the list must measure it again.
+        self.scroller.update(cx, |scroller, cx| {
+            scroller.remeasure_items(index..index + 1, cx);
+        });
+    }
+
+    fn on_agent_event(&mut self, event: anyhow::Result<AgentEvent>, cx: &mut Context<Self>) {
+        match event {
+            Ok(AgentEvent::Text(delta)) => {
+                let (text, content) = self.reply_row(cx);
+                content.push_str(&delta);
+                let text = text.clone();
+                text.update(cx, |text, cx| text.push_str(&delta, cx));
+            }
+            Ok(AgentEvent::ToolCallStarted { id, name }) => {
+                self.tool_row(&id, &name, cx);
+            }
+            Ok(AgentEvent::ToolCall(ToolCall { id, name, input, malformed_input })) => {
+                let shown = match malformed_input {
+                    Some(raw) => raw,
+                    None => serde_json::to_string_pretty(&input).unwrap_or_default(),
+                };
+                self.update_tool_row(&id, &name, cx, |tool| tool.input = Some(preview(&shown)));
+            }
+            Ok(AgentEvent::ToolResult(ToolResult { call_id, output, is_error })) => {
+                self.update_tool_row(&call_id, "tool", cx, |tool| {
+                    tool.result = Some((preview(&output), is_error));
+                });
+            }
+            Ok(AgentEvent::Done { messages }) => {
+                self.transcript = messages;
+                self.transcript_synced = true;
+            }
+            // Shown under the reply without becoming part of the conversation,
+            // so it is neither saved nor sent back to the model.
+            Err(error) => {
+                let note = format!("\n\n**Error:** {error:#}");
+                let text = self.reply_row(cx).0.clone();
+                text.update(cx, |text, cx| text.push_str(&note, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    /// Wraps up a finished, failed or stopped reply: saves its text and keeps
+    /// the transcript consistent for the next request.
+    fn end_reply(&mut self) {
+        let texts: Vec<String> = self.rows[self.reply_start.min(self.rows.len())..]
+            .iter()
+            .filter_map(|row| match row {
+                Row::Message { role: Role::Assistant, content, .. } if !content.is_empty() => Some(content.clone()),
+                _ => None,
+            })
+            .collect();
+        for text in &texts {
+            self.save(Role::Assistant, text);
+        }
+        // A run that did not finish never handed back its transcript. Keep
+        // only its text: a tool call without its result would make the next
+        // request invalid.
+        if !self.transcript_synced && !texts.is_empty() {
+            self.transcript.push(ChatMessage::assistant(texts.join("\n\n")));
         }
     }
 
@@ -207,34 +331,26 @@ impl ChatShell {
             return;
         }
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
-        self.push_row(Role::User, &prompt, cx);
+        self.push_message_row(Role::User, &prompt, cx);
         self.save(Role::User, &prompt);
+        self.transcript.push(ChatMessage::user(prompt));
+        self.reply_start = self.rows.len();
+        self.transcript_synced = false;
 
         let Some(model) = self.model.clone() else {
-            self.push_row(Role::Assistant, "*No chat model is registered.*", cx);
+            self.push_message_row(Role::Assistant, "*No chat model is registered.*", cx);
             return;
         };
-        let history = self
-            .rows
-            .iter()
-            .map(|row| ChatMessage { role: row.role, content: row.content.clone() })
-            .collect();
-        self.push_row(Role::Assistant, "", cx);
-
-        let mut stream = model.stream(history);
+        let mut events = Agent::new(model).tools(self.tools.clone()).run(self.transcript.clone());
         self.reply = Some(cx.spawn(async move |this, cx| {
-            while let Some(item) = stream.next().await {
-                let updated = this.update(cx, |this, cx| match item {
-                    Ok(delta) => this.append_to_reply(&delta, cx),
-                    Err(error) => this.show_reply_error(&error, cx),
-                });
-                if updated.is_err() {
+            while let Some(event) = events.next().await {
+                if this.update(cx, |this, cx| this.on_agent_event(event, cx)).is_err() {
                     return;
                 }
             }
             let _ = this.update(cx, |this, cx| {
                 this.reply = None;
-                this.save_reply();
+                this.end_reply();
                 cx.notify();
             });
         }));
@@ -242,20 +358,54 @@ impl ChatShell {
     }
 }
 
+fn tool_card(tool: &ToolRow, cx: &App) -> Div {
+    let theme = cx.theme();
+    let (status, status_color) = match &tool.result {
+        None => ("Running…", theme.muted_foreground),
+        Some((_, false)) => ("Done", theme.muted_foreground),
+        Some((_, true)) => ("Failed", theme.danger),
+    };
+    div()
+        .v_flex()
+        .gap_1()
+        .p_3()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .bg(theme.muted)
+        .text_sm()
+        .child(
+            div()
+                .h_flex()
+                .justify_between()
+                .child(div().font_semibold().child(tool.name.clone()))
+                .child(div().text_xs().text_color(status_color).child(status)),
+        )
+        .when_some(tool.input.clone(), |this, input| {
+            this.child(div().text_xs().text_color(theme.muted_foreground).child(input))
+        })
+        .when_some(tool.result.clone(), |this, (output, is_error)| {
+            this.child(div().when(is_error, |this| this.text_color(theme.danger)).child(output))
+        })
+}
+
 impl Render for ChatShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows: Vec<(Role, Entity<TextViewState>)> =
-            self.rows.iter().map(|row| (row.role, row.text.clone())).collect();
+        let rows = self.rows.clone();
         let streaming = self.is_streaming();
 
-        let history = MessageScroller::new("forge-chat", self.scroller.clone(), move |ix, _, _| {
-            let (role, text) = &rows[ix];
-            let body = TextView::new(text).selectable(true);
-            match role {
-                Role::User => Message::new().alignment(MessageAlignment::End).content(
-                    MessageContent::new().bubble(Bubble::new().content(BubbleContent::new().child(body))),
-                ),
-                Role::Assistant => Message::new().content(MessageContent::new().child(body)),
+        let history = MessageScroller::new("forge-chat", self.scroller.clone(), move |ix, _, cx| {
+            match &rows[ix] {
+                Row::Message { role: Role::User, text, .. } => Message::new()
+                    .alignment(MessageAlignment::End)
+                    .content(MessageContent::new().bubble(
+                        Bubble::new().content(BubbleContent::new().child(TextView::new(text).selectable(true))),
+                    ))
+                    .into_any_element(),
+                Row::Message { text, .. } => Message::new()
+                    .content(MessageContent::new().child(TextView::new(text).selectable(true)))
+                    .into_any_element(),
+                Row::Tool(tool) => div().px_3().py_1().child(tool_card(tool, cx)).into_any_element(),
             }
         })
         .flex_1()
