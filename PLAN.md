@@ -1,0 +1,93 @@
+# Forge plan
+
+Forge is a Rust framework for building desktop apps quickly, with AI built in. An app made with it can run entirely on the user's machine; a server is optional.
+
+This file records what is built, what is left, and the known limits of what is built. "Forge" is a working name.
+
+## Built
+
+| Area | Crate | What it gives an app |
+|---|---|---|
+| UI | `forge` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
+| App shell | `forge::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
+| Chat | `forge::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
+| Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid and a log viewer |
+| Look | `forge::theme`, `forge::icons` | Light, dark and follow-system; custom themes; every Lucide icon; custom icon sets |
+| Notifications | `forge::notify` | Toasts and operating-system notifications |
+| Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins |
+| Models | `forge-ai` | Claude, OpenAI-compatible servers, Ollama, a Forge server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
+| Tools | `forge-mcp`, `forge-plugin` | MCP servers; JavaScript plugins with approval and their own tools |
+| Local data | `forge-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
+| Retrieval | `forge-retrieval` | Index documents and let a model search them |
+| Sync | `forge-sync` | Work offline, reconcile with a server later |
+| Networking | `forge-net` | Typed calls and streams between app and server |
+| Server | `forge-server` | Model proxy, auth, usage tracking and limits, TLS, Anthropic and OpenAI wire formats |
+
+Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone app), `dbclient` (database client), `ops` (cluster console), `stream_bench`.
+
+## Remaining
+
+In order.
+
+1. **`#[tool]` macro.** Turn a plain Rust function into a model tool without writing the argument struct and schema by hand.
+2. **`forge` command and templates.** `forge new my-app` to start an app from a working template.
+3. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
+4. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
+5. **Packaging.** Signed, installable builds per platform, and release binary size.
+
+## Known limits
+
+These are gaps in what is already built. Each is a candidate for a later round.
+
+### Theming, icons, notifications and data views
+
+- System notifications are tested only as far as handing them to the operating system. None has been confirmed appearing in the macOS notification centre.
+- The data grid is read-only. There is no in-place cell editing.
+- The data grid holds all its rows in memory and sorts and searches there. Beyond a few hundred thousand rows it needs paging from the source.
+- There is no Forge wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
+- The database client's SQL box is a single line, with no highlighting or completion.
+- Themes cannot be created or edited inside an app. They are JSON the developer ships.
+- There is no notification history: a toast that has gone cannot be read again.
+
+### App shell
+
+- One window only. No second windows, and no tray or menu-bar app that keeps running with no window.
+- No native application menus.
+- No tabs or dockable panels within a page.
+- Pages take no parameters, so there is no "open note 42".
+
+### Standalone apps, settings and sync
+
+- The keychain is verified on macOS only. Windows Credential Manager and the Linux Secret Service are untested.
+- Sync resolves conflicts by "later edit wins" for the whole document. Edits are not merged, and "later" depends on each machine's clock.
+- Chat history is not synced. Only documents an app puts in a `SyncStore` are.
+- Sync is pull-based. The server does not push changes.
+- Deleted documents leave a marker behind permanently on both sides.
+
+### Models and agents
+
+- No provider has been exercised against its live API: prompt caching savings, thinking summaries, structured output, batch and attachments are built to documented request shapes.
+- Compaction of long Claude conversations is opt-in and tested only against a canned response.
+- Batch processing wraps Anthropic's API only.
+- Tool input reaches JavaScript plugin tools without schema validation.
+- Plugins cannot contribute commands or menus, and the plugin permission prompt shows raw manifest text for detailed grants.
+
+### Chat
+
+- Image thumbnails in the chat have not been seen on screen, only tested.
+- Attachments are stored inside the history database, so it grows with every file sent.
+- PDFs can be attached to a chat but not indexed for retrieval.
+
+### Retrieval
+
+- Search compares the query with every stored passage: fine to tens of thousands, not beyond roughly a hundred thousand.
+- The offline embedder matches on shared words, not meaning.
+
+### Server
+
+- Token limits are checked when a call starts, so a caller can overshoot by the calls already in flight.
+- The per-chat limit only applies to requests that name their chat.
+- Day and month limits are rolling windows, not calendar periods.
+- TLS certificates are read once at startup; renewing one needs a restart.
+- There is no operator view of usage across callers.
+- In the Anthropic and OpenAI formats: sampling settings are ignored, forced tool choice and built-in vendor tools are refused, stored Responses conversations are refused, and prompt-caching markers on text are not forwarded.
