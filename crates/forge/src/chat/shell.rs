@@ -12,6 +12,7 @@ use gpui_kit::component::message::{Message, MessageAlignment, MessageContent};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -248,6 +249,16 @@ impl ChatShell {
 
     pub fn is_streaming(&self) -> bool {
         self.reply.is_some()
+    }
+
+    /// The conversation as the model sees it, including tool calls and results.
+    pub fn messages(&self) -> &[ChatMessage] {
+        &self.transcript
+    }
+
+    /// The saved conversation being shown, once its first message is saved.
+    pub fn conversation_id(&self) -> Option<i64> {
+        self.conversation
     }
 
     /// Stops the in-flight reply, keeping what has streamed so far.
@@ -581,6 +592,10 @@ impl Render for ChatShell {
                     let id = conversation.id;
                     div()
                         .id(("forge-chat-conversation", id as u64))
+                        .test_support()
+                        .role(gpui_kit::Role::Button)
+                        .aria_label(conversation.title.clone())
+                        .aria_selected(current == Some(id))
                         .px_2()
                         .py_1p5()
                         .rounded(cx.theme().radius)
@@ -611,7 +626,7 @@ impl Render for ChatShell {
                     .p_3()
                     .border_t_1()
                     .border_color(cx.theme().border)
-                    .child(div().flex_1().child(Input::new(&self.input).disabled(streaming)))
+                    .child(div().flex_1().child(Input::new(&self.input).id("forge-chat-input").disabled(streaming)))
                     .child(action),
             );
 
