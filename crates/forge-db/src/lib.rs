@@ -30,6 +30,25 @@
 //! `&trust_cert=true` to accept a certificate that cannot be verified,
 //! such as a development server's.
 //!
+//! Values never go into the SQL itself. Put a `?` where each belongs and
+//! hand the values over separately, so nothing a person types can be read
+//! as part of the statement:
+//!
+//! ```no_run
+//! # async fn run(db: std::sync::Arc<dyn forge_db::Connection>) -> anyhow::Result<()> {
+//! use forge_db::Statement;
+//!
+//! let found = db.execute(Statement::new("SELECT * FROM customers WHERE name = ? AND active = ?").bind("O'Brien").bind(true)).await?;
+//! // Several statements that must all happen, or none:
+//! db.transaction(vec![
+//!     Statement::new("UPDATE accounts SET balance = balance - ? WHERE id = ?").bind(50).bind(1),
+//!     Statement::new("UPDATE accounts SET balance = balance + ? WHERE id = ?").bind(50).bind(2),
+//! ])
+//! .await?;
+//! # Ok(())
+//! # }
+//! ```
+//!
 //! An address holds a password. Keep it in a
 //! [`SecretStore`](forge_data::SecretStore), not in settings or source.
 //!
@@ -58,6 +77,190 @@ pub enum Value {
     Text(String),
     /// Binary data, kept as its length only.
     Bytes(usize),
+}
+
+impl From<&str> for Value {
+    fn from(value: &str) -> Self {
+        Value::Text(value.to_owned())
+    }
+}
+
+impl From<String> for Value {
+    fn from(value: String) -> Self {
+        Value::Text(value)
+    }
+}
+
+impl From<i64> for Value {
+    fn from(value: i64) -> Self {
+        Value::Int(value)
+    }
+}
+
+impl From<i32> for Value {
+    fn from(value: i32) -> Self {
+        Value::Int(value.into())
+    }
+}
+
+impl From<f64> for Value {
+    fn from(value: f64) -> Self {
+        Value::Float(value)
+    }
+}
+
+impl From<bool> for Value {
+    fn from(value: bool) -> Self {
+        Value::Bool(value)
+    }
+}
+
+impl<T: Into<Value>> From<Option<T>> for Value {
+    fn from(value: Option<T>) -> Self {
+        value.map_or(Value::Null, Into::into)
+    }
+}
+
+/// SQL with a `?` wherever a value belongs, and the values to put there.
+/// The values are sent to the database apart from the SQL, so whatever
+/// they contain is only ever data.
+///
+/// On PostgreSQL the `?` operator on JSON cannot be written in a
+/// statement that binds values; use `jsonb_exists` instead.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Statement {
+    pub sql: String,
+    pub params: Vec<Value>,
+}
+
+impl Statement {
+    pub fn new(sql: impl Into<String>) -> Self {
+        Self { sql: sql.into(), params: Vec::new() }
+    }
+
+    /// Supplies the value for the next `?`.
+    pub fn bind(mut self, value: impl Into<Value>) -> Self {
+        self.params.push(value.into());
+        self
+    }
+}
+
+impl From<&str> for Statement {
+    fn from(sql: &str) -> Self {
+        Statement::new(sql)
+    }
+}
+
+/// What a column holds, as far as choosing how to show and edit it goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnKind {
+    Text,
+    Integer,
+    /// A number with a fractional part, exact or not.
+    Decimal,
+    Bool,
+    Date,
+    Time,
+    DateTime,
+    Binary,
+}
+
+/// One column of a table.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnInfo {
+    pub name: String,
+    pub kind: ColumnKind,
+    /// The type as the database names it, such as `numeric` or `varchar`.
+    pub type_name: String,
+    pub nullable: bool,
+    /// The values the column allows, if it only allows some: an enum.
+    pub choices: Vec<String>,
+    /// Whether the database fills the column in when a row is added
+    /// without it: an auto-numbered id, or a column with a default.
+    pub generated: bool,
+}
+
+/// Works out a column's kind from its type's name.
+pub fn kind_of(type_name: &str) -> ColumnKind {
+    let name = type_name.to_ascii_lowercase();
+    let has = |part: &str| name.contains(part);
+    if has("interval") || has("point") || has("range") {
+        ColumnKind::Text
+    } else if has("bool") || name == "bit" {
+        ColumnKind::Bool
+    } else if has("timestamp") || has("datetime") {
+        ColumnKind::DateTime
+    } else if has("date") {
+        ColumnKind::Date
+    } else if has("time") {
+        ColumnKind::Time
+    } else if has("int") || has("serial") {
+        ColumnKind::Integer
+    } else if has("numeric") || has("decimal") || has("real") || has("double") || has("float") || has("money") {
+        ColumnKind::Decimal
+    } else if has("blob") || has("binary") || has("bytea") || name == "image" {
+        ColumnKind::Binary
+    } else {
+        ColumnKind::Text
+    }
+}
+
+/// Rewrites the `?` placeholders in `sql` the way a database writes its
+/// own, such as `$1` or `@P1`, and checks there is one for each value.
+/// A `?` inside quotes or a comment is text, not a placeholder.
+pub fn placeholders(sql: &str, values: usize, name: impl Fn(usize) -> String) -> anyhow::Result<String> {
+    let mut out = String::with_capacity(sql.len() + values * 2);
+    let mut count = 0;
+    let mut chars = sql.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '?' => {
+                count += 1;
+                out.push_str(&name(count));
+            }
+            // Text, quoted names, and MySQL's and SQL Server's ways of quoting names.
+            '\'' | '"' | '`' | '[' => {
+                let close = if c == '[' { ']' } else { c };
+                out.push(c);
+                while let Some(inner) = chars.next() {
+                    out.push(inner);
+                    if inner == close {
+                        // A doubled quote is a quote inside the text.
+                        if chars.peek() == Some(&close) {
+                            out.push(chars.next().unwrap_or(close));
+                        } else {
+                            break;
+                        }
+                    }
+                }
+            }
+            '-' if chars.peek() == Some(&'-') => {
+                out.push(c);
+                for inner in chars.by_ref() {
+                    out.push(inner);
+                    if inner == '\n' {
+                        break;
+                    }
+                }
+            }
+            '/' if chars.peek() == Some(&'*') => {
+                out.push(c);
+                let mut last = ' ';
+                for inner in chars.by_ref() {
+                    out.push(inner);
+                    if last == '*' && inner == '/' {
+                        break;
+                    }
+                    last = inner;
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    if count != values {
+        bail!("the statement has {count} placeholders but {values} values were given");
+    }
+    Ok(out)
 }
 
 /// What a statement returned.
@@ -89,10 +292,52 @@ pub trait Connection: Send + Sync + 'static {
     /// The kind of database, such as `postgres`.
     fn dialect(&self) -> &'static str;
 
-    /// Runs one SQL statement as written. Only pass SQL written by this
-    /// app or by the person using it: nothing here guards against input
-    /// from anyone else being pasted into a statement.
-    fn query(&self, sql: &str) -> BoxFuture<'static, anyhow::Result<QueryResult>>;
+    /// Runs one SQL statement as written, with no values to bind. For SQL
+    /// the app wrote, or that the person using it typed in. To use a value
+    /// from anywhere else, use [`execute`](Self::execute).
+    fn query(&self, sql: &str) -> BoxFuture<'static, anyhow::Result<QueryResult>> {
+        self.execute(Statement::new(sql))
+    }
+
+    /// Runs a statement, sending its values apart from its SQL.
+    fn execute(&self, statement: Statement) -> BoxFuture<'static, anyhow::Result<QueryResult>>;
+
+    /// Runs several statements so that either all of them take effect or
+    /// none do. If one fails, the ones before it are undone and its error
+    /// is returned.
+    fn transaction(&self, statements: Vec<Statement>) -> BoxFuture<'static, anyhow::Result<Vec<QueryResult>>>;
+
+    /// The columns of a table, in order, with what each holds. Unless a
+    /// driver says more, this reads the standard `information_schema`,
+    /// which knows nothing of enums or auto-numbered columns.
+    fn columns(&self, table: &TableInfo) -> BoxFuture<'static, anyhow::Result<Vec<ColumnInfo>>> {
+        let mut statement =
+            Statement::new("SELECT column_name, data_type, is_nullable, column_default FROM information_schema.columns WHERE table_name = ?").bind(table.name.as_str());
+        if let Some(schema) = &table.schema {
+            statement.sql.push_str(" AND table_schema = ?");
+            statement.params.push(Value::Text(schema.clone()));
+        }
+        statement.sql.push_str(" ORDER BY ordinal_position");
+        let query = self.execute(statement);
+        Box::pin(async move {
+            Ok(query
+                .await?
+                .rows
+                .iter()
+                .map(|row| {
+                    let type_name = as_text(&row[1]);
+                    ColumnInfo {
+                        name: as_text(&row[0]),
+                        kind: kind_of(&type_name),
+                        type_name,
+                        nullable: as_text(&row[2]).eq_ignore_ascii_case("yes"),
+                        choices: Vec::new(),
+                        generated: row[3] != Value::Null,
+                    }
+                })
+                .collect())
+        })
+    }
 
     /// The tables and views a person would want to browse, leaving out the
     /// database's own.
@@ -118,48 +363,70 @@ pub trait Connection: Send + Sync + 'static {
     /// The columns that identify one row of a table, in order. Empty if
     /// the table has no primary key.
     fn primary_key(&self, table: &TableInfo) -> BoxFuture<'static, anyhow::Result<Vec<String>>> {
-        let text = |value: &str| self.literal(&Value::Text(value.to_owned())).unwrap_or_else(|_| "''".to_owned());
-        let schema = match &table.schema {
-            Some(schema) => format!("AND tc.table_schema = {}", text(schema)),
-            None => String::new(),
-        };
-        let query = self.query(&format!(
+        let mut statement = Statement::new(
             "SELECT kcu.column_name FROM information_schema.table_constraints tc
              JOIN information_schema.key_column_usage kcu
                ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema AND kcu.table_name = tc.table_name
-             WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_name = {} {schema}
-             ORDER BY kcu.ordinal_position",
-            text(&table.name)
-        ));
-        Box::pin(async move {
-            Ok(query
-                .await?
-                .rows
-                .into_iter()
-                .filter_map(|row| match row.into_iter().next() {
-                    Some(Value::Text(column)) => Some(column),
-                    _ => None,
-                })
-                .collect())
+             WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_name = ?",
+        )
+        .bind(table.name.as_str());
+        if let Some(schema) = &table.schema {
+            statement.sql.push_str(" AND tc.table_schema = ?");
+            statement.params.push(Value::Text(schema.clone()));
+        }
+        statement.sql.push_str(" ORDER BY kcu.ordinal_position");
+        let query = self.execute(statement);
+        Box::pin(async move { Ok(query.await?.rows.into_iter().filter_map(|row| first_text(row)).collect()) })
+    }
+
+    /// A statement that adds a row with these columns set. Columns left
+    /// out take whatever the database gives them: a default, the next id.
+    fn insert_row(&self, table: &TableInfo, values: &[(String, Value)]) -> anyhow::Result<Statement> {
+        if values.is_empty() {
+            bail!("a new row needs a value in at least one column");
+        }
+        let names: Vec<String> = values.iter().map(|(name, _)| self.quote(name)).collect();
+        let marks = vec!["?"; values.len()].join(", ");
+        Ok(Statement {
+            sql: format!("INSERT INTO {} ({}) VALUES ({marks})", self.table_name(table), names.join(", ")),
+            params: values.iter().map(|(_, value)| value.clone()).collect(),
         })
     }
 
-    /// A statement that changes one column of the one row identified by
+    /// A statement that changes columns of the one row identified by
     /// `key`, which is that row's primary key: each column and its value.
     /// Refuses when there is no key, since the change could then land on
     /// any number of rows.
-    fn update_statement(&self, table: &TableInfo, column: &str, value: &Value, key: &[(String, Value)]) -> anyhow::Result<String> {
+    fn update_row(&self, table: &TableInfo, changes: &[(String, Value)], key: &[(String, Value)]) -> anyhow::Result<Statement> {
+        if changes.is_empty() {
+            bail!("nothing was changed");
+        }
+        let (condition, key_values) = self.row_condition(table, key)?;
+        let sets: Vec<String> = changes.iter().map(|(name, _)| format!("{} = ?", self.quote(name))).collect();
+        let mut params: Vec<Value> = changes.iter().map(|(_, value)| value.clone()).collect();
+        params.extend(key_values);
+        Ok(Statement { sql: format!("UPDATE {} SET {} WHERE {condition}", self.table_name(table), sets.join(", ")), params })
+    }
+
+    /// A statement that removes the one row identified by `key`.
+    fn delete_row(&self, table: &TableInfo, key: &[(String, Value)]) -> anyhow::Result<Statement> {
+        let (condition, params) = self.row_condition(table, key)?;
+        Ok(Statement { sql: format!("DELETE FROM {} WHERE {condition}", self.table_name(table)), params })
+    }
+
+    /// The part of a statement that picks out one row by its key.
+    fn row_condition(&self, table: &TableInfo, key: &[(String, Value)]) -> anyhow::Result<(String, Vec<Value>)> {
         if key.is_empty() {
-            bail!("`{}` has no primary key, so there is no safe way to say which row to change", table.name);
+            bail!("`{}` has no primary key, so there is no safe way to say which row is meant", table.name);
         }
         let mut conditions = Vec::with_capacity(key.len());
         for (name, value) in key {
             if *value == Value::Null {
                 bail!("the row's key column `{name}` has no value, so the row cannot be identified");
             }
-            conditions.push(format!("{} = {}", self.quote(name), self.literal(value)?));
+            conditions.push(format!("{} = ?", self.quote(name)));
         }
-        Ok(format!("UPDATE {} SET {} = {} WHERE {}", self.table_name(table), self.quote(column), self.literal(value)?, conditions.join(" AND ")))
+        Ok((conditions.join(" AND "), key.iter().map(|(_, value)| value.clone()).collect()))
     }
 
     /// A table's full name, quoted.
@@ -250,6 +517,25 @@ impl Drivers {
 }
 
 pub use sqlite::SqliteConnection;
+
+/// The first value of a row, if it is text.
+pub(crate) fn first_text(row: Vec<Value>) -> Option<String> {
+    match row.into_iter().next() {
+        Some(Value::Text(text)) => Some(text),
+        _ => None,
+    }
+}
+
+/// A value of a row read as text, whatever it is.
+pub(crate) fn as_text(value: &Value) -> String {
+    match value {
+        Value::Text(text) => text.clone(),
+        Value::Int(whole) => whole.to_string(),
+        Value::Float(float) => float.to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Null | Value::Bytes(_) => String::new(),
+    }
+}
 
 /// Reads a row of `information_schema.tables`: schema, name, kind.
 pub(crate) fn table_from_row(row: Vec<Value>) -> Option<TableInfo> {
@@ -354,6 +640,62 @@ mod tests {
     }
 
     #[test]
+    fn placeholders_are_rewritten_only_where_they_are_placeholders() {
+        let dollar = |index: usize| format!("${index}");
+        assert_eq!(placeholders("SELECT * FROM t WHERE a = ? AND b = ?", 2, dollar).unwrap(), "SELECT * FROM t WHERE a = $1 AND b = $2");
+        // Inside text, a quoted name or a comment, a question mark is just that.
+        let sql = "SELECT 'why? it''s ?', \"odd?\", `m?`, [s?] -- really?\n, ? /* or ? */ FROM t WHERE x = ?";
+        assert_eq!(placeholders(sql, 2, dollar).unwrap(), "SELECT 'why? it''s ?', \"odd?\", `m?`, [s?] -- really?\n, $1 /* or ? */ FROM t WHERE x = $2");
+        assert_eq!(placeholders("a = ?", 1, |index| format!("@P{index}")).unwrap(), "a = @P1");
+        // Too few or too many values is a mistake caught before anything is sent.
+        let error = placeholders("a = ? AND b = ?", 1, dollar).unwrap_err().to_string();
+        assert!(error.contains("2 placeholders but 1 values"), "{error}");
+        assert!(placeholders("a = 1", 1, dollar).is_err());
+    }
+
+    #[test]
+    fn a_column_s_kind_follows_from_what_its_database_calls_it() {
+        use ColumnKind::*;
+        for (name, kind) in [
+            ("integer", Integer), ("bigint", Integer), ("tinyint", Integer), ("bigserial", Integer),
+            ("numeric", Decimal), ("decimal(10,2)", Decimal), ("double precision", Decimal), ("money", Decimal), ("REAL", Decimal),
+            ("boolean", Bool), ("bit", Bool),
+            ("date", Date), ("time without time zone", Time), ("timestamp with time zone", DateTime), ("datetime2", DateTime), ("smalldatetime", DateTime),
+            ("bytea", Binary), ("varbinary", Binary), ("longblob", Binary),
+            ("text", Text), ("character varying", Text), ("nvarchar", Text), ("uuid", Text), ("uniqueidentifier", Text), ("jsonb", Text),
+            // Names that contain another type's name without being one.
+            ("interval", Text), ("point", Text), ("int4range", Text), ("daterange", Text), ("", Text),
+        ] {
+            assert_eq!(kind_of(name), kind, "{name}");
+        }
+    }
+
+    #[test]
+    fn statements_for_rows_keep_values_out_of_the_sql() {
+        let db = EchoConnection(String::new());
+        let table = TableInfo { schema: Some("main".into()), name: "t".into(), is_view: false };
+        let nasty = Value::Text("'; DROP TABLE t; --".into());
+        let key = [("id".to_owned(), Value::Int(7))];
+
+        let insert = db.insert_row(&table, &[("name".into(), nasty.clone()), ("n".into(), Value::Null)]).unwrap();
+        assert_eq!(insert.sql, "INSERT INTO <main>.<t> (<name>, <n>) VALUES (?, ?)");
+        assert_eq!(insert.params, [nasty.clone(), Value::Null]);
+
+        let update = db.update_row(&table, &[("name".into(), nasty.clone()), ("n".into(), Value::Int(2))], &key).unwrap();
+        assert_eq!(update.sql, "UPDATE <main>.<t> SET <name> = ?, <n> = ? WHERE <id> = ?");
+        assert_eq!(update.params, [nasty, Value::Int(2), Value::Int(7)]);
+
+        let delete = db.delete_row(&table, &key).unwrap();
+        assert_eq!((delete.sql.as_str(), delete.params.as_slice()), ("DELETE FROM <main>.<t> WHERE <id> = ?", &[Value::Int(7)][..]));
+
+        // With no way to say which row, nothing is built.
+        assert!(db.delete_row(&table, &[]).unwrap_err().to_string().contains("no primary key"));
+        assert!(db.update_row(&table, &[("n".into(), Value::Int(1))], &[("id".into(), Value::Null)]).is_err());
+        assert!(db.update_row(&table, &[], &key).is_err());
+        assert!(db.insert_row(&table, &[]).is_err());
+    }
+
+    #[test]
     fn an_unknown_kind_of_database_is_named_with_the_ones_that_are_known() {
         let error = futures::executor::block_on(Drivers::built_in().connect("oracle://scott:tiger@host/db")).err().unwrap().to_string();
         assert!(error.contains("no database driver answers to `oracle:`"), "{error}");
@@ -385,9 +727,14 @@ mod tests {
             "echo"
         }
 
-        fn query(&self, sql: &str) -> BoxFuture<'static, anyhow::Result<QueryResult>> {
-            let row = vec![Value::Text(self.0.clone()), Value::Text(sql.to_owned())];
+        fn execute(&self, statement: Statement) -> BoxFuture<'static, anyhow::Result<QueryResult>> {
+            let row = vec![Value::Text(self.0.clone()), Value::Text(statement.sql)];
             Box::pin(async move { Ok(QueryResult { columns: vec!["address".into(), "sql".into()], rows: vec![row], affected: None }) })
+        }
+
+        fn transaction(&self, statements: Vec<Statement>) -> BoxFuture<'static, anyhow::Result<Vec<QueryResult>>> {
+            let all: Vec<_> = statements.into_iter().map(|statement| self.execute(statement)).collect();
+            Box::pin(futures::future::try_join_all(all))
         }
 
         fn tables(&self) -> BoxFuture<'static, anyhow::Result<Vec<TableInfo>>> {

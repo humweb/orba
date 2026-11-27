@@ -160,7 +160,7 @@ impl Client {
         let statement = match key {
             // Binary data is shown as its size, which is not something to write back.
             _ if before.text().starts_with('<') && before.text().ends_with(" bytes>") => Err(anyhow::anyhow!("binary values cannot be edited here")),
-            Some(key) => self.db.update_statement(&self.tables[table], &columns[edit.column].title, &Value::from(&after), &key),
+            Some(key) => self.db.update_row(&self.tables[table], &[(columns[edit.column].title.to_string(), Value::from(&after))], &key),
             None => Err(anyhow::anyhow!("the row's key is not among the columns shown")),
         };
         let statement = match statement {
@@ -171,7 +171,7 @@ impl Client {
                 return;
             }
         };
-        let saving = self.db.query(&statement);
+        let saving = self.db.execute(statement);
         cx.spawn(async move |this, cx| {
             let saved = saving.await;
             let _ = this.update(cx, |this, cx| {
