@@ -92,14 +92,13 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - There is no Forge wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
 - The database client's SQL box is a single line, with no highlighting or completion.
 - Themes cannot be created or edited inside an app. They are JSON the developer ships.
-- There is no notification history: a toast that has gone cannot be read again.
+- Past notifications are kept (`notify::history`), but there is no ready-made panel that lists them.
 
 ### App shell
 
-- One window only. No second windows, and no tray or menu-bar app that keeps running with no window.
-- No native application menus.
+- No tray or menu-bar icon. An app can keep running with no window (`Forge::keep_running`) and be reached from its dock icon or menus, but cannot put an icon in the system tray.
 - No tabs or dockable panels within a page.
-- Pages take no parameters, so there is no "open note 42".
+- Menu items run actions defined in code; commands registered by plugins appear in the command palette but not in the menu bar.
 
 ### Standalone apps, settings and sync
 
@@ -134,5 +133,5 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - The per-chat limit only applies to requests that name their chat.
 - Day and month limits are rolling windows, not calendar periods.
 - TLS certificates are read once at startup; renewing one needs a restart.
-- There is no operator view of usage across callers.
+- The operator view of usage (`GET /v1/admin/usage`) is totals per caller only, with no breakdown by model or day.
 - In the Anthropic and OpenAI formats: sampling settings are ignored, forced tool choice and built-in vendor tools are refused, stored Responses conversations are refused, and prompt-caching markers on text are not forwarded.

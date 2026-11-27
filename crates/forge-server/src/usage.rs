@@ -9,7 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use forge_ai::{Event, EventStream};
 use forge_data::rusqlite::{self, OptionalExtension as _, params};
 use forge_data::{Database, Migration};
-use forge_net::usage::{CallUsage, ConversationUsage, UsageTotal};
+use forge_net::usage::{CallUsage, CallerUsage, ConversationUsage, UsageTotal};
 use futures::Stream;
 
 /// One model call and who made it.
@@ -33,6 +33,14 @@ pub trait UsageStore: Send + Sync + 'static {
 
     /// A caller's latest calls, newest first.
     fn recent(&self, caller: &str, since: u64, conversation: Option<&str>, limit: u32) -> anyhow::Result<Vec<CallUsage>>;
+
+    /// Every caller's usage at or after `since`, the heaviest user first.
+    fn callers(&self, since: u64) -> anyhow::Result<Vec<CallerUsage>>;
+}
+
+/// Heaviest first, then by name so the order is the same every time.
+fn rank(callers: &mut [CallerUsage]) {
+    callers.sort_by(|a, b| b.total.tokens.total_tokens().cmp(&a.total.tokens.total_tokens()).then_with(|| a.caller.cmp(&b.caller)));
 }
 
 /// Seconds since the Unix epoch.
@@ -95,6 +103,16 @@ impl UsageStore for MemoryUsage {
         calls.reverse();
         calls.truncate(limit as usize);
         Ok(calls)
+    }
+
+    fn callers(&self, since: u64) -> anyhow::Result<Vec<CallerUsage>> {
+        let mut totals: BTreeMap<String, UsageTotal> = BTreeMap::new();
+        for record in self.records.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).iter().filter(|record| record.call.at >= since) {
+            totals.entry(record.caller.clone()).or_default().add(&record.call.tokens);
+        }
+        let mut callers: Vec<CallerUsage> = totals.into_iter().map(|(caller, total)| CallerUsage { caller, total }).collect();
+        rank(&mut callers);
+        Ok(callers)
     }
 }
 
@@ -234,6 +252,18 @@ impl UsageStore for SqliteUsage {
                 })?
                 .collect::<Result<_, _>>()?;
             Ok(rows)
+        })
+    }
+
+    fn callers(&self, since: u64) -> anyhow::Result<Vec<CallerUsage>> {
+        self.db.with(|c| {
+            let sql = format!("SELECT caller, {TOTAL_COLUMNS} FROM forge_usage WHERE at >= ?1 GROUP BY caller");
+            let mut statement = c.prepare(&sql)?;
+            let mut callers: Vec<CallerUsage> = statement
+                .query_map(params![stored(since)], |row| Ok(CallerUsage { caller: row.get(0)?, total: read_total(row, 1)? }))?
+                .collect::<Result<_, _>>()?;
+            rank(&mut callers);
+            Ok(callers)
         })
     }
 }

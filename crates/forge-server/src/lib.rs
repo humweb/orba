@@ -54,7 +54,7 @@ use axum::routing::{MethodFilter, MethodRouter, get, on, post};
 use axum::{Extension, Json, Router};
 use axum_server::tls_rustls::RustlsConfig;
 use forge_ai::{ChatFrame, ChatModel};
-use forge_net::usage::{GetUsage, UsageQuery, UsageReport};
+use forge_net::usage::{AllUsageQuery, GetAllUsage, GetUsage, UsageQuery, UsageReport};
 use forge_net::{Method, StreamFrame};
 use futures::{Stream, StreamExt as _, stream};
 use serde::Serialize;
@@ -194,6 +194,7 @@ pub struct Server {
     limits: LimitsFor,
     chat_filter: Option<ChatFilter>,
     usage: Arc<dyn UsageStore>,
+    admins: Vec<String>,
     tls: Option<Tls>,
     max_body_bytes: usize,
 }
@@ -214,6 +215,7 @@ impl Server {
             limits: Arc::new(|_| Limits::default()),
             chat_filter: None,
             usage: Arc::new(MemoryUsage::default()),
+            admins: Vec::new(),
             tls: None,
             max_body_bytes: 8 * 1024 * 1024,
         }
@@ -292,6 +294,17 @@ impl Server {
     /// [`SqliteUsage`] to keep it across restarts.
     pub fn usage_store(mut self, store: impl UsageStore) -> Self {
         self.usage = Arc::new(store);
+        self
+    }
+
+    /// Names the callers who operate the server. They can read every
+    /// caller's usage at `GET /v1/admin/usage`; nobody else can.
+    pub fn admins<I, S>(mut self, callers: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: Into<String>,
+    {
+        self.admins = callers.into_iter().map(Into::into).collect();
         self
     }
 
@@ -408,7 +421,23 @@ impl Server {
             let usage = usage.clone();
             async move { usage_report(usage.as_ref(), &caller, &query) }
         };
-        let api = self.api.route(GetUsage::PATH, endpoint_route(GetUsage::METHOD, report));
+        let (usage, admins) = (self.usage.clone(), Arc::new(self.admins));
+        let all = move |caller: Caller, query: AllUsageQuery| {
+            let (usage, admins) = (usage.clone(), admins.clone());
+            async move {
+                if !admins.contains(&caller.id) {
+                    return Err(ApiError::forbidden("only the server's operators can see everyone's usage"));
+                }
+                usage.callers(query.since.unwrap_or(0)).map_err(|error| {
+                    eprintln!("forge-server: could not read usage: {error:#}");
+                    ApiError::internal("usage is unavailable")
+                })
+            }
+        };
+        let api = self
+            .api
+            .route(GetUsage::PATH, endpoint_route(GetUsage::METHOD, report))
+            .route(GetAllUsage::PATH, endpoint_route(GetAllUsage::METHOD, all));
 
         let shared = Arc::new(Shared {
             models: self.models,

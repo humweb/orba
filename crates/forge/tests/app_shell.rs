@@ -239,3 +239,80 @@ fn the_sidebar_collapses_and_still_navigates(cx: &mut TestAppContext) {
     fixture.click(cx, "forge-shell-collapse");
     assert!(fixture.shown(cx, "forge-shell-palette"));
 }
+
+#[gpui_kit::test]
+fn anything_can_send_the_user_to_a_page_with_something_to_show(cx: &mut TestAppContext) {
+    use forge::app::{self, Route};
+    let fixture = open(cx);
+    assert_eq!(fixture.active(cx), "inbox");
+
+    // As a notification or a command would: go to a page, and say what to open there.
+    cx.update(|cx| app::navigate("notes", Some("42"), cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.active(cx), "notes");
+    assert_eq!(fixture.label(cx, "notes"), "notes 0");
+    assert_eq!(cx.update(|cx| app::route(cx)), Route { page: "notes".into(), param: Some("42".into()) });
+
+    // Going somewhere by the sidebar carries nothing with it.
+    fixture.click(cx, "forge-nav-files");
+    assert_eq!(cx.update(|cx| app::route(cx)), Route { page: "files".into(), param: None });
+    // Back to the same page with a different thing to show.
+    cx.update(|cx| app::navigate("notes", Some("7"), cx));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| app::route(cx)).param.as_deref(), Some("7"));
+    assert_eq!(fixture.active(cx), "notes");
+
+    // A page that does not exist changes nothing on screen.
+    cx.update(|cx| app::navigate("nowhere", None, cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.active(cx), "notes");
+}
+
+#[gpui_kit::test]
+fn the_palette_opens_from_its_shortcut_and_an_app_can_have_more_windows(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    cx.update(forge::app::init);
+
+    fixture.in_window(cx, |window, cx| {
+        window.click("inbox", cx);
+        window.press(&forge::app::shortcut("k"), cx);
+    });
+    cx.run_until_parked();
+    assert!(fixture.shown(cx, "forge-palette"));
+    fixture.in_window(cx, |window, cx| window.press(&forge::app::shortcut("k"), cx));
+    cx.run_until_parked();
+    assert!(!fixture.shown(cx, "forge-palette"));
+
+    // A second window with a view of its own.
+    let before = cx.update(|cx| cx.windows().len());
+    let second = cx.update(|cx| forge::app::open_window("Inspector", cx, |_, _| Counter { name: "inspector", count: 5 })).unwrap();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1);
+    let label = cx
+        .update_window(second, |_, window, cx| {
+            window.render_frame(cx);
+            window.find("inspector").label().map(str::to_owned)
+        })
+        .unwrap();
+    assert_eq!(label.as_deref(), Some("inspector 5"));
+    // The first window is as it was.
+    assert_eq!(fixture.active(cx), "inbox");
+}
+
+#[test]
+fn the_default_menus_cover_the_app_editing_and_windows() {
+    let menus = forge::app::default_menus("Trip Planner");
+    let names: Vec<&str> = menus.iter().map(|menu| menu.name.as_ref()).collect();
+    assert_eq!(names, ["Trip Planner", "Edit", "Window"]);
+    let item_names = |menu: &gpui_kit::Menu| -> Vec<String> {
+        menu.items
+            .iter()
+            .filter_map(|item| match item {
+                gpui_kit::MenuItem::Action { name, .. } => Some(name.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(item_names(&menus[0]), ["Command Palette\u{2026}", "Quit Trip Planner"]);
+    assert_eq!(item_names(&menus[1]), ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"]);
+    assert_eq!(item_names(&menus[2]), ["Minimize", "Close Window"]);
+}

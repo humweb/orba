@@ -79,3 +79,41 @@ fn a_system_notification_is_posted_to_the_operating_system(cx: &mut TestAppConte
     cx.run_until_parked();
     assert_eq!(in_window(cx, window, notify::count), 0);
 }
+
+#[gpui_kit::test]
+fn past_notifications_can_be_read_after_their_toasts_have_gone(cx: &mut TestAppContext) {
+    use forge::notify::NoticeKind;
+    let window = open(cx);
+    in_window(cx, window, |window, cx| {
+        notify::success("Saved.", window, cx);
+        notify::system("Sync", "Three notes were updated.", window, cx);
+        notify::error("Could not reach the server.", window, cx);
+        notify::clear(window, cx);
+    });
+    settle(cx);
+    assert_eq!(in_window(cx, window, notify::count), 0);
+
+    let history = cx.update(|cx| notify::history(cx));
+    // Newest first, with what each was.
+    let seen: Vec<(NoticeKind, Option<&str>, &str)> = history.iter().map(|notice| (notice.kind, notice.title.as_deref(), notice.message.as_ref())).collect();
+    assert_eq!(
+        seen,
+        [
+            (NoticeKind::Error, None, "Could not reach the server."),
+            (NoticeKind::Info, Some("Sync"), "Three notes were updated."),
+            (NoticeKind::Success, None, "Saved."),
+        ]
+    );
+
+    // Only so many are kept.
+    in_window(cx, window, |window, cx| {
+        for n in 0..250 {
+            notify::info(format!("event {n}"), window, cx);
+        }
+    });
+    let history = cx.update(|cx| notify::history(cx));
+    assert_eq!(history.len(), 200);
+    assert_eq!(history[0].message.as_ref(), "event 249");
+    cx.update(notify::clear_history);
+    assert!(cx.update(|cx| notify::history(cx)).is_empty());
+}

@@ -31,6 +31,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::Registry;
+use crate::app::{CommandPalette, Route};
 use crate::models::ActiveModel;
 use crate::settings::SettingsPage;
 
@@ -78,6 +79,14 @@ impl AppShell {
     pub fn new(title: impl Into<SharedString>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         // The status line names the model in use, which can change.
         let model_changes = cx.observe_global::<ActiveModel>(|_, cx| cx.notify());
+        // Anything in the app can send the user to a page by setting the route.
+        let route_changes = cx.observe_global::<Route>(|this, cx| {
+            let wanted = cx.global::<Route>().page.clone();
+            if let Some(index) = this.pages.iter().position(|page| page.id == wanted) {
+                this.active = index;
+                cx.notify();
+            }
+        });
         Self {
             title: title.into(),
             pages: Vec::new(),
@@ -87,7 +96,7 @@ impl AppShell {
             palette: None,
             status: None,
             focus: cx.focus_handle(),
-            _subscriptions: vec![model_changes],
+            _subscriptions: vec![model_changes, route_changes],
         }
     }
 
@@ -151,6 +160,12 @@ impl AppShell {
         let Some(index) = self.pages.iter().position(|page| page.id.as_ref() == id) else { return false };
         self.active = index;
         self.view(index, window, cx);
+        // Arriving by the sidebar or the palette carries nothing for the
+        // page to show. A route already pointing here is left alone, so a
+        // parameter set by `navigate` survives the shell following it.
+        if crate::app::route(cx).page.as_ref() != id {
+            crate::app::navigate(id.to_owned(), None, cx);
+        }
         cx.notify();
         true
     }
@@ -423,13 +438,11 @@ impl Render for AppShell {
             .size_full()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
+            // From the menu bar or its shortcut, Cmd-K or Ctrl-K.
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
-                let command = keystroke.modifiers.platform || keystroke.modifiers.control;
-                if command && keystroke.key == "k" {
-                    this.toggle_palette(window, cx);
-                    cx.stop_propagation();
-                } else if keystroke.key == "escape" && this.palette.is_some() {
+                if keystroke.key == "escape" && this.palette.is_some() {
                     this.toggle_palette(window, cx);
                     cx.stop_propagation();
                 }

@@ -356,6 +356,10 @@ fn check_store(store: &dyn UsageStore) {
     assert_eq!(recent.iter().map(|call| call.at).collect::<Vec<_>>(), vec![400, 300, 200]);
     assert!(!recent[1].completed && recent[1].conversation.as_deref() == Some("a"));
     assert_eq!(store.recent("alice", 0, Some("a"), 10).unwrap().len(), 2);
+
+    let everyone = store.callers(0).unwrap();
+    assert_eq!(everyone.iter().map(|caller| (caller.caller.as_str(), caller.total)).collect::<Vec<_>>(), vec![("alice", sum(4, 100)), ("bob", sum(1, 50))]);
+    assert_eq!(store.callers(450).unwrap().len(), 1);
 }
 
 #[test]
@@ -448,4 +452,29 @@ fn the_certificate_can_come_from_files_and_a_missing_one_stops_the_server_from_s
     let missing = Server::new().allow_anonymous().tls(dir.path().join("nope.pem"), &key_path).spawn("127.0.0.1:0");
     let error = format!("{:#}", missing.err().expect("a missing certificate must be an error"));
     assert!(error.contains("nope.pem"), "{error}");
+}
+
+#[test]
+fn an_operator_can_see_every_callers_usage_and_nobody_else_can() {
+    use forge_net::usage::{AllUsageQuery, GetAllUsage};
+    let handle = spawn(server(Metered::new(100, 20)).admins(["alice"]));
+    ask(&handle, ALICE, None).unwrap();
+    for _ in 0..3 {
+        ask(&handle, BOB, None).unwrap();
+    }
+    let all = |token: &str, query: AllUsageQuery| futures::executor::block_on(Client::new(handle.url()).token(token).call::<GetAllUsage>(query));
+
+    let everyone = all(ALICE, AllUsageQuery::default()).unwrap();
+    // Heaviest user first.
+    let summary: Vec<(&str, u64, u64)> = everyone.iter().map(|caller| (caller.caller.as_str(), caller.total.calls, caller.total.tokens.total_tokens())).collect();
+    assert_eq!(summary, [("bob", 3, 360), ("alice", 1, 120)]);
+    assert!(all(ALICE, AllUsageQuery { since: Some(now() + 3600) }).unwrap().is_empty());
+
+    // Bob is a caller like any other, not an operator.
+    let refused = all(BOB, AllUsageQuery::default()).unwrap_err();
+    assert!(matches!(&refused, CallError::Api(error) if error.status == 403), "{refused:?}");
+    // And a server that names no operators shows this to no one.
+    let closed = spawn(server(Metered::new(1, 1)));
+    let refused = futures::executor::block_on(Client::new(closed.url()).token(ALICE).call::<GetAllUsage>(AllUsageQuery::default()));
+    assert!(matches!(&refused, Err(CallError::Api(error)) if error.status == 403), "{refused:?}");
 }

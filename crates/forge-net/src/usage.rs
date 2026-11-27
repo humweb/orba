@@ -66,6 +66,32 @@ pub struct UsageReport {
     pub recent_calls: Vec<CallUsage>,
 }
 
+/// One caller's usage, as an operator sees it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CallerUsage {
+    pub caller: String,
+    pub total: UsageTotal,
+}
+
+/// Which usage an operator wants.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AllUsageQuery {
+    /// Only count calls that ended at or after this time, in seconds since
+    /// the Unix epoch.
+    pub since: Option<u64>,
+}
+
+/// `GET /v1/admin/usage`: every caller's usage, heaviest first. Only
+/// callers the server names as operators may call it.
+pub struct GetAllUsage;
+
+impl Endpoint for GetAllUsage {
+    const PATH: &'static str = "/v1/admin/usage";
+    const METHOD: Method = Method::Get;
+    type Request = AllUsageQuery;
+    type Response = Vec<CallerUsage>;
+}
+
 /// `GET /v1/usage`: the caller's own usage on this server.
 pub struct GetUsage;
 

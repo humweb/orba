@@ -4,6 +4,7 @@
 //! chat models, tools and commands to a shared [`Registry`]; shells such as
 //! [`chat::ChatShell`] read from it.
 
+pub mod app;
 pub mod chat;
 pub mod grid;
 pub mod icons;
@@ -37,11 +38,13 @@ pub struct Forge {
     secrets: Option<std::sync::Arc<dyn forge_data::SecretStore>>,
     themes: Vec<String>,
     icons: icons::IconSet,
+    menus: Option<Vec<gpui_kit::Menu>>,
+    keep_running: bool,
 }
 
 impl Forge {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), icons: icons::IconSet::new() }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), icons: icons::IconSet::new(), menus: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -68,6 +71,21 @@ impl Forge {
     /// available without this.
     pub fn icons(mut self, icons: icons::IconSet) -> Self {
         self.icons = std::mem::take(&mut self.icons).with(icons);
+        self
+    }
+
+    /// Replaces the menu bar. Start from [`app::default_menus`] and add
+    /// the app's own menus to keep Quit, Edit and Window.
+    pub fn menus(mut self, menus: Vec<gpui_kit::Menu>) -> Self {
+        self.menus = Some(menus);
+        self
+    }
+
+    /// Lets the app go on running after its last window closes, as a
+    /// background or menu-bar app does. It then ends only when told to,
+    /// from the Quit menu item or by calling `cx.quit()`.
+    pub fn keep_running(mut self) -> Self {
+        self.keep_running = true;
         self
     }
 
@@ -105,7 +123,7 @@ impl Forge {
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, icons } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, icons, menus, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::ForgeAssets { icons })
             .run(move |cx| {
@@ -133,9 +151,11 @@ impl Forge {
                     }
                 })
                 .detach();
-                // A Forge app has one main window; closing it ends the app.
-                cx.on_window_closed(|cx, _| {
-                    if cx.windows().is_empty() {
+                app::init(cx);
+                cx.set_menus(menus.unwrap_or_else(|| app::default_menus(title.clone())));
+                // Closing the last window ends the app, unless it was asked to stay.
+                cx.on_window_closed(move |cx, _| {
+                    if cx.windows().is_empty() && !keep_running {
                         cx.quit();
                     }
                 })
