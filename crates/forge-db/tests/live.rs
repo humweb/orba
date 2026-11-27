@@ -101,8 +101,65 @@ fn check(address: &str, create: &str, table_schema: Option<&str>) {
     // A mistake in the SQL is an error that says what is wrong.
     let error = block_on(db.query("SELEC nonsense FROM nowhere")).unwrap_err().to_string().to_lowercase();
     assert!(error.contains("syntax") || error.contains("selec") || error.contains("incorrect"), "{error}");
+    // It says so once, not twice over.
+    let whole = format!("{:#}", block_on(db.query("SELEC nonsense FROM nowhere")).unwrap_err());
+    let opening: String = whole.chars().take(12).collect();
+    assert_eq!(whole.matches(opening.as_str()).count(), 1, "{whole}");
     // And the connection is still good afterwards.
     assert_eq!(run(&db, &format!("SELECT COUNT(*) AS n FROM {name}")).rows[0][0], Value::Int(3));
+
+    // The table says which column identifies a row.
+    assert_eq!(block_on(db.primary_key(&things)).unwrap(), ["id"]);
+
+    // Changing one cell of one row, with text chosen to break out of a
+    // statement if it were pasted in carelessly.
+    let nasty = "it's \"quoted\" \\ back\\slash'; DROP TABLE forge_things; -- \u{e9}\u{1F980}\nsecond line %s ${x}";
+    let key = [("id".to_owned(), Value::Int(2))];
+    let change = db.update_statement(&things, "note", &text(nasty), &key).unwrap();
+    run(&db, &change);
+    let after = run(&db, &format!("SELECT id, note FROM {name} ORDER BY id"));
+    assert_eq!(after.rows.len(), 3, "the table must still be there, with every row");
+    assert_eq!(after.rows[1][1], text(nasty));
+    // Only that row changed.
+    assert_eq!(after.rows[0][1], Value::Null);
+    assert_eq!(after.rows[2][1], Value::Null);
+    // Numbers, true and false, and no value go in as themselves.
+    run(&db, &db.update_statement(&things, "price", &Value::Float(7.25), &key).unwrap());
+    run(&db, &db.update_statement(&things, "big", &Value::Int(-9_007_199_254_740_993), &key).unwrap());
+    run(&db, &db.update_statement(&things, "active", &Value::Bool(true), &key).unwrap());
+    run(&db, &db.update_statement(&things, "note", &Value::Null, &key).unwrap());
+    // A date typed as text is read as a date.
+    run(&db, &db.update_statement(&things, "born", &text("2001-09-09"), &key).unwrap());
+    let row = &run(&db, &format!("SELECT price, big, active, note, born FROM {name} WHERE id = 2")).rows[0];
+    assert_eq!(row[0], Value::Float(7.25));
+    assert_eq!(row[1], Value::Int(-9_007_199_254_740_993));
+    assert!(matches!(row[2], Value::Bool(true) | Value::Int(1)));
+    assert_eq!(row[3], Value::Null);
+    assert_eq!(row[4], text("2001-09-09"));
+
+    // What cannot be said safely is refused before anything is sent.
+    assert!(db.update_statement(&things, "note", &text("x"), &[]).unwrap_err().to_string().contains("no primary key"));
+    assert!(db.update_statement(&things, "note", &text("a\0b"), &key).is_err());
+    assert!(db.update_statement(&things, "note", &Value::Bytes(3), &key).is_err());
+    assert!(db.update_statement(&things, "note", &text("x"), &[("id".to_owned(), Value::Null)]).is_err());
+
+    // A key of two columns, and a table with none.
+    let pairs = TableInfo { name: "forge_pairs".into(), ..things.clone() };
+    let pairs_name = db.table_name(&pairs);
+    let _ = block_on(db.query(&format!("DROP TABLE {pairs_name}")));
+    run(&db, &format!("CREATE TABLE {pairs_name} (b INT NOT NULL, a INT NOT NULL, v INT, PRIMARY KEY (b, a))"));
+    assert_eq!(block_on(db.primary_key(&pairs)).unwrap(), ["b", "a"]);
+    run(&db, &format!("INSERT INTO {pairs_name} (b, a, v) VALUES (1, 1, 0), (1, 2, 0), (2, 1, 0)"));
+    run(&db, &db.update_statement(&pairs, "v", &Value::Int(9), &[("b".to_owned(), Value::Int(1)), ("a".to_owned(), Value::Int(2))]).unwrap());
+    let changed = run(&db, &format!("SELECT COUNT(*) AS n FROM {pairs_name} WHERE v = 9"));
+    assert_eq!(changed.rows[0][0], Value::Int(1));
+    run(&db, &format!("DROP TABLE {pairs_name}"));
+    let loose = TableInfo { name: "forge_loose".into(), ..things.clone() };
+    let loose_name = db.table_name(&loose);
+    let _ = block_on(db.query(&format!("DROP TABLE {loose_name}")));
+    run(&db, &format!("CREATE TABLE {loose_name} (v INT)"));
+    assert!(block_on(db.primary_key(&loose)).unwrap().is_empty());
+    run(&db, &format!("DROP TABLE {loose_name}"));
 
     let updated = run(&db, &format!("UPDATE {name} SET note = 'x' WHERE id < 3"));
     if let Some(affected) = updated.affected {

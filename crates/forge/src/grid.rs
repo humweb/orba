@@ -596,6 +596,18 @@ impl From<forge_db::Value> for Cell {
     }
 }
 
+impl From<&Cell> for forge_db::Value {
+    fn from(cell: &Cell) -> Self {
+        match cell {
+            Cell::Null => forge_db::Value::Null,
+            Cell::Bool(value) => forge_db::Value::Bool(*value),
+            Cell::Int(value) => forge_db::Value::Int(*value),
+            Cell::Float(value) => forge_db::Value::Float(*value),
+            Cell::Text(text) => forge_db::Value::Text(text.to_string()),
+        }
+    }
+}
+
 /// Turns what a database returned into rows for a grid.
 pub fn rows_from(rows: Vec<Vec<forge_db::Value>>) -> Vec<Vec<Cell>> {
     rows.into_iter().map(|row| row.into_iter().map(Cell::from).collect()).collect()

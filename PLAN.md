@@ -80,14 +80,15 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 - Tested against PostgreSQL 17, MySQL 8 and SQL Server 2022 in local containers. Encrypted connections to them, and other versions or hosted variants, are untested.
 - A connection runs one statement at a time; there is no connection pool for PostgreSQL or SQL Server, and no transactions API beyond sending `BEGIN` and `COMMIT` yourself.
-- Statements are sent as written, with no parameter binding. That suits a database client where the user writes the SQL; an app building SQL from other input must not use it that way.
+- There is no parameter binding. Values are put into a statement with `Connection::literal`, which is tested against each database with hostile text; SQL an app assembles any other way is not protected.
+- The database client edits one cell at a time, with no undo and no transaction around several edits. It does not notice a row someone else has changed since it was read, unless the row's key changed.
 - Values arrive as a small set of kinds (number, text, true/false, nothing, binary size). Dates, JSON, arrays and exact decimals too large for a float come back as text.
 - SQL Server reports no count of changed rows.
 
 ### Theming, icons, notifications and data views
 
 - System notifications are tested only as far as handing them to the operating system. None has been confirmed appearing in the macOS notification centre.
-- The data grid is read-only. There is no in-place cell editing.
+- Grid cells are edited as text in a plain field. There are no pickers for dates, true/false or a fixed list of choices, and no way to add or delete rows.
 - The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.
 - There is no Forge wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
 - The database client's SQL box is a single line, with no highlighting or completion.

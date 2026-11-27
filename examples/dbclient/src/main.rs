@@ -11,13 +11,15 @@
 //! ```
 //!
 //! Tables are read a thousand rows at a time, so opening a large one is
-//! as quick as opening a small one.
+//! as quick as opening a small one. Double-click a cell to change it: the
+//! change is saved to that one row, found by the table's primary key.
+//! Tables without a primary key, and views, are read-only.
 
 use std::sync::Arc;
 
 use forge::data::Database;
-use forge::db::{Connection, Drivers, SqliteConnection, TableInfo};
-use forge::grid::{self, Cell, DataGrid, GridEvent};
+use forge::db::{Connection, Drivers, SqliteConnection, TableInfo, Value};
+use forge::grid::{self, Cell, CellEdit, DataGrid, GridEvent};
 use forge::icons::{Icon, Lucide};
 use forge::kit::component::button::{Button, ButtonVariants as _};
 use forge::kit::component::description_list::DescriptionList;
@@ -40,6 +42,9 @@ struct Client {
     /// last read came back full, which means there are probably more.
     loaded: u64,
     more: bool,
+    /// The columns that identify a row of the open table. Empty means
+    /// its rows cannot be told apart, so they cannot be edited.
+    key: Vec<String>,
     /// 0 is the open table's rows, 1 is the result of the user's SQL.
     tab: usize,
     data: Entity<DataGrid>,
@@ -59,6 +64,10 @@ impl Client {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search these rows\u{2026}"));
         let sql = cx.new(|cx| InputState::new(window, cx).placeholder("SELECT \u{2026} then press Enter"));
         let inspect = |this: &mut Self, grid: Entity<DataGrid>, event: &GridEvent, cx: &mut Context<Self>| {
+            if let GridEvent::CellEdited(edit) = event {
+                // Only the table's own grid is editable; a query's result is not.
+                this.save_edit(edit.clone(), cx);
+            }
             if let GridEvent::RowSelected(row) = event {
                 let grid = grid.read(cx);
                 let names = grid.columns(cx).into_iter().map(|column| column.title);
@@ -82,7 +91,7 @@ impl Client {
                 }
             }),
         ];
-        let this = Self { db, tables: Vec::new(), table: None, loaded: 0, more: false, tab: 0, data, results, search, sql, inspected: Vec::new(), error: None, _subscriptions: subscriptions };
+        let this = Self { db, tables: Vec::new(), table: None, loaded: 0, more: false, key: Vec::new(), tab: 0, data, results, search, sql, inspected: Vec::new(), error: None, _subscriptions: subscriptions };
         // Everything that talks to the database is asked for here and
         // answered later, so the window never waits on the network.
         let listing = this.db.tables();
@@ -108,10 +117,81 @@ impl Client {
         self.tab = 0;
         self.loaded = 0;
         self.more = false;
+        self.key.clear();
         self.inspected.clear();
-        self.data.update(cx, |grid, cx| grid.set_loading(true, cx));
+        self.data.update(cx, |grid, cx| {
+            grid.set_editable(false, cx);
+            grid.set_loading(true, cx);
+        });
         self.load_page(cx);
+        // Rows can be edited once it is known how to tell them apart.
+        let info = self.tables[table].clone();
+        if !info.is_view {
+            let finding = self.db.primary_key(&info);
+            cx.spawn(async move |this, cx| {
+                let key = finding.await.unwrap_or_default();
+                let _ = this.update(cx, |this, cx| {
+                    if this.table == Some(table) {
+                        this.data.update(cx, |grid, cx| grid.set_editable(!key.is_empty(), cx));
+                        this.key = key;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
         cx.notify();
+    }
+
+    /// Writes one changed cell to the database, and shows it in the grid
+    /// only once the database has accepted it.
+    fn save_edit(&mut self, edit: CellEdit, cx: &mut Context<Self>) {
+        let Some(table) = self.table else { return };
+        let grid = self.data.read(cx);
+        let (columns, Some(row)) = (grid.columns(cx), grid.row(edit.row, cx)) else { return };
+        let before = row[edit.column].clone();
+        let after = edit.value(&before);
+        // The row is found by its key as it is now, before the change.
+        let key: Option<Vec<(String, Value)>> = self
+            .key
+            .iter()
+            .map(|name| columns.iter().position(|column| column.title.as_ref() == name).map(|at| (name.clone(), Value::from(&row[at]))))
+            .collect();
+        let statement = match key {
+            // Binary data is shown as its size, which is not something to write back.
+            _ if before.text().starts_with('<') && before.text().ends_with(" bytes>") => Err(anyhow::anyhow!("binary values cannot be edited here")),
+            Some(key) => self.db.update_statement(&self.tables[table], &columns[edit.column].title, &Value::from(&after), &key),
+            None => Err(anyhow::anyhow!("the row's key is not among the columns shown")),
+        };
+        let statement = match statement {
+            Ok(statement) => statement,
+            Err(error) => {
+                self.error = Some(format!("Not saved: {error:#}").into());
+                cx.notify();
+                return;
+            }
+        };
+        let saving = self.db.query(&statement);
+        cx.spawn(async move |this, cx| {
+            let saved = saving.await;
+            let _ = this.update(cx, |this, cx| {
+                match saved {
+                    // No rows changed means the row was altered or removed by
+                    // someone else since it was read.
+                    Ok(result) if result.affected == Some(0) => this.error = Some("Not saved: that row is no longer there.".into()),
+                    Ok(_) => {
+                        this.error = None;
+                        // The user may have opened another table meanwhile.
+                        if this.table == Some(table) {
+                            this.data.update(cx, |grid, cx| grid.set_cell(edit.row, edit.column, after, cx));
+                        }
+                    }
+                    Err(error) => this.error = Some(format!("Not saved: {error:#}").into()),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Reads the next thousand rows of the open table.
@@ -231,7 +311,11 @@ impl Render for Client {
             .when(self.more && self.tab == 0, |this| {
                 this.child(Button::new("more").small().label(format!("Load {PAGE} more")).on_click(cx.listener(|this, _, _, cx| this.load_page(cx))))
             })
-            .child(div().text_xs().text_color(muted).child(self.db.dialect()));
+            .child(div().text_xs().text_color(muted).child(match (self.tab, self.key.is_empty()) {
+                (0, false) => format!("{} \u{b7} double-click a cell to edit", self.db.dialect()),
+                (0, true) => format!("{} \u{b7} read-only", self.db.dialect()),
+                _ => self.db.dialect().to_owned(),
+            }));
 
         let tabs = TabBar::new("views")
             .selected_index(self.tab)

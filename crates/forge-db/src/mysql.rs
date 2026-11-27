@@ -37,10 +37,19 @@ impl Driver for MySql {
             }
             let pool = Pool::new(options);
             // Fail now, with the reason, rather than on the first query.
-            drop(pool.get_conn().await?);
+            drop(pool.get_conn().await.map_err(explain)?);
             Ok(Arc::new(MySqlConnection { pool }) as Arc<dyn Connection>)
         })
         .boxed()
+    }
+}
+
+/// The server's own words for what went wrong, without the wrapping
+/// that would otherwise repeat them.
+fn explain(error: mysql_async::Error) -> anyhow::Error {
+    match error {
+        mysql_async::Error::Server(server) => anyhow::anyhow!("{} (error {})", server.message, server.code),
+        other => anyhow::anyhow!(other.to_string()),
     }
 }
 
@@ -79,11 +88,11 @@ impl Connection for MySqlConnection {
     fn query(&self, sql: &str) -> BoxFuture<'static, anyhow::Result<QueryResult>> {
         let (pool, sql) = (self.pool.clone(), sql.to_owned());
         on_runtime(async move {
-            let mut connection = pool.get_conn().await?;
-            let mut results = connection.query_iter(sql).await?;
+            let mut connection = pool.get_conn().await.map_err(explain)?;
+            let mut results = connection.query_iter(sql).await.map_err(explain)?;
             let columns = results.columns().map(|columns| columns.iter().map(|column| (column.name_str().into_owned(), column.column_type())).collect::<Vec<_>>());
             let affected = results.affected_rows();
-            let rows: Vec<Row> = results.collect().await?;
+            let rows: Vec<Row> = results.collect().await.map_err(explain)?;
             let Some(columns) = columns.filter(|columns| !columns.is_empty()) else {
                 return Ok(QueryResult { columns: Vec::new(), rows: Vec::new(), affected: Some(affected) });
             };
@@ -106,5 +115,14 @@ impl Connection for MySqlConnection {
 
     fn quote(&self, name: &str) -> String {
         format!("`{}`", name.replace('`', "``"))
+    }
+
+    fn literal(&self, value: &Value) -> anyhow::Result<String> {
+        match value {
+            // MySQL reads a backslash in text as the start of an escape,
+            // so one that is meant as a backslash has to be doubled.
+            Value::Text(text) => crate::standard_literal(&Value::Text(text.replace('\\', "\\\\")), "1", "0"),
+            other => crate::standard_literal(other, "1", "0"),
+        }
     }
 }

@@ -108,6 +108,60 @@ pub trait Connection: Send + Sync + 'static {
         format!("SELECT * FROM {} LIMIT {limit} OFFSET {offset}", self.table_name(table))
     }
 
+    /// A value written so the database reads it as that value and nothing
+    /// else, whatever characters it contains. Use it for every value put
+    /// into a statement. Binary data cannot be written this way.
+    fn literal(&self, value: &Value) -> anyhow::Result<String> {
+        standard_literal(value, "TRUE", "FALSE")
+    }
+
+    /// The columns that identify one row of a table, in order. Empty if
+    /// the table has no primary key.
+    fn primary_key(&self, table: &TableInfo) -> BoxFuture<'static, anyhow::Result<Vec<String>>> {
+        let text = |value: &str| self.literal(&Value::Text(value.to_owned())).unwrap_or_else(|_| "''".to_owned());
+        let schema = match &table.schema {
+            Some(schema) => format!("AND tc.table_schema = {}", text(schema)),
+            None => String::new(),
+        };
+        let query = self.query(&format!(
+            "SELECT kcu.column_name FROM information_schema.table_constraints tc
+             JOIN information_schema.key_column_usage kcu
+               ON kcu.constraint_name = tc.constraint_name AND kcu.table_schema = tc.table_schema AND kcu.table_name = tc.table_name
+             WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_name = {} {schema}
+             ORDER BY kcu.ordinal_position",
+            text(&table.name)
+        ));
+        Box::pin(async move {
+            Ok(query
+                .await?
+                .rows
+                .into_iter()
+                .filter_map(|row| match row.into_iter().next() {
+                    Some(Value::Text(column)) => Some(column),
+                    _ => None,
+                })
+                .collect())
+        })
+    }
+
+    /// A statement that changes one column of the one row identified by
+    /// `key`, which is that row's primary key: each column and its value.
+    /// Refuses when there is no key, since the change could then land on
+    /// any number of rows.
+    fn update_statement(&self, table: &TableInfo, column: &str, value: &Value, key: &[(String, Value)]) -> anyhow::Result<String> {
+        if key.is_empty() {
+            bail!("`{}` has no primary key, so there is no safe way to say which row to change", table.name);
+        }
+        let mut conditions = Vec::with_capacity(key.len());
+        for (name, value) in key {
+            if *value == Value::Null {
+                bail!("the row's key column `{name}` has no value, so the row cannot be identified");
+            }
+            conditions.push(format!("{} = {}", self.quote(name), self.literal(value)?));
+        }
+        Ok(format!("UPDATE {} SET {} = {} WHERE {}", self.table_name(table), self.quote(column), self.literal(value)?, conditions.join(" AND ")))
+    }
+
     /// A table's full name, quoted.
     fn table_name(&self, table: &TableInfo) -> String {
         match &table.schema {
@@ -115,6 +169,28 @@ pub trait Connection: Send + Sync + 'static {
             None => self.quote(&table.name),
         }
     }
+}
+
+/// A value as standard SQL writes it: text in single quotes with any
+/// single quote doubled. `yes` and `no` are how this database writes true
+/// and false.
+pub fn standard_literal(value: &Value, yes: &str, no: &str) -> anyhow::Result<String> {
+    Ok(match value {
+        Value::Null => "NULL".to_owned(),
+        Value::Bool(value) => if *value { yes } else { no }.to_owned(),
+        Value::Int(value) => value.to_string(),
+        Value::Float(value) if value.is_finite() => value.to_string(),
+        Value::Float(_) => bail!("a number that is not finite cannot be stored"),
+        Value::Text(text) => {
+            // No database stores this character in text, and one that
+            // stops reading at it would see a different statement.
+            if text.contains('\0') {
+                bail!("text containing a zero byte cannot be stored");
+            }
+            format!("'{}'", text.replace('\'', "''"))
+        }
+        Value::Bytes(_) => bail!("binary data cannot be written into a statement"),
+    })
 }
 
 /// Knows how to open connections to one kind of database.

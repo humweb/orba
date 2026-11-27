@@ -102,4 +102,26 @@ impl Connection for SqliteConnection {
     fn quote(&self, name: &str) -> String {
         format!("\"{}\"", name.replace('"', "\"\""))
     }
+
+    fn literal(&self, value: &Value) -> anyhow::Result<String> {
+        crate::standard_literal(value, "1", "0")
+    }
+
+    fn primary_key(&self, table: &TableInfo) -> BoxFuture<'static, anyhow::Result<Vec<String>>> {
+        // SQLite has no information schema; it describes a table this way.
+        let name = self.literal(&Value::Text(table.name.clone())).unwrap_or_else(|_| "''".to_owned());
+        let query = self.query(&format!("SELECT name FROM pragma_table_info({name}) WHERE pk > 0 ORDER BY pk"));
+        async move {
+            Ok(query
+                .await?
+                .rows
+                .into_iter()
+                .filter_map(|row| match row.into_iter().next() {
+                    Some(Value::Text(column)) => Some(column),
+                    _ => None,
+                })
+                .collect())
+        }
+        .boxed()
+    }
 }

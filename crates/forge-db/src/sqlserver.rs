@@ -113,6 +113,14 @@ impl Connection for SqlServerConnection {
         format!("[{}]", name.replace(']', "]]"))
     }
 
+    fn literal(&self, value: &Value) -> anyhow::Result<String> {
+        match value {
+            // Without the N, text outside the database's code page is lost.
+            Value::Text(_) => Ok(format!("N{}", crate::standard_literal(value, "1", "0")?)),
+            other => crate::standard_literal(other, "1", "0"),
+        }
+    }
+
     fn select_page(&self, table: &TableInfo, limit: u64, offset: u64) -> String {
         // SQL Server pages only over an ordering, so one that changes nothing is given.
         format!("SELECT * FROM {} ORDER BY (SELECT NULL) OFFSET {offset} ROWS FETCH NEXT {limit} ROWS ONLY", self.table_name(table))
