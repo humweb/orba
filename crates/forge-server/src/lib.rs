@@ -173,11 +173,34 @@ enum Tls {
 }
 
 impl Tls {
-    async fn load(self) -> anyhow::Result<RustlsConfig> {
+    /// Loads the certificate. One read from files is checked again every
+    /// `recheck` and reloaded if the files have changed, so a renewed
+    /// certificate is picked up without a restart.
+    async fn load(self, recheck: Duration) -> anyhow::Result<RustlsConfig> {
         match self {
-            Tls::Files { certificate, key } => RustlsConfig::from_pem_file(&certificate, &key)
-                .await
-                .with_context(|| format!("cannot load the certificate {} and key {}", certificate.display(), key.display())),
+            Tls::Files { certificate, key } => {
+                let config = RustlsConfig::from_pem_file(&certificate, &key)
+                    .await
+                    .with_context(|| format!("cannot load the certificate {} and key {}", certificate.display(), key.display()))?;
+                let watched = config.clone();
+                tokio::spawn(async move {
+                    let read = |path: &PathBuf| std::fs::read(path).ok();
+                    let mut current = (read(&certificate), read(&key));
+                    loop {
+                        tokio::time::sleep(recheck).await;
+                        let latest = (read(&certificate), read(&key));
+                        // A file caught half-written is tried again next time.
+                        if latest == current || latest.0.is_none() || latest.1.is_none() {
+                            continue;
+                        }
+                        match watched.reload_from_pem_file(&certificate, &key).await {
+                            Ok(()) => current = latest,
+                            Err(error) => eprintln!("forge-server: the renewed certificate could not be loaded, keeping the old one: {error:#}"),
+                        }
+                    }
+                });
+                Ok(config)
+            }
             Tls::Pem { certificate, key } => {
                 RustlsConfig::from_pem(certificate, key).await.context("cannot load the certificate and key")
             }
@@ -196,6 +219,7 @@ pub struct Server {
     usage: Arc<dyn UsageStore>,
     admins: Vec<String>,
     tls: Option<Tls>,
+    tls_recheck: Duration,
     max_body_bytes: usize,
 }
 
@@ -217,6 +241,7 @@ impl Server {
             usage: Arc::new(MemoryUsage::default()),
             admins: Vec::new(),
             tls: None,
+            tls_recheck: Duration::from_secs(300),
             max_body_bytes: 8 * 1024 * 1024,
         }
     }
@@ -320,10 +345,19 @@ impl Server {
     }
 
     /// Serves HTTPS using a PEM certificate chain and private key read from
-    /// these files when the server starts. Without this the server speaks
-    /// plain HTTP and must sit behind something that adds TLS.
+    /// these files. The files are checked again every few minutes, so a
+    /// renewed certificate takes effect without a restart. Without this
+    /// the server speaks plain HTTP and must sit behind something that
+    /// adds TLS.
     pub fn tls(mut self, certificate: impl Into<PathBuf>, key: impl Into<PathBuf>) -> Self {
         self.tls = Some(Tls::Files { certificate: certificate.into(), key: key.into() });
+        self
+    }
+
+    /// How often the certificate files given to [`tls`](Self::tls) are
+    /// checked for a renewed certificate: every five minutes unless set.
+    pub fn tls_recheck_every(mut self, interval: Duration) -> Self {
+        self.tls_recheck = interval.max(Duration::from_millis(50));
         self
     }
 
@@ -415,7 +449,7 @@ impl Server {
         self.build().0
     }
 
-    fn build(self) -> (Router, Option<Tls>) {
+    fn build(self) -> (Router, Option<Tls>, Duration) {
         let usage = self.usage.clone();
         let report = move |caller: Caller, query: UsageQuery| {
             let usage = usage.clone();
@@ -459,16 +493,16 @@ impl Server {
             .merge(self.public)
             .route("/health", get(|| async { "ok" }))
             .layer(DefaultBodyLimit::max(self.max_body_bytes));
-        (router, self.tls)
+        (router, self.tls, self.tls_recheck)
     }
 
     /// Listens on `address` and serves until the task is cancelled. Call this
     /// from a Tokio runtime, typically `#[tokio::main]`.
     pub async fn serve(self, address: &str) -> anyhow::Result<()> {
-        let (router, tls) = self.build();
+        let (router, tls, recheck) = self.build();
         let listener = TcpListener::bind(address).await.with_context(|| format!("cannot listen on {address}"))?;
         let tls = match tls {
-            Some(tls) => Some(tls.load().await?),
+            Some(tls) => Some(tls.load(recheck).await?),
             None => None,
         };
         run(listener, router, tls).await
@@ -480,14 +514,14 @@ impl Server {
     pub fn spawn(self, address: &str) -> anyhow::Result<ServerHandle> {
         let runtime = forge_ai::runtime();
         let address = address.to_owned();
-        let (router, tls) = self.build();
+        let (router, tls, recheck) = self.build();
         let secure = tls.is_some();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let task = runtime.spawn(async move {
             let start = async {
                 let listener = TcpListener::bind(&address).await.with_context(|| format!("cannot listen on {address}"))?;
                 let tls = match tls {
-                    Some(tls) => Some(tls.load().await?),
+                    Some(tls) => Some(tls.load(recheck).await?),
                     None => None,
                 };
                 let local = listener.local_addr().context("no local address")?;

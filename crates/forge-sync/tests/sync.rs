@@ -236,3 +236,33 @@ fn the_server_keeps_everything_across_a_restart() {
     phone.sync();
     assert_eq!(phone.notes(), pairs(&[("a", "before the restart")]));
 }
+
+#[test]
+fn the_server_can_drop_old_deletion_markers_without_disturbing_what_is_left() {
+    let hub = hub();
+    let server = serve(hub.clone(), "127.0.0.1:0");
+    let laptop = Device::new(&server.url(), "alice-token");
+    laptop.store.put("notes", "stays", &note("still here")).unwrap();
+    laptop.store.put("notes", "goes", &note("soon gone")).unwrap();
+    laptop.sync();
+    laptop.store.delete("notes", "goes").unwrap();
+    laptop.sync();
+
+    // Recent markers are kept: a copy that has been away a while needs them.
+    assert_eq!(hub.forget_deletions(Duration::from_secs(3600)).unwrap(), 0);
+    let phone = Device::new(&server.url(), "alice-token");
+    phone.sync();
+    assert_eq!(phone.notes(), pairs(&[("stays", "still here")]));
+
+    later();
+    assert_eq!(hub.forget_deletions(Duration::ZERO).unwrap(), 1);
+    assert_eq!(laptop.store.forget_deletions(Duration::ZERO).unwrap(), 1);
+    // Syncing carries on as before, and a new copy gets only what exists.
+    laptop.store.put("notes", "new", &note("after the cleanup")).unwrap();
+    laptop.sync();
+    let tablet = Device::new(&server.url(), "alice-token");
+    tablet.sync();
+    assert_eq!(tablet.notes(), pairs(&[("new", "after the cleanup"), ("stays", "still here")]));
+    phone.sync();
+    assert_eq!(phone.notes(), tablet.notes());
+}

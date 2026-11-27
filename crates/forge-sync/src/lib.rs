@@ -124,6 +124,13 @@ const MIGRATIONS: &[Migration] = &[Migration {
               PRIMARY KEY (owner, collection, id)
           ) WITHOUT ROWID;
           CREATE UNIQUE INDEX forge_sync_docs_history ON forge_sync_docs (owner, seq);",
+}, Migration {
+    version: 2,
+    // Where each owner's history has got to. Kept apart from the documents
+    // so that removing documents can never make it go backwards: a copy
+    // that had read up to 9 must never be handed something numbered 8.
+    sql: "CREATE TABLE forge_sync_history (owner TEXT PRIMARY KEY, seq INTEGER NOT NULL) WITHOUT ROWID;
+          INSERT INTO forge_sync_history SELECT owner, MAX(seq) FROM forge_sync_docs GROUP BY owner;",
 }];
 
 /// The server's side of sync: each user's documents, and the order their
@@ -150,14 +157,24 @@ impl SyncHub {
         })
     }
 
+    /// Drops the markers left by documents deleted more than `older_than`
+    /// ago, for every user. Returns how many were dropped. Run it now and
+    /// then, with a period longer than any copy of the app stays offline:
+    /// a copy that syncs later will not hear of those deletions.
+    pub fn forget_deletions(&self, older_than: std::time::Duration) -> anyhow::Result<usize> {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|elapsed| elapsed.as_millis() as u64).unwrap_or(0);
+        let cutoff = format!("{:015}", now.saturating_sub(older_than.as_millis() as u64));
+        self.db.with(|c| Ok(c.execute("DELETE FROM forge_sync_docs WHERE data IS NULL AND version < ?1", [cutoff])?))
+    }
+
     fn run(&self, owner: &str, request: &SyncRequest) -> anyhow::Result<SyncResponse> {
         self.db.with(|c| {
             let transaction = c.transaction()?;
             let mut seq: u64 = transaction
-                .query_row("SELECT MAX(seq) FROM forge_sync_docs WHERE owner = ?1", [owner], |row| row.get::<_, Option<i64>>(0))
+                .query_row("SELECT seq FROM forge_sync_history WHERE owner = ?1", [owner], |row| row.get::<_, i64>(0))
                 .optional()?
-                .flatten()
                 .unwrap_or(0) as u64;
+            let started_at = seq;
             for change in &request.changes {
                 let current: Option<String> = transaction
                     .query_row(
@@ -198,6 +215,12 @@ impl SyncHub {
                     .filter(|change| !request.changes.iter().any(|sent| sent.version == change.version))
                     .collect()
             };
+            if seq != started_at {
+                transaction.execute(
+                    "INSERT INTO forge_sync_history (owner, seq) VALUES (?1, ?2) ON CONFLICT (owner) DO UPDATE SET seq = excluded.seq",
+                    params![owner, seq as i64],
+                )?;
+            }
             transaction.commit()?;
             Ok(SyncResponse { cursor: seq, changes })
         })

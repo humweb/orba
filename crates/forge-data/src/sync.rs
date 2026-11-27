@@ -219,6 +219,17 @@ impl SyncStore {
         })
     }
 
+    /// Drops the markers left by documents deleted more than `older_than`
+    /// ago, once the deletion has been sent. Returns how many were dropped.
+    ///
+    /// A marker is what tells another copy that a document is gone. Use a
+    /// period longer than any copy of the app is likely to stay offline:
+    /// a copy that syncs after the marker is dropped keeps the document.
+    pub fn forget_deletions(&self, older_than: std::time::Duration) -> anyhow::Result<usize> {
+        let cutoff = format!("{:015}", now_millis().saturating_sub(older_than.as_millis() as u64));
+        self.db.with(|c| Ok(c.execute("DELETE FROM forge_docs WHERE data IS NULL AND dirty = 0 AND version < ?1", [cutoff])?))
+    }
+
     /// How far through the server's history this copy has read.
     pub fn cursor(&self) -> anyhow::Result<u64> {
         self.db.with(|c| Ok(state(c, "cursor")?.and_then(|cursor| cursor.parse().ok()).unwrap_or(0)))
@@ -342,5 +353,25 @@ mod tests {
         assert_eq!(store.cursor().unwrap(), 42);
         assert_eq!(store.pending().unwrap().len(), 1);
         assert_eq!(store.get::<Note>("notes", "a").unwrap(), Some(note("offline edit")));
+    }
+
+    #[test]
+    fn old_deletion_markers_can_be_dropped_once_sent() {
+        let store = store();
+        store.put("notes", "gone", &note("x")).unwrap();
+        store.put("notes", "kept", &note("y")).unwrap();
+        store.delete("notes", "gone").unwrap();
+        let count = |store: &SyncStore| store.db.with(|c| Ok(c.query_row("SELECT COUNT(*) FROM forge_docs", [], |row| row.get::<_, i64>(0))?)).unwrap();
+        assert_eq!(count(&store), 2);
+
+        // Not yet sent: the marker is still needed, however old.
+        assert_eq!(store.forget_deletions(std::time::Duration::ZERO).unwrap(), 0);
+        store.mark_sent(&store.pending().unwrap()).unwrap();
+        // Sent, but too recent to drop.
+        assert_eq!(store.forget_deletions(std::time::Duration::from_secs(3600)).unwrap(), 0);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        assert_eq!(store.forget_deletions(std::time::Duration::ZERO).unwrap(), 1);
+        assert_eq!(count(&store), 1);
+        assert_eq!(store.get::<Note>("notes", "kept").unwrap(), Some(note("y")));
     }
 }

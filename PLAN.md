@@ -106,7 +106,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Sync resolves conflicts by "later edit wins" for the whole document. Edits are not merged, and "later" depends on each machine's clock.
 - Chat history is not synced. Only documents an app puts in a `SyncStore` are.
 - Sync is pull-based. The server does not push changes.
-- Deleted documents leave a marker behind permanently on both sides.
+- Deletion markers are only dropped when an app or server calls `forget_deletions`; nothing does it on a schedule. A copy that syncs after a marker is dropped keeps the deleted document.
 
 ### Models and agents
 
@@ -132,6 +132,6 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Token limits are checked when a call starts, so a caller can overshoot by the calls already in flight.
 - The per-chat limit only applies to requests that name their chat.
 - Day and month limits are rolling windows, not calendar periods.
-- TLS certificates are read once at startup; renewing one needs a restart.
+- A renewed TLS certificate is picked up from its files within five minutes. One supplied as text (`tls_pem`) still needs a restart.
 - The operator view of usage (`GET /v1/admin/usage`) is totals per caller only, with no breakdown by model or day.
 - In the Anthropic and OpenAI formats: sampling settings are ignored, forced tool choice and built-in vendor tools are refused, stored Responses conversations are refused, and prompt-caching markers on text are not forwarded.

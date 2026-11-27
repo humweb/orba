@@ -478,3 +478,35 @@ fn an_operator_can_see_every_callers_usage_and_nobody_else_can() {
     let refused = futures::executor::block_on(Client::new(closed.url()).token(ALICE).call::<GetAllUsage>(AllUsageQuery::default()));
     assert!(matches!(&refused, Err(CallError::Api(error)) if error.status == 403), "{refused:?}");
 }
+
+#[test]
+fn a_renewed_certificate_is_picked_up_without_a_restart() {
+    let (old_certificate, old_key) = certificate();
+    let (new_certificate, new_key) = certificate();
+    let dir = tempfile::tempdir().unwrap();
+    let (certificate_path, key_path) = (dir.path().join("cert.pem"), dir.path().join("key.pem"));
+    std::fs::write(&certificate_path, &old_certificate).unwrap();
+    std::fs::write(&key_path, old_key).unwrap();
+    let handle = spawn(Server::new().allow_anonymous().tls(&certificate_path, &key_path).tls_recheck_every(Duration::from_millis(100)));
+    let reachable = |certificate: &str| {
+        let client = trusting(certificate);
+        let url = format!("{}/health", handle.url());
+        runtime().block_on(async move { client.get(url).send().await.is_ok() })
+    };
+    assert!(reachable(&old_certificate) && !reachable(&new_certificate));
+
+    // What a renewal does: new files in the same places.
+    std::fs::write(&certificate_path, &new_certificate).unwrap();
+    std::fs::write(&key_path, new_key).unwrap();
+    let renewed = (0..100).any(|_| {
+        std::thread::sleep(Duration::from_millis(50));
+        reachable(&new_certificate)
+    });
+    assert!(renewed, "the server went on serving the old certificate");
+    assert!(!reachable(&old_certificate));
+
+    // A broken file is not loaded: the server keeps the certificate it has.
+    std::fs::write(&certificate_path, "not a certificate").unwrap();
+    std::thread::sleep(Duration::from_millis(400));
+    assert!(reachable(&new_certificate));
+}
