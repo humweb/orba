@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use forge_ai::{Agent, AgentEvent, Attachment, Part, Tool, ToolCall, ToolResult, Usage};
+use forge_ai::{Agent, AgentEvent, Attachment, Command, ContextUse, Part, Tool, ToolCall, ToolResult, Usage};
 use forge_data::{ChatStore, Conversation, TokenCounts};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt as _, stream};
@@ -131,6 +131,30 @@ fn usage_label(usage: &Usage) -> Option<String> {
     Some(label)
 }
 
+/// How full an agent's memory is and what the chat has cost, for the
+/// same line. Agents that run their own turns report this instead of
+/// token counts.
+fn context_label(context: &ContextUse) -> String {
+    let mut label = format!("{} of {} tokens of context", compact(context.used), compact(context.size));
+    if context.size > 0 {
+        label.push_str(&format!(" ({}%)", context.used * 100 / context.size));
+    }
+    if let Some((amount, currency)) = &context.cost {
+        label.push_str(&match currency.as_str() {
+            "USD" => format!(" \u{b7} ${amount:.2}"),
+            other => format!(" \u{b7} {amount:.2} {other}"),
+        });
+    }
+    label
+}
+
+/// The commands to offer for what has been typed: those whose names
+/// begin with it, while it is a `/` and the start of a name and nothing more.
+fn matching(commands: Vec<Command>, typed: &str) -> Vec<Command> {
+    let Some(start) = typed.strip_prefix('/').filter(|start| !start.contains(char::is_whitespace)) else { return Vec::new() };
+    commands.into_iter().filter(|command| command.name.starts_with(start)).take(8).collect()
+}
+
 #[derive(Clone)]
 struct ToolRow {
     id: String,
@@ -188,6 +212,8 @@ pub struct ChatShell {
     transcript_synced: bool,
     /// Tokens the open conversation has used, across every session.
     usage: Usage,
+    /// How full the agent's memory is, if the model is an agent that says.
+    context: Option<ContextUse>,
     /// Files waiting to go out with the next message.
     pending_files: Vec<Attachment>,
     /// Why the last file could not be attached, shown above the composer.
@@ -262,8 +288,11 @@ impl ChatShell {
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    this.send(window, cx);
+                match event {
+                    InputEvent::PressEnter { .. } => this.send(window, cx),
+                    // What is typed decides which commands are offered.
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
                 }
             });
         input.update(cx, |input, cx| input.focus(window, cx));
@@ -316,6 +345,7 @@ impl ChatShell {
             reply_transcript_start: 0,
             transcript_synced: false,
             usage: Usage::default(),
+            context: None,
             pending_files: Vec::new(),
             attach_error: None,
             renaming: None,
@@ -397,6 +427,7 @@ impl ChatShell {
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.conversation = None;
         self.usage = Usage::default();
+        self.context = None;
         self.rows.clear();
         self.transcript.clear();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
@@ -513,6 +544,28 @@ impl ChatShell {
 
     /// Tokens the open conversation has used so far, including in earlier
     /// sessions when the app keeps chat history.
+    /// How full the model's memory is and what this chat has cost, if
+    /// the model is an agent that reports it.
+    pub fn context(&self) -> Option<&ContextUse> {
+        self.context.as_ref()
+    }
+
+    /// The commands offered for what is typed now: those the model takes
+    /// after a `/` whose names begin with it.
+    pub fn offered_commands(&self, cx: &App) -> Vec<Command> {
+        let commands = self.model.as_ref().map(|model| model.commands()).unwrap_or_default();
+        matching(commands, &self.input.read(cx).value())
+    }
+
+    /// Puts a command in the message box, ready for whatever it takes.
+    fn take_command(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| {
+            input.set_value(format!("/{name} "), window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
     pub fn usage(&self) -> Usage {
         self.usage
     }
@@ -770,6 +823,7 @@ impl ChatShell {
                     self.queue(Write::Usage { conversation, used });
                 }
             }
+            Ok(AgentEvent::Context(context)) => self.context = Some(context),
             Ok(AgentEvent::Done { messages }) => {
                 self.transcript = messages;
                 self.transcript_synced = true;
@@ -974,6 +1028,7 @@ fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> impl In
 impl Render for ChatShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let streaming = self.is_streaming();
+        let offered = if streaming { Vec::new() } else { self.offered_commands(cx) };
         let shell = cx.entity().downgrade();
 
         let history = MessageScroller::new("forge-chat", self.scroller.clone(), move |ix, _, cx| {
@@ -1081,7 +1136,7 @@ impl Render for ChatShell {
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(div().children(usage_label(&self.usage).map(|label| {
+            .child(div().children(usage_label(&self.usage).or_else(|| self.context.as_ref().map(context_label)).map(|label| {
                 div()
                     .id("forge-chat-usage")
                     .test_support()
@@ -1239,6 +1294,31 @@ impl Render for ChatShell {
                     },
                 )))
             })
+            // Typing a slash offers the commands the model takes.
+            .when(!offered.is_empty(), |this| {
+                this.child(div().id("forge-chat-commands").v_flex().mx_3().mb_1().p_1().rounded(cx.theme().radius).border_1().border_color(cx.theme().border).bg(cx.theme().popover).children(
+                    offered.iter().enumerate().map(|(index, command)| {
+                        let name = command.name.clone();
+                        let label = format!("/{}", command.name);
+                        div()
+                            .id(("forge-chat-command", index))
+                            .test_support()
+                            .aria_label(label.clone())
+                            .h_flex()
+                            .gap_2()
+                            .px_2()
+                            .py_1()
+                            .rounded_sm()
+                            .text_sm()
+                            .cursor_pointer()
+                            .hover(|this| this.bg(cx.theme().accent))
+                            .on_click(cx.listener(move |this, _, window, cx| this.take_command(&name, window, cx)))
+                            .child(div().font_medium().child(label))
+                            .children(command.hint.clone().map(|hint| div().text_color(cx.theme().muted_foreground).child(format!("<{hint}>"))))
+                            .child(div().flex_1().truncate().text_color(cx.theme().muted_foreground).child(command.description.clone()))
+                    }),
+                ))
+            })
             // Files dragged in from the desktop are attached.
             .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| this.attach_paths(dropped.paths().to_vec(), cx)))
             .child(
@@ -1254,7 +1334,19 @@ impl Render for ChatShell {
                             .disabled(streaming)
                             .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                     )
-                    .child(div().flex_1().child(Input::new(&self.input).id("forge-chat-input").disabled(streaming)))
+                    .child(
+                        div()
+                            .flex_1()
+                            // Tab takes the first command offered.
+                            .capture_action(cx.listener(|this, _: &gpui_kit::component::input::IndentInline, window, cx| {
+                                if let Some(first) = this.offered_commands(cx).first() {
+                                    let name = first.name.clone();
+                                    this.take_command(&name, window, cx);
+                                    cx.stop_propagation();
+                                }
+                            }))
+                            .child(Input::new(&self.input).id("forge-chat-input").disabled(streaming)),
+                    )
                     .child(action),
             );
 

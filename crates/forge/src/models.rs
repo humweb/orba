@@ -179,25 +179,29 @@ impl ProviderSpec {
 
     /// Whether the provider has nothing to configure at all.
     pub fn needs_nothing(&self) -> bool {
-        self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty() && self.uses_model
+        self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty() && self.address_label == "Address"
     }
 
     /// A coding agent that runs as its own program on this computer and
-    /// speaks the Agent Client Protocol. It brings its own tools, model
-    /// and sign-in; the only thing to choose is the folder it works in.
+    /// speaks the Agent Client Protocol. It brings its own tools and
+    /// sign-in. The folder it works in can be chosen, and its model where
+    /// it offers a choice.
     pub fn agent(id: impl Into<String>, agent: AcpAgent) -> Self {
         use forge_ai::ChatModel as _;
         let label = agent.name();
         let mut spec = Self::new(id, label.clone(), move |input| {
+            // An empty name leaves the choice to the agent.
+            let agent = agent.clone().model(input.model);
             Ok(Arc::new(match input.address {
-                Some(folder) => agent.clone().cwd(folder),
-                None => agent.clone(),
+                Some(folder) => agent.cwd(folder),
+                None => agent,
             }))
         })
         .model_optional()
+        .model_hint(format!("Leave empty for {label}'s own choice. Otherwise a model as {label} names it; if it has none by that name, the first message says which it has."))
         .address_hint(format!("The folder {label} reads, changes and runs things in. Leave empty for your home folder."));
+        spec.model_label = "Model".into();
         spec.address_label = "Working folder".into();
-        spec.uses_model = false;
         spec
     }
 

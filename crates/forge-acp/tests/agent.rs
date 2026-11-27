@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use forge_acp::AcpAgent;
-use forge_ai::{Agent, AgentEvent, ChatMessage, ChatModel, Event, Part, Role, ToolCall};
+use forge_ai::{Agent, AgentEvent, ChatMessage, ChatModel, Command, ContextUse, Event, Part, Role, ToolCall};
 use futures::StreamExt as _;
 use futures::executor::block_on;
 
@@ -202,8 +202,8 @@ fn what_the_agent_may_not_do_and_what_goes_wrong_are_said_plainly() {
     let failing = |scenario: &str, said: &str| run(&Agent::new(Arc::new(fake(scenario))), vec![ChatMessage::user(said)]).1.expect("an error");
     let error = failing("auth", "hello");
     assert!(error.contains("needs you to sign in first (Fake login)"), "{error}");
-    let error = failing("v2", "hello");
-    assert!(error.contains("speaks version 2"), "{error}");
+    let error = failing("v3", "hello");
+    assert!(error.contains("speaks version 3"), "{error}");
     let error = failing("normal", "refuse");
     assert!(error.contains("declined to continue"), "{error}");
 
@@ -266,4 +266,144 @@ fn the_program_ends_when_nothing_uses_it_any_more() {
         });
         assert!(gone, "the agent's program {pid} was left running");
     }
+}
+
+#[test]
+fn the_agent_s_commands_and_how_full_its_memory_is_are_reported() {
+    for (scenario, version) in [("normal", 1), ("two", 2)] {
+        let model = fake(scenario).protocol(version);
+        // Nothing is known of an agent that has not been started.
+        assert!(model.commands().is_empty());
+        let agent = Agent::new(Arc::new(model.clone()));
+        let (events, error) = run(&agent, vec![ChatMessage::user("plan")]);
+        assert_eq!(error, None, "version {version}");
+
+        // What can be typed after a slash, with what each takes. An entry
+        // that is not a command is not offered as one.
+        assert_eq!(
+            model.commands(),
+            [
+                Command { name: "review".into(), description: "Review the changes".into(), hint: Some("what to look at".into()) },
+                Command { name: "compact".into(), description: "Shorten the conversation".into(), hint: None },
+            ],
+            "version {version}"
+        );
+        // How much of its memory the conversation fills, and what it has cost.
+        let context: Vec<&ContextUse> = events.iter().filter_map(|event| if let AgentEvent::Context(context) = event { Some(context) } else { None }).collect();
+        assert_eq!(context, [&ContextUse { used: 12000, size: 200000, cost: Some((0.42, "USD".into())) }], "version {version}");
+        // A command is sent as it was typed.
+        let (reply, _) = ask(&agent, Vec::new(), "/review the tests");
+        assert_eq!(reply, "You said: /review the tests");
+    }
+}
+
+#[test]
+fn the_agent_s_model_mode_and_other_settings_can_be_chosen() {
+    for (scenario, version) in [("normal", 1), ("two", 2)] {
+        // By the agent's name for a value or by its label, even one under a heading.
+        let model = fake(scenario).protocol(version).model("Large One").option("fast", "true");
+        let agent = Agent::new(Arc::new(model.clone()));
+        let (reply, _) = ask(&agent, Vec::new(), "count");
+        assert!(reply.contains("model=large") && reply.contains("fast=true"), "version {version}: {reply}");
+        // What the agent offers, and what is now chosen, can be read back.
+        let options = model.options();
+        assert_eq!(options.len(), 2);
+        assert_eq!((options[0].id.as_str(), options[0].kind.as_deref(), options[0].current.as_str()), ("model", Some("model"), "large"));
+        assert_eq!(options[0].choices, [("small".to_owned(), "Small One".to_owned()), ("large".to_owned(), "Large One".to_owned())]);
+        assert_eq!((options[1].current.as_str(), options[1].choices.len()), ("true", 0));
+
+        // A model the agent does not have is said, with what it does have.
+        let wrong = Agent::new(Arc::new(fake(scenario).protocol(version).model("huge")));
+        let error = run(&wrong, vec![ChatMessage::user("count")]).1.expect("an error");
+        assert!(error.contains("has no model called `huge`") && error.contains("small, large"), "version {version}: {error}");
+    }
+
+    // Agents that describe modes and models the older way are set the older way.
+    let old = Agent::new(Arc::new(fake("old-settings").model("large").mode("Plan")));
+    let (reply, _) = ask(&old, Vec::new(), "count");
+    assert!(reply.contains("model=large") && reply.contains("mode=plan"), "{reply}");
+    let none = Agent::new(Arc::new(fake("old-settings").option("verbosity", "high")));
+    let error = run(&none, vec![ChatMessage::user("count")]).1.expect("an error");
+    assert!(error.contains("does not offer a choice of setting `verbosity`"), "{error}");
+}
+
+#[test]
+fn version_two_of_the_protocol_runs_a_whole_turn() {
+    let model = fake("two").protocol(2);
+    let agent = Agent::new(Arc::new(model.clone()));
+
+    // The turn ends when the agent says it is idle, not when the prompt is answered.
+    let (events, error) = run(&agent, vec![ChatMessage::user("hello")]);
+    assert_eq!(error, None);
+    // A message sent again whole adds only what is new.
+    assert_eq!(text(&events), "Hi there!");
+    assert_eq!(done(&events)[1].text(), "Hi there!");
+    assert!(events.contains(&AgentEvent::Thinking("A greeting.".into())));
+
+    // Sessions are kept as in version 1.
+    let (first, so_far) = ask(&agent, Vec::new(), "count");
+    assert!(first.contains("prompts=1") && first.contains("version=2"), "{first}");
+    let (second, _) = ask(&agent, so_far, "count");
+    assert!(second.contains("prompts=2") && second.contains("recap=false"), "{second}");
+
+    // Permission is asked about a tool named beside the question, and the
+    // change comes back as the files touched and a patch.
+    for (allowed, said) in [(true, "I'll change it.Changed."), (false, "I'll change it.Left as it was.")] {
+        let (asked, seen) = (Arc::new(AtomicUsize::new(0)), Arc::new(std::sync::Mutex::new(None)));
+        let asking = Agent::new(Arc::new(model.clone())).approver(Decide(allowed, asked.clone(), seen.clone()));
+        let (events, error) = run(&asking, vec![ChatMessage::user("edit")]);
+        assert_eq!(error, None);
+        assert_eq!((asked.load(Ordering::SeqCst), text(&events).as_str()), (1, said));
+        let call = seen.lock().unwrap().clone().unwrap();
+        assert_eq!((call.id.as_str(), call.name.as_str()), ("t1", "Edit notes.txt"));
+        if allowed {
+            assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolResult(result) if result.output == "modify notes.txt\n-old line\n+new line" && !result.is_error)), "{events:?}");
+        }
+    }
+
+    // A tool's output that arrives in pieces is put together.
+    let (events, _) = run(&agent, vec![ChatMessage::user("plan")]);
+    assert!(events.iter().any(|event| matches!(event, AgentEvent::ToolResult(result) if result.output == "three\nlines")), "{events:?}");
+    assert!(matches!(&events[0], AgentEvent::Thinking(plan) if plan.contains("\u{2611} Look")), "{:?}", events[0]);
+
+    // Stopping, and a turn the agent reports as failed.
+    block_on(async {
+        let mut stream = agent.run(vec![ChatMessage::user("slow")]);
+        assert_eq!(stream.next().await.unwrap().unwrap(), AgentEvent::Text("working".into()));
+        drop(stream);
+    });
+    let (after, _) = ask(&agent, Vec::new(), "count");
+    assert!(after.contains("cancels=1"), "{after}");
+    let error = run(&agent, vec![ChatMessage::user("fail")]).1.expect("an error");
+    assert!(error.contains("the model is unavailable"), "{error}");
+
+    // A question the agent stops waiting on is answered as withdrawn, and the turn goes on.
+    let waiting = Agent::new(Arc::new(model.clone())).approver(|_: &ToolCall| futures::future::pending::<bool>());
+    let (events, error) = run(&waiting, vec![ChatMessage::user("withdraw")]);
+    assert_eq!(error, None);
+    assert_eq!(text(&events), "I'll change it.Left as it was.");
+}
+
+#[test]
+fn each_side_falls_back_to_the_version_the_other_has() {
+    // Asked for version 2, an agent that only has 1 answers in 1, and is spoken to in 1.
+    let older = Agent::new(Arc::new(fake("normal").protocol(2)));
+    let (reply, _) = ask(&older, Vec::new(), "count");
+    assert!(reply.contains("version=1"), "{reply}");
+    // The same when it refuses the newer version outright.
+    let strict = Agent::new(Arc::new(fake("one-strict").protocol(2)));
+    let (reply, _) = ask(&strict, Vec::new(), "count");
+    assert!(reply.contains("version=1"), "{reply}");
+
+    // Not asked for version 2, an agent that has both speaks 1.
+    let both = Agent::new(Arc::new(fake("two")));
+    let (reply, _) = ask(&both, Vec::new(), "count");
+    assert!(reply.contains("version=1"), "{reply}");
+    // One that only has 2 cannot be spoken to in 1, and says so.
+    let newer = Agent::new(Arc::new(fake("two-only")));
+    let error = run(&newer, vec![ChatMessage::user("count")]).1.expect("an error");
+    assert!(error.contains("Unsupported protocol version"), "{error}");
+    let newer = Agent::new(Arc::new(fake("two-only").protocol(2)));
+    let (reply, _) = ask(&newer, Vec::new(), "count");
+    assert!(reply.contains("version=2"), "{reply}");
 }

@@ -41,9 +41,36 @@ pub enum AgentEvent {
     Thinking(String),
     /// What one model call of the run consumed, sent when that call ends.
     Usage(Usage),
+    /// How full the conversation's memory is and what it has cost, from
+    /// an agent that keeps count itself. Each one replaces the last.
+    Context(ContextUse),
     /// The run ended normally. `messages` is the whole conversation, including
     /// everything the run added; keep it for the next run.
     Done { messages: Vec<ChatMessage> },
+}
+
+/// How much of its memory a conversation has filled, as told by an agent
+/// that runs its own turns. See [`AgentEvent::Context`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextUse {
+    /// Tokens in the conversation's memory now.
+    pub used: u64,
+    /// The most it holds.
+    pub size: u64,
+    /// What the conversation has cost so far, if the agent says: an
+    /// amount and the currency it is in, such as `USD`.
+    pub cost: Option<(f64, String)>,
+}
+
+/// Something that can be typed after a `/` to a model that takes such
+/// commands. See [`ChatModel::commands`](crate::ChatModel::commands).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Command {
+    /// Without the `/`.
+    pub name: String,
+    pub description: String,
+    /// What to type after the name, if it takes anything.
+    pub hint: Option<String>,
 }
 
 /// The events of one agent run. Dropping the stream stops the run after the

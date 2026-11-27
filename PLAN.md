@@ -17,7 +17,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, a Forge server |
 | Models | `forge-ai` | Claude, OpenAI-compatible servers, Ollama, a Forge server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
 | Coding agents | `forge-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
-| Tools | `forge-mcp`, `forge-plugin` | MCP servers; JavaScript plugins with approval and their own tools |
+| Tools | `forge-mcp`, `forge-plugin` | MCP servers, including the skills they publish, checked before use; JavaScript plugins with approval and their own tools |
 | Local data | `forge-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
 | Databases | `forge-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
 | Retrieval | `forge-retrieval` | Index documents and let a model search them |
@@ -122,14 +122,27 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 ### Coding agents (Agent Client Protocol)
 
-- Not yet run against Claude Code, Codex or Gemini CLI. The client is tested against a stand-in agent that speaks the protocol, and its greeting and session opening were checked against the real OpenCode, with no message sent. `cargo test -p forge-acp --test live -- --ignored claude_code --nocapture` sends two short messages to the real thing.
-- Speaks version 1 of the protocol. The newer version 2, which Claude Code's adapter offers as a preview, is not spoken.
+- Not yet run against Claude Code, Codex or Gemini CLI. The client is tested against a stand-in agent that speaks both versions of the protocol, and its version 1 greeting and session opening were checked against the real OpenCode, with no message sent. `cargo test -p forge-acp --test live -- --ignored claude_code --nocapture` sends two short messages to the real thing.
+- Version 1 is spoken unless an app asks for version 2 with `AcpAgent::protocol(2)`. Version 2 is a preview that agents may still change, and it has been checked only against the stand-in, written from the published description. The settings page has no switch for it.
+- Of version 2, a turn, permission, tool output in pieces, plans, usage, commands, settings and cancelling are handled. Sub-agent sessions, terminals shown by the agent, forms the agent asks the user to fill in, compaction notices, resuming a saved session and stopping a single background tool are not: such updates are passed over.
 - The agent reads, writes and runs things itself in its working folder. The app does not offer it the editor-style services Zed does (reading unsaved files, running its commands in a terminal the user can see), and does not show a file change for review before it is made: only the agent's own request for permission, answered with Allow or Decline. "Always allow" is never chosen for the user.
-- The agent's model, mode and slash commands cannot be chosen from the app, and the app's own tools and MCP servers are not passed to it.
-- How much of its context or allowance the agent has used is not shown. Usage totals in the chat stay at zero for an agent.
+- The agent's commands are offered after a `/` only once it has started, which is on the first message of an app run. Its model can be named in settings and its mode and other settings from code (`AcpAgent::mode`, `option`), but there is no menu of them in the chat, and a model name the agent does not have is only reported when the first message is sent.
+- The chat shows how full the agent's memory is and what the conversation has cost, as the agent reports them. Token counts in and out are not reported by agents, so those totals, and the server-side usage records, stay empty.
+- The app's own tools and MCP servers are not passed to the agent.
 - A conversation continues in the agent's memory only while the app runs. Reopened later, or after the agent's program restarts, the earlier messages are sent again as text; the agent's own saved session is not resumed.
 - A file attached in the chat reaches the agent only if it is an image and the agent takes images.
 - The Claude Code and Codex adapters are fetched and started with `npx`, so they need Node.js and, the first time, a network connection. On Windows the program is started directly rather than through a shell, which is untested.
+
+### Skills from MCP servers
+
+- Tested against a hand-written server only. No real server that publishes skills has been connected.
+- Loading a skill asks the user every time. An approval is not remembered, so nothing has to be re-checked when a skill changes, but a skill used often asks often.
+- Verified files are not kept on disk: each load and each file read goes back to the server.
+- Skills whose content the server makes up as it goes (no fixed list of files) are not offered or loaded.
+- A skill's own permission requests, such as the tools it says it needs, are not acted on: the skill is text for the model and grants nothing.
+- The list of skills is read once, when the tools are made. A server that adds a skill later is not noticed, though a new skill can still be loaded by its address.
+- Only skills are taken from the newer MCP extensions. Long-running tasks, forms a server asks the user to fill in, and file uploads are not supported.
+- Nothing in the app shell lists skills for the user to pick; the model chooses them, or code calls `McpServer::skills`.
 
 ### Models and agents
 

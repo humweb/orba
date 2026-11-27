@@ -150,7 +150,8 @@ fn agents_and_more_hosted_services_are_offered_as_providers() {
     let claude = ModelChoice::new("claude-code").build(&providers, &secrets).unwrap();
     assert_eq!(claude.name(), "Claude Code");
     let spec = providers.iter().find(|spec| spec.id == "claude-code").unwrap();
-    assert!(spec.credential.is_none() && !spec.uses_model && !spec.needs_nothing());
+    assert!(spec.credential.is_none() && spec.model_optional && !spec.needs_nothing());
+    assert_eq!(spec.model_label, "Model");
     assert_eq!(spec.address_label, "Working folder");
 
     // Any other agent is a command the user gives.
@@ -162,4 +163,55 @@ fn agents_and_more_hosted_services_are_offered_as_providers() {
     // A hosted service wants its key before anything is sent.
     let error = ModelChoice { provider: "xai".into(), model: "some-model".into(), address: String::new() }.build(&providers, &secrets).err().unwrap().to_string();
     assert!(error.contains("add your xAI (Grok) API key first"), "{error}");
+}
+
+#[gpui_kit::test]
+fn typing_a_slash_offers_the_agent_s_commands_and_the_chat_shows_its_memory(cx: &mut TestAppContext) {
+    let chat = open(cx);
+    let typed = |cx: &mut TestAppContext, text: &str| {
+        chat.in_window(cx, |window, cx| {
+            window.click("forge-chat-input", cx);
+            window.press("cmd-a", cx);
+            window.input(text, cx);
+        });
+        cx.run_until_parked();
+    };
+    let offered = |cx: &mut TestAppContext| chat.shell.read_with(cx, |shell, cx| shell.offered_commands(cx).into_iter().map(|command| command.name).collect::<Vec<_>>());
+
+    // Before the agent has been started, nothing is known of its commands.
+    typed(cx, "/");
+    assert!(offered(cx).is_empty());
+    typed(cx, "plan");
+    chat.in_window(cx, |window, cx| window.press("enter", cx));
+    chat.wait_for_reply(cx);
+    // Its memory and what the chat has cost are shown where usage is.
+    assert_eq!(chat.shell.read_with(cx, |shell, _| shell.context().map(|context| (context.used, context.size))), Some((12000, 200000)));
+    chat.in_window(cx, |window, _| assert_eq!(window.find("forge-chat-usage").label(), Some("12.0k of 200.0k tokens of context (6%) \u{b7} $0.42")));
+
+    // A slash offers them all; more letters narrow them; a space ends the offer.
+    typed(cx, "/");
+    assert_eq!(offered(cx), ["review", "compact"]);
+    chat.in_window(cx, |window, _| assert_eq!(window.find(("forge-chat-command", 0usize)).label(), Some("/review")));
+    typed(cx, "/co");
+    assert_eq!(offered(cx), ["compact"]);
+    typed(cx, "/compact now");
+    assert!(offered(cx).is_empty());
+    typed(cx, "not a command /re");
+    assert!(offered(cx).is_empty());
+
+    // Clicking one, or Tab, puts it in the box ready for what it takes.
+    typed(cx, "/re");
+    chat.in_window(cx, |window, cx| window.click(("forge-chat-command", 0usize), cx));
+    chat.in_window(cx, |window, _| assert_eq!(window.find("forge-chat-input").value(), Some("/review ")));
+    typed(cx, "/c");
+    chat.in_window(cx, |window, cx| window.press("tab", cx));
+    chat.in_window(cx, |window, _| assert_eq!(window.find("forge-chat-input").value(), Some("/compact ")));
+
+    // And it is sent to the agent as typed.
+    chat.in_window(cx, |window, cx| {
+        window.input("please", cx);
+        window.press("enter", cx);
+    });
+    chat.wait_for_reply(cx);
+    assert_eq!(chat.last_reply(cx), "You said: /compact please");
 }

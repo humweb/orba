@@ -13,8 +13,41 @@ use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 
-/// The version of the protocol this speaks.
-const VERSION: u64 = 1;
+/// What the agent has said about itself and its sessions that outlasts
+/// any one turn, kept where the agent's owner can read it.
+#[derive(Default)]
+pub(crate) struct Known {
+    /// The commands it takes after a `/`.
+    pub(crate) commands: Mutex<Vec<forge_ai::Command>>,
+    /// Its settings, such as which model, as it last described them.
+    pub(crate) options: Mutex<Vec<Value>>,
+}
+
+impl Known {
+    /// Takes in a list of commands as the agent sent it.
+    pub(crate) fn commands_from(&self, list: &Value) {
+        let Some(list) = list.as_array() else { return };
+        let commands = list
+            .iter()
+            // Version 2 says what kind each entry is; only commands are shown.
+            .filter(|command| command.get("type").is_none_or(|kind| kind == "command"))
+            .filter_map(|command| {
+                Some(forge_ai::Command {
+                    name: command["name"].as_str()?.trim_start_matches('/').to_owned(),
+                    description: command["description"].as_str().unwrap_or_default().to_owned(),
+                    hint: command["input"]["hint"].as_str().map(str::to_owned),
+                })
+            })
+            .collect();
+        *self.commands.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = commands;
+    }
+
+    pub(crate) fn options_from(&self, list: &Value) {
+        if let Some(list) = list.as_array() {
+            *self.options.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = list.clone();
+        }
+    }
+}
 
 /// Something the agent sent about a session.
 pub(crate) enum Inbound {
@@ -22,6 +55,8 @@ pub(crate) enum Inbound {
     Update(Value),
     /// A question that must be answered: may it do this?
     Permission { id: Value, params: Value },
+    /// The agent no longer wants an answer to the question with this id.
+    Withdrawn(Value),
 }
 
 /// Why a request failed, kept apart so the code can be read.
@@ -55,6 +90,9 @@ pub(crate) struct Link {
     /// How the agent says its user signs in, if it said.
     sign_in: Mutex<Vec<String>>,
     generation: usize,
+    /// The version of the protocol agreed with the program.
+    version: AtomicU64,
+    known: Arc<Known>,
     /// Held so the program ends when this does.
     _child: Mutex<Child>,
 }
@@ -67,7 +105,8 @@ fn quoted(word: &str) -> String {
 }
 
 impl Link {
-    pub(crate) async fn start(label: &str, program: &str, args: &[String], line: Option<&str>, env: &[(String, String)], cwd: &Path, through_shell: bool) -> anyhow::Result<Arc<Self>> {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn start(label: &str, program: &str, args: &[String], line: Option<&str>, env: &[(String, String)], cwd: &Path, through_shell: bool, wanted: u64, known: Arc<Known>) -> anyhow::Result<Arc<Self>> {
         let mut command = if cfg!(unix) && (through_shell || line.is_some()) {
             // The user's own shell, as at login, knows where their programs are.
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
@@ -101,6 +140,8 @@ impl Link {
             images: AtomicBool::new(false),
             sign_in: Mutex::default(),
             generation: GENERATION.fetch_add(1, Ordering::Relaxed),
+            version: AtomicU64::new(0),
+            known,
             _child: Mutex::new(child),
         });
 
@@ -137,20 +178,50 @@ impl Link {
             }
         });
 
-        let hello = json!({
-            "protocolVersion": VERSION,
-            // The agent reads, writes and runs things itself, asking first.
-            "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
-            "clientInfo": { "name": "forge", "title": "Forge", "version": env!("CARGO_PKG_VERSION") },
-        });
-        let agreed = link.request("initialize", hello).await.map_err(|error| link.explain(error))?;
-        if agreed["protocolVersion"].as_u64() != Some(VERSION) {
-            bail!("{label} speaks version {} of the agent protocol and this app speaks version {VERSION}", agreed["protocolVersion"]);
+        // The newest version this app is willing to speak is asked for, and
+        // the agent answers with that or an older one it has. Each version
+        // names the parts of the greeting differently; an agent reads the
+        // names it knows and passes over the rest.
+        let hello = |version: u64| {
+            let about = json!({ "name": "forge", "title": "Forge", "version": env!("CARGO_PKG_VERSION") });
+            let mut hello = json!({
+                "protocolVersion": version,
+                // The agent reads, writes and runs things itself, asking first.
+                "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+                "clientInfo": about,
+            });
+            if version >= 2 {
+                hello["capabilities"] = json!({});
+                hello["info"] = about;
+            }
+            hello
+        };
+        let agreed = match link.request("initialize", hello(wanted)).await {
+            // "No version of mine is as old as that" or the reverse: when
+            // the agent only has the older one, that is spoken instead.
+            Err(error) if wanted > 1 && error.downcast_ref::<Refused>().is_some_and(|refused| refused.code == -32022) => link.request("initialize", hello(1)).await,
+            other => other,
         }
-        link.images.store(agreed["agentCapabilities"]["promptCapabilities"]["image"] == true, Ordering::Relaxed);
+        .map_err(|error| link.explain(error))?;
+        let version = agreed["protocolVersion"].as_u64().unwrap_or(0);
+        if version == 0 || version > wanted.max(1) {
+            bail!("{label} speaks version {} of the agent protocol, which this app does not", agreed["protocolVersion"]);
+        }
+        // Version 1 says `true` under one name; version 2 lists what it takes under another.
+        let images = agreed["agentCapabilities"]["promptCapabilities"]["image"] == true || agreed["capabilities"]["session"]["prompt"].get("image").is_some_and(|image| !image.is_null());
+        link.images.store(images, Ordering::Relaxed);
         *link.sign_in.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) =
             agreed["authMethods"].as_array().into_iter().flatten().filter_map(|method| method["name"].as_str().or(method["id"].as_str()).map(str::to_owned)).collect();
+        link.version.store(version, Ordering::Relaxed);
         Ok(link)
+    }
+
+    pub(crate) fn version(&self) -> u64 {
+        self.version.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn known(&self) -> &Known {
+        &self.known
     }
 
     pub(crate) fn alive(&self) -> bool {
@@ -186,7 +257,23 @@ impl Link {
             }
         };
         match (method, message.get("id").filter(|id| !id.is_null()).cloned()) {
-            ("session/update", None) => drop(to_session(Inbound::Update(params["update"].clone()))),
+            ("session/update", None) => {
+                // What it says of its commands and settings is kept whether
+                // or not a turn is under way to hear it.
+                match params["update"]["sessionUpdate"].as_str() {
+                    Some("available_commands_update") => self.known.commands_from(&params["update"]["availableCommands"]),
+                    Some("config_option_update") => self.known.options_from(&params["update"]["configOptions"]),
+                    _ => {}
+                }
+                let _ = to_session(Inbound::Update(params["update"].clone()));
+            }
+            // It has stopped waiting for an answer it asked for. Whichever
+            // turn was asked is told.
+            ("$/cancel_request", None) => {
+                for listener in self.sessions.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).values() {
+                    let _ = listener.unbounded_send(Inbound::Withdrawn(params["requestId"].clone()));
+                }
+            }
             ("session/request_permission", Some(id)) => {
                 // With nobody listening, it is not allowed.
                 if !to_session(Inbound::Permission { id: id.clone(), params: params.clone() }) {

@@ -15,7 +15,7 @@ mod sse;
 mod structured;
 mod tool;
 
-pub use agent::{Agent, AgentEvent, AgentStream, Approver};
+pub use agent::{Agent, AgentEvent, AgentStream, Approver, Command, ContextUse};
 pub use anthropic::{Anthropic, CacheLifetime};
 pub use attachment::Attachment;
 pub use batch::{BatchItem, BatchOutcome, BatchResult, BatchStatus};
@@ -347,6 +347,13 @@ pub trait ChatModel: Send + Sync + 'static {
     fn run(&self, turn: Turn) -> Option<AgentStream> {
         let _ = turn;
         None
+    }
+
+    /// The commands the model takes when a message begins with `/`, as
+    /// far as is known now. A chat offers them as the user types. Models
+    /// that take none, which is most, return nothing.
+    fn commands(&self) -> Vec<Command> {
+        Vec::new()
     }
 }
 

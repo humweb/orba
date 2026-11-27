@@ -288,6 +288,7 @@ fn agent_runs_the_tool_and_replays_the_assistant_turn_unchanged() {
             AgentEvent::ToolResult(_) => "result",
             AgentEvent::Thinking(_) => "thinking",
             AgentEvent::Usage(_) => "usage",
+            AgentEvent::Context(_) => "context",
             AgentEvent::Done { .. } => "done",
         })
         .filter(|kind| *kind != "thinking")
