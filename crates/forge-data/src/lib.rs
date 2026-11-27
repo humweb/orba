@@ -1,0 +1,9 @@
+//! Forge Data: a local SQLite database with versioned migrations, plus a
+//! ready-made store for chat history. No UI dependencies.
+
+mod chat;
+mod database;
+
+pub use chat::{ChatStore, Conversation, StoredMessage};
+pub use database::{Database, Migration, app_data_dir};
+pub use rusqlite;
