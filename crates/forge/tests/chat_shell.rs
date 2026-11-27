@@ -29,13 +29,20 @@ struct Fixture {
 /// Opens a chat shell backed by the offline model, an approval-gated tool
 /// and an in-memory history store.
 fn open(cx: &mut TestAppContext) -> Fixture {
+    let store = ChatStore::new(Database::open_in_memory().unwrap()).unwrap();
+    open_with(cx, store)
+}
+
+/// Opens a shell over an existing history store, as relaunching the app does.
+fn open_with(cx: &mut TestAppContext, store: ChatStore) -> Fixture {
     // The agent runs on real threads, which the test executor must wait for.
     cx.executor().allow_parking();
     let rings = Arc::new(AtomicUsize::new(0));
-    let store = ChatStore::new(Database::open_in_memory().unwrap()).unwrap();
 
     let (window, shell) = cx.update(|cx| {
-        gpui_kit::init(cx);
+        if !cx.has_global::<Registry>() {
+            gpui_kit::init(cx);
+        }
         let mut registry = Registry::default();
         registry.model(MockModel { delay: Duration::ZERO });
         let counter = rings.clone();
@@ -140,9 +147,12 @@ fn enter_sends_the_prompt_and_saves_the_exchange(cx: &mut TestAppContext) {
     fixture.wait_for_reply(cx);
 
     fixture.in_window(cx, |window, _| assert!(window.try_find("forge-chat-send").is_some()));
+    // The prompt, the reply that calls the tool, the tool's result, the final reply.
     let saved = fixture.saved(cx);
-    assert_eq!(saved[0], ("user".to_owned(), "hello there".to_owned()));
-    assert!(saved.len() >= 2 && saved[1..].iter().all(|(role, _)| role == "assistant"), "{saved:?}");
+    let roles: Vec<&str> = saved.iter().map(|(role, _)| role.as_str()).collect();
+    assert_eq!(roles, ["user", "assistant", "user", "assistant"], "{saved:?}");
+    assert_eq!(saved[0].1, "hello there");
+    assert!(saved[3].1.contains("The bell rang."), "{saved:?}");
 }
 
 #[gpui_kit::test]
@@ -252,4 +262,51 @@ fn new_chat_and_the_sidebar_switch_between_saved_conversations(cx: &mut TestAppC
         assert_eq!(shell.messages()[0].text(), "first topic");
     });
     fixture.in_window(cx, |window, _| assert_eq!(window.find(row(first)).selected(), Some(true)));
+}
+
+#[gpui_kit::test]
+fn a_reloaded_conversation_keeps_its_tool_calls(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    fixture.send(cx, "ring_bell please");
+    let approve = fixture.wait_for_approval_prompt(cx);
+    fixture.in_window(cx, |window, cx| window.click(gpui_kit::SharedString::from(approve), cx));
+    fixture.wait_for_reply(cx);
+    let before = fixture.shell.read_with(cx, |shell, _| shell.messages().to_vec());
+    assert!(before.iter().any(|message| message.tool_calls().next().is_some()));
+
+    // Relaunch over the same history.
+    let reopened = open_with(cx, fixture.store.clone());
+
+    // The model would be sent exactly the conversation it had before.
+    reopened.shell.read_with(cx, |shell, _| assert_eq!(shell.messages(), before.as_slice()));
+    // The tool card is back, and it is not waiting on anything.
+    reopened.in_window(cx, |window, _| {
+        assert!(window.try_find("forge-chat-tool-mock_call_1").is_some());
+        assert!(approve_button(window).is_none());
+    });
+    assert_eq!(reopened.rings.load(Ordering::SeqCst), 0, "reloading ran the tool again");
+
+    // And the conversation can simply continue.
+    reopened.send(cx, "ring_bell again");
+    let approve = reopened.wait_for_approval_prompt(cx);
+    reopened.in_window(cx, |window, cx| window.click(decline_id(&approve), cx));
+    reopened.wait_for_reply(cx);
+    reopened.shell.read_with(cx, |shell, _| assert_eq!(shell.messages().len(), before.len() + 4));
+}
+
+#[gpui_kit::test]
+fn a_stopped_reply_is_saved_without_its_unanswered_tool_call(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    fixture.send(cx, "ring_bell please");
+    fixture.wait_for_approval_prompt(cx);
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-stop", cx));
+    fixture.wait_for_reply(cx);
+
+    let reopened = open_with(cx, fixture.store.clone());
+
+    reopened.shell.read_with(cx, |shell, _| {
+        let messages = shell.messages();
+        assert_eq!(messages.len(), 2, "{messages:?}");
+        assert!(messages.iter().all(|message| message.tool_calls().next().is_none()), "{messages:?}");
+    });
 }

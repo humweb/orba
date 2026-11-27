@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use forge_ai::{Agent, AgentEvent, Tool, ToolCall, ToolResult};
+use forge_ai::{Agent, AgentEvent, Part, Tool, ToolCall, ToolResult};
 use forge_data::{ChatStore, Conversation};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt as _, stream};
@@ -102,6 +102,8 @@ pub struct ChatShell {
     reply: Option<Task<()>>,
     /// Index of the first row belonging to the in-flight reply.
     reply_start: usize,
+    /// How many transcript messages existed when the in-flight reply began.
+    reply_transcript_start: usize,
     /// Whether the in-flight run has already handed back its full transcript.
     transcript_synced: bool,
     _subscriptions: Vec<Subscription>,
@@ -160,6 +162,7 @@ impl ChatShell {
             input,
             reply: None,
             reply_start: 0,
+            reply_transcript_start: 0,
             transcript_synced: false,
             _subscriptions: vec![subscription],
         };
@@ -185,13 +188,24 @@ impl ChatShell {
             Ok(messages) => {
                 self.clear(cx);
                 self.conversation = Some(id);
-                for message in messages {
-                    let role = if message.role == "user" { Role::User } else { Role::Assistant };
-                    self.push_message_row(role, &message.content, cx);
-                    self.transcript.push(match role {
-                        Role::User => ChatMessage::user(message.content),
-                        Role::Assistant => ChatMessage::assistant(message.content),
-                    });
+                for stored in messages {
+                    // Rows saved before full messages were kept hold text only.
+                    let message = stored
+                        .parts
+                        .as_deref()
+                        .and_then(|parts| serde_json::from_str::<ChatMessage>(parts).ok())
+                        .unwrap_or_else(|| ChatMessage {
+                            role: if stored.role == "user" { Role::User } else { Role::Assistant },
+                            parts: vec![Part::Text(stored.content)],
+                        });
+                    self.show_message(&message, cx);
+                    self.transcript.push(message);
+                }
+                // A conversation that was cut off mid-tool has no result to show.
+                for row in &mut self.rows {
+                    if let Row::Tool(tool) = row {
+                        tool.stopped = tool.result.is_none();
+                    }
                 }
             }
             Err(error) => self.storage_error = Some(format!("Could not load history: {error:#}").into()),
@@ -218,25 +232,50 @@ impl ChatShell {
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
     }
 
-    /// Saves one message, creating the conversation on its first message.
-    fn save(&mut self, role: Role, content: &str) {
+    /// Saves one message in full, creating the conversation on its first message.
+    fn save(&mut self, message: &ChatMessage) {
         let Some(store) = &self.store else { return };
+        let text = message.text();
         let saved = (|| {
             let conversation = match self.conversation {
                 Some(id) => id,
                 None => {
-                    let title: String = content.chars().take(TITLE_LENGTH).collect();
+                    let title: String = text.chars().take(TITLE_LENGTH).collect();
                     let id = store.create_conversation(title.trim())?.id;
                     self.conversation = Some(id);
                     id
                 }
             };
-            store.append(conversation, role_name(role), content)
+            let parts = serde_json::to_string(message)?;
+            store.append_message(conversation, role_name(message.role), &text, Some(&parts))
         })();
         self.storage_error = saved.err().map(|error| format!("Could not save history: {error:#}").into());
         // Saving reorders the list, and may have added a conversation to it.
         if self.storage_error.is_none() {
             self.refresh_conversations();
+        }
+    }
+
+    /// Adds the rows for a message that is already complete, such as one
+    /// loaded from history: its text, and a card for each tool call.
+    fn show_message(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+        for part in &message.parts {
+            match part {
+                Part::Text(text) if !text.is_empty() => self.push_message_row(message.role, text, cx),
+                Part::ToolCall(call) => {
+                    let shown = match &call.malformed_input {
+                        Some(raw) => raw.clone(),
+                        None => serde_json::to_string_pretty(&call.input).unwrap_or_default(),
+                    };
+                    self.update_tool_row(&call.id, &call.name, cx, |tool| tool.input = Some(preview(&shown)));
+                }
+                Part::ToolResult(result) => {
+                    let output = preview(&result.output);
+                    self.update_tool_row(&result.call_id, "tool", cx, |tool| tool.result = Some((output, result.is_error)));
+                }
+                // Empty text and provider blocks have nothing to show.
+                Part::Text(_) | Part::Opaque(_) => {}
+            }
         }
     }
 
@@ -406,22 +445,27 @@ impl ChatShell {
                 tool.stopped = tool.result.is_none();
             }
         }
-        let texts: Vec<String> = self.rows[self.reply_start.min(self.rows.len())..]
-            .iter()
-            .filter_map(|row| match row {
-                Row::Message { role: Role::Assistant, content, .. } if !content.is_empty() => Some(content.clone()),
-                _ => None,
-            })
-            .collect();
-        for text in &texts {
-            self.save(Role::Assistant, text);
-        }
         // A run that did not finish never handed back its transcript. Keep
         // only its text: a tool call without its result would make the next
         // request invalid.
-        if !self.transcript_synced && !texts.is_empty() {
-            self.transcript.push(ChatMessage::assistant(texts.join("\n\n")));
+        if !self.transcript_synced {
+            let texts: Vec<String> = self.rows[self.reply_start.min(self.rows.len())..]
+                .iter()
+                .filter_map(|row| match row {
+                    Row::Message { role: Role::Assistant, content, .. } if !content.is_empty() => Some(content.clone()),
+                    _ => None,
+                })
+                .collect();
+            if !texts.is_empty() {
+                self.transcript.push(ChatMessage::assistant(texts.join("\n\n")));
+            }
         }
+        let added: Vec<ChatMessage> =
+            self.transcript[self.reply_transcript_start.min(self.transcript.len())..].to_vec();
+        for message in &added {
+            self.save(message);
+        }
+        self.reply_transcript_start = self.transcript.len();
     }
 
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -434,9 +478,11 @@ impl ChatShell {
         }
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
         self.push_message_row(Role::User, &prompt, cx);
-        self.save(Role::User, &prompt);
-        self.transcript.push(ChatMessage::user(prompt));
+        let message = ChatMessage::user(prompt);
+        self.save(&message);
+        self.transcript.push(message);
         self.reply_start = self.rows.len();
+        self.reply_transcript_start = self.transcript.len();
         self.transcript_synced = false;
 
         let Some(model) = self.model.clone() else {
@@ -477,7 +523,7 @@ impl ChatShell {
     }
 }
 
-fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> Div {
+fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (status, status_color) = match &tool.result {
         None if tool.awaiting_approval => ("Needs approval", theme.foreground),
@@ -494,6 +540,8 @@ fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> Div {
         }
     };
     div()
+        .id(SharedString::from(format!("forge-chat-tool-{}", tool.id)))
+        .test_support()
         .v_flex()
         .gap_1()
         .p_3()

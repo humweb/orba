@@ -18,6 +18,11 @@ const MIGRATIONS: &[Migration] = &[Migration {
               created_at INTEGER NOT NULL DEFAULT (unixepoch())
           );
           CREATE INDEX forge_messages_by_conversation ON forge_messages (conversation_id, id);",
+}, Migration {
+    version: 2,
+    // The whole message as the app serialized it, for content that plain
+    // text cannot hold, such as tool calls. Absent on rows saved before this.
+    sql: "ALTER TABLE forge_messages ADD COLUMN parts TEXT",
 }];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,7 +36,10 @@ pub struct StoredMessage {
     pub id: i64,
     /// `"user"` or `"assistant"`.
     pub role: String,
+    /// The message's plain text.
     pub content: String,
+    /// The full message in the app's own serialized form, if it saved one.
+    pub parts: Option<String>,
 }
 
 /// Conversations and their messages, stored in a [`Database`].
@@ -75,13 +83,25 @@ impl ChatStore {
         })
     }
 
-    /// Adds a message and marks the conversation as just used.
+    /// Adds a plain-text message and marks the conversation as just used.
     pub fn append(&self, conversation: i64, role: &str, content: &str) -> anyhow::Result<i64> {
+        self.append_message(conversation, role, content, None)
+    }
+
+    /// Adds a message along with its full serialized form. `content` stays
+    /// the plain text, so the message is still readable without `parts`.
+    pub fn append_message(
+        &self,
+        conversation: i64,
+        role: &str,
+        content: &str,
+        parts: Option<&str>,
+    ) -> anyhow::Result<i64> {
         self.db.with(|c| {
             let transaction = c.transaction()?;
             transaction.execute(
-                "INSERT INTO forge_messages (conversation_id, role, content) VALUES (?1, ?2, ?3)",
-                (conversation, role, content),
+                "INSERT INTO forge_messages (conversation_id, role, content, parts) VALUES (?1, ?2, ?3, ?4)",
+                (conversation, role, content, parts),
             )?;
             let id = transaction.last_insert_rowid();
             transaction.execute(
@@ -97,11 +117,11 @@ impl ChatStore {
     pub fn messages(&self, conversation: i64) -> anyhow::Result<Vec<StoredMessage>> {
         self.db.with(|c| {
             let mut statement = c.prepare(
-                "SELECT id, role, content FROM forge_messages WHERE conversation_id = ?1 ORDER BY id",
+                "SELECT id, role, content, parts FROM forge_messages WHERE conversation_id = ?1 ORDER BY id",
             )?;
             let rows = statement
                 .query_map([conversation], |row| {
-                    Ok(StoredMessage { id: row.get(0)?, role: row.get(1)?, content: row.get(2)? })
+                    Ok(StoredMessage { id: row.get(0)?, role: row.get(1)?, content: row.get(2)?, parts: row.get(3)? })
                 })?
                 .collect::<Result<_, _>>()?;
             Ok(rows)
@@ -130,6 +150,25 @@ mod tests {
         let messages = store.messages(conversation.id).unwrap();
         let pairs: Vec<(&str, &str)> = messages.iter().map(|m| (m.role.as_str(), m.content.as_str())).collect();
         assert_eq!(pairs, [("user", "Where to?"), ("assistant", "Lisbon \u{1F1F5}\u{1F1F9}")]);
+    }
+
+    #[test]
+    fn a_database_from_before_parts_is_upgraded_in_place() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate("forge.chat", &MIGRATIONS[..1]).unwrap();
+        db.with(|c| {
+            c.execute("INSERT INTO forge_conversations (title) VALUES ('old')", [])?;
+            c.execute("INSERT INTO forge_messages (conversation_id, role, content) VALUES (1, 'user', 'hello')", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        let store = ChatStore::new(db).unwrap();
+        store.append_message(1, "assistant", "hi", Some(r#"{"x":1}"#)).unwrap();
+
+        let messages = store.messages(1).unwrap();
+        assert_eq!((messages[0].content.as_str(), messages[0].parts.as_deref()), ("hello", None));
+        assert_eq!((messages[1].content.as_str(), messages[1].parts.as_deref()), ("hi", Some(r#"{"x":1}"#)));
     }
 
     #[test]

@@ -17,9 +17,11 @@ pub use runtime::runtime;
 pub use tool::{NoArgs, Tool, ToolSpec};
 
 use futures::stream::BoxStream;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     User,
     Assistant,
@@ -35,7 +37,7 @@ impl Role {
 }
 
 /// A model's request to run a tool.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -46,7 +48,7 @@ pub struct ToolCall {
 }
 
 /// What a tool returned, sent back to the model.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ToolResult {
     pub call_id: String,
     pub output: String,
@@ -54,7 +56,8 @@ pub struct ToolResult {
 }
 
 /// One piece of a message.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Part {
     Text(String),
     ToolCall(ToolCall),
@@ -65,7 +68,9 @@ pub enum Part {
     Opaque(Value),
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// One message of a conversation. Serializes to JSON, so a conversation can
+/// be saved and later continued exactly as the model last saw it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChatMessage {
     pub role: Role,
     pub parts: Vec<Part>,
@@ -158,4 +163,31 @@ pub trait ChatModel: Send + Sync + 'static {
     fn name(&self) -> String;
 
     fn stream(&self, request: Request) -> EventStream;
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn a_message_survives_being_saved_and_loaded() {
+        let message = ChatMessage {
+            role: Role::Assistant,
+            parts: vec![
+                Part::Opaque(json!({"type": "thinking", "thinking": "hm", "signature": "sig"})),
+                Part::Text("Checking.".into()),
+                Part::ToolCall(ToolCall {
+                    id: "t1".into(),
+                    name: "get_weather".into(),
+                    input: json!({"city": "Paris", "days": 2}),
+                    malformed_input: None,
+                }),
+                Part::ToolResult(ToolResult { call_id: "t1".into(), output: "18C".into(), is_error: false }),
+            ],
+        };
+        let saved = serde_json::to_string(&message).unwrap();
+        assert_eq!(serde_json::from_str::<ChatMessage>(&saved).unwrap(), message);
+    }
 }
