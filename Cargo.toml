@@ -15,3 +15,11 @@ forge-mcp = { path = "crates/forge-mcp" }
 gpui-kit = "0.11.0"
 anyhow = "1"
 futures = "0.3"
+
+# Dependencies are rarely debugged, and their debug info is most of the build
+# cache's size. Our own crates keep line numbers for backtraces.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

@@ -1,0 +1,10 @@
+[package]
+name = "shell_trial"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+forge.workspace = true
+gpui-shell = "0.11.0"
+anyhow.workspace = true
