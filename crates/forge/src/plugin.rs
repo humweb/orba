@@ -38,6 +38,7 @@ pub struct Registry {
     tools: Vec<Tool>,
     mcp_servers: Vec<McpServer>,
     commands: Vec<Command>,
+    providers: Vec<crate::models::ProviderSpec>,
 }
 
 impl Global for Registry {}
@@ -50,6 +51,18 @@ impl Registry {
     pub fn model(&mut self, model: impl ChatModel) -> &mut Self {
         self.models.push(Arc::new(model));
         self
+    }
+
+    /// Offers another model provider in the app's settings page. See
+    /// [`ProviderSpec`](crate::models::ProviderSpec).
+    pub fn provider(&mut self, provider: crate::models::ProviderSpec) -> &mut Self {
+        self.providers.retain(|existing| existing.id != provider.id);
+        self.providers.push(provider);
+        self
+    }
+
+    pub fn providers(&self) -> &[crate::models::ProviderSpec] {
+        &self.providers
     }
 
     /// Adds a tool the chat model may call.

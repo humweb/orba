@@ -212,8 +212,31 @@ impl ChatShell {
             .try_global::<Registry>()
             .map(|registry| (registry.models().first().cloned(), registry.tools().to_vec()))
             .unwrap_or_default();
+        // A model chosen in the app's settings takes precedence, now and
+        // whenever the choice changes.
+        let chosen = cx.try_global::<crate::models::ActiveModel>().and_then(|active| active.0.clone());
         let store = cx.try_global::<ChatHistory>().map(|history| history.0.clone());
-        Self::build(model, tools, store, window, cx)
+        let mut this = Self::build(chosen.or(model), tools, store, window, cx);
+        this._subscriptions.push(cx.observe_global::<crate::models::ActiveModel>(|this, cx| {
+            if let Some(model) = cx.global::<crate::models::ActiveModel>().0.clone() {
+                this.model = Some(model);
+                cx.notify();
+            }
+        }));
+        this
+    }
+
+    /// Switches to a different model from the next message on. Switching
+    /// part-way through a conversation makes the new model read all of it
+    /// afresh at full price.
+    pub fn set_model(&mut self, model: Arc<dyn ChatModel>, cx: &mut Context<Self>) {
+        self.model = Some(model);
+        cx.notify();
+    }
+
+    /// The name of the model the next message will go to.
+    pub fn model_name(&self) -> Option<String> {
+        self.model.as_ref().map(|model| model.name())
     }
 
     /// Creates a shell bound to a specific model, without tools or saved history.

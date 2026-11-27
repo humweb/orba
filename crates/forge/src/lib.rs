@@ -5,6 +5,8 @@
 //! [`chat::ChatShell`] read from it.
 
 pub mod chat;
+pub mod models;
+pub mod settings;
 pub mod ui;
 mod plugin;
 
@@ -23,11 +25,13 @@ pub struct Forge {
     title: SharedString,
     plugins: Vec<Box<dyn Plugin>>,
     chat_history: Option<forge_data::ChatStore>,
+    settings: Option<forge_data::Settings>,
+    secrets: Option<std::sync::Arc<dyn forge_data::SecretStore>>,
 }
 
 impl Forge {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -43,13 +47,41 @@ impl Forge {
         self
     }
 
+    /// Gives the app a place for its preferences. With this and
+    /// [`Self::secrets`], the user picks a model provider and enters its key
+    /// in the app's settings page, and no server or environment variable
+    /// is needed.
+    pub fn settings(mut self, settings: forge_data::Settings) -> Self {
+        self.settings = Some(settings);
+        self
+    }
+
+    /// Where credentials are kept: normally a
+    /// [`Keychain`](forge_data::Keychain) named after the app.
+    pub fn secrets(mut self, secrets: impl forge_data::SecretStore) -> Self {
+        self.secrets = Some(std::sync::Arc::new(secrets));
+        self
+    }
+
+    /// Sets up everything an app needs to run on its own machine with no
+    /// server: one database in the user's app-data folder holding settings
+    /// and chat history, and the system keychain for credentials.
+    /// `app_name` names both the folder and the keychain entries.
+    pub fn local_data(self, app_name: &str) -> anyhow::Result<Self> {
+        let db = forge_data::Database::open(forge_data::app_data_dir(app_name)?.join("app.db"))?;
+        Ok(self
+            .settings(forge_data::Settings::new(db.clone())?)
+            .secrets(forge_data::Keychain::new(app_name))
+            .chat_history(forge_data::ChatStore::new(db)?))
+    }
+
     /// Starts the app and opens one window showing the view `build` returns.
     pub fn run<V, F>(self, build: F)
     where
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history } = self;
+        let Self { title, plugins, chat_history, settings, secrets } = self;
         gpui_kit::application()
             .with_assets(gpui_kit::assets::Assets)
             .run(move |cx| {
@@ -82,6 +114,13 @@ impl Forge {
                 cx.set_global(registry);
                 if let Some(store) = chat_history {
                     cx.set_global(chat::ChatHistory(store));
+                }
+                if let Some(secrets) = secrets {
+                    cx.set_global(models::AppSecrets(secrets));
+                }
+                if let Some(settings) = settings {
+                    cx.set_global(models::AppSettings(settings));
+                    settings::apply_saved(cx);
                 }
                 for plugin in &plugins {
                     plugin.activate(cx);

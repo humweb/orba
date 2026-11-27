@@ -34,6 +34,11 @@ impl OpenAiCompatible {
         }
     }
 
+    /// OpenAI's own API. Set the key with [`Self::api_key`].
+    pub fn openai(model: impl Into<String>) -> Self {
+        Self::new("https://api.openai.com/v1", model)
+    }
+
     /// A local Ollama server on its default port. Needs no API key.
     pub fn ollama(model: impl Into<String>) -> Self {
         Self::new("http://localhost:11434/v1", model)
