@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 anyhow.workspace = true
+forge-macros.workspace = true
 base64 = "0.22.1"
 futures.workspace = true
 reqwest = { version = "0.13.5", features = ["stream", "json"] }

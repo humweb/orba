@@ -28,6 +28,80 @@ pub use sse::SseParser;
 pub use structured::{extract, schema_for};
 pub use tool::{NoArgs, Tool, ToolSpec};
 
+/// Turns a function into a tool a model can call.
+///
+/// The function's doc comment tells the model what the tool does and when
+/// to use it, so write it for the model. Each parameter becomes a field of
+/// the tool's input, with its type deciding the schema; a doc comment on a
+/// parameter describes that field. An `Option` parameter is one the model
+/// may leave out.
+///
+/// The attribute leaves the function as it is and adds `<name>_tool()`,
+/// which returns the [`Tool`]:
+///
+/// ```
+/// use forge_ai::{Agent, tool};
+///
+/// /// Look up the current weather in a city. Call this whenever the user
+/// /// asks about weather or what to wear.
+/// #[tool]
+/// async fn get_weather(
+///     /// The city's name, such as "Lisbon".
+///     city: String,
+///     /// How many days ahead to forecast. Today only, if left out.
+///     days: Option<u32>,
+/// ) -> anyhow::Result<String> {
+///     Ok(format!("{city}: 18C and clear for {} days", days.unwrap_or(1)))
+/// }
+///
+/// # fn agent(model: std::sync::Arc<dyn forge_ai::ChatModel>) -> Agent {
+/// Agent::new(model).tool(get_weather_tool())
+/// # }
+/// ```
+///
+/// The function may be `async` or not, and may return a `String`, anything
+/// else that can be shown as text, or a `Result` of either. An `Err` is
+/// reported to the model as the tool having failed.
+///
+/// `#[tool(requires_approval)]` makes each call wait for the user's say-so,
+/// for tools that change something. `#[tool(name = "lookup")]` gives the
+/// tool a different name from the function.
+pub use forge_macros::tool;
+
+#[doc(hidden)]
+pub mod __private {
+    pub use schemars;
+    pub use serde;
+
+    /// What a tool function may return.
+    pub trait ToolOutput {
+        fn into_tool_output(self) -> anyhow::Result<String>;
+    }
+
+    impl<T: std::fmt::Display, E: Into<anyhow::Error>> ToolOutput for Result<T, E> {
+        fn into_tool_output(self) -> anyhow::Result<String> {
+            self.map(|value| value.to_string()).map_err(Into::into)
+        }
+    }
+
+    macro_rules! plain {
+        ($($type:ty),*) => {$(
+            impl ToolOutput for $type {
+                fn into_tool_output(self) -> anyhow::Result<String> {
+                    Ok(self.to_string())
+                }
+            }
+        )*};
+    }
+    plain!(String, &str, bool, i32, i64, u32, u64, usize, f32, f64, serde_json::Value);
+
+    impl ToolOutput for () {
+        fn into_tool_output(self) -> anyhow::Result<String> {
+            Ok("Done.".to_owned())
+        }
+    }
+}
+
 use futures::stream::BoxStream;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

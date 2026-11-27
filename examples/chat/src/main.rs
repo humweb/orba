@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use forge::ai::{Anthropic, Embedder, MockModel, NoArgs, OpenAiCompatible, OpenAiEmbeddings, RemoteModel, Tool, WordEmbedder};
+use forge::ai::{Anthropic, Embedder, MockModel, NoArgs, OpenAiCompatible, OpenAiEmbeddings, RemoteModel, Tool, WordEmbedder, tool};
 use forge::chat::ChatShell;
 use forge::data::{ChatStore, Database, app_data_dir};
 use forge::mcp::McpServer;
@@ -35,6 +35,14 @@ impl Plugin for Models {
     }
 }
 
+/// Get the current time. Call this whenever the user asks what time or
+/// date it is.
+#[tool]
+fn current_time() -> anyhow::Result<String> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    Ok(format!("{} seconds since the Unix epoch (UTC)", now.as_secs()))
+}
+
 /// Contributes a tool the model can call to learn the current time.
 struct Clock;
 
@@ -44,14 +52,7 @@ impl Plugin for Clock {
     }
 
     fn register(&self, registry: &mut Registry) {
-        registry.tool(Tool::new(
-            "current_time",
-            "Get the current time. Call this whenever the user asks what time or date it is.",
-            |_: NoArgs| async {
-                let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
-                Ok(format!("{} seconds since the Unix epoch (UTC)", now.as_secs()))
-            },
-        ));
+        registry.tool(current_time_tool());
     }
 }
 
