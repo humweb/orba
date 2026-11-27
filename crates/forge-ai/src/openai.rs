@@ -55,13 +55,16 @@ impl OpenAiCompatible {
 
     fn body(&self, request: &Request) -> Value {
         let mut messages: Vec<Value> = Vec::new();
-        if let Some(system) = &self.system {
+        if let Some(system) = crate::join_system(self.system.as_deref(), request.system.as_deref()) {
             messages.push(json!({ "role": "system", "content": system }));
         }
         for message in &request.messages {
             wire_message(message, &mut messages);
         }
         let mut body = json!({ "model": self.model, "stream": true, "messages": messages });
+        if let Some(limit) = request.max_output_tokens {
+            body["max_completion_tokens"] = json!(limit);
+        }
         if self.report_usage {
             body["stream_options"] = json!({ "include_usage": true });
         }

@@ -385,6 +385,7 @@ fn a_chat_filter_can_refuse_a_request_or_change_what_the_model_is_sent() {
         messages: vec![ChatMessage::user("hi")],
         tools: vec![tool("search"), tool("delete_everything")],
         conversation: Some("c1".into()),
+        ..Request::default()
     };
     let events: Vec<_> = runtime().block_on(RemoteModel::new(handle.url()).token(ALICE).stream(request).collect());
     assert!(events.iter().all(Result::is_ok), "{events:?}");

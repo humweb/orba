@@ -9,6 +9,14 @@
 //!
 //! Without `ANTHROPIC_API_KEY` the server offers an offline mock model.
 //!
+//! Anthropic's and OpenAI's SDKs can use the server too. Point them at it
+//! and give them the server token as their API key:
+//!
+//! ```python
+//! anthropic.Anthropic(api_key="secret", base_url="http://127.0.0.1:8787")
+//! openai.OpenAI(api_key="secret", base_url="http://127.0.0.1:8787/v1")  # Responses API
+//! ```
+//!
 //! Optional settings:
 //! - `FORGE_SERVER_ADDR`: where to listen, `127.0.0.1:8787` unless set.
 //! - `FORGE_TLS_CERT` and `FORGE_TLS_KEY`: PEM files; serves HTTPS when both are set.

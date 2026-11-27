@@ -32,6 +32,7 @@
 //! # }
 //! ```
 
+mod compat;
 mod usage;
 
 use std::collections::{HashMap, VecDeque};
@@ -225,7 +226,8 @@ impl Server {
     }
 
     /// Accepts requests carrying `Authorization: Bearer <token>` for one of
-    /// the given `(caller id, token)` pairs.
+    /// the given `(caller id, token)` pairs. The token is also accepted in an
+    /// `x-api-key` header, which is where Anthropic's SDKs put it.
     pub fn bearer_tokens<I, N, T>(self, tokens: I) -> Self
     where
         I: IntoIterator<Item = (N, T)>,
@@ -235,10 +237,12 @@ impl Server {
         let tokens: Vec<(String, String)> =
             tokens.into_iter().map(|(id, token)| (id.into(), token.into())).filter(|(_, token)| !token.is_empty()).collect();
         self.auth(move |headers| {
-            let sent = headers
+            let bearer = headers
                 .get(header::AUTHORIZATION)
                 .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.strip_prefix("Bearer "))
+                .and_then(|value| value.strip_prefix("Bearer "));
+            let sent = bearer
+                .or_else(|| headers.get("x-api-key").and_then(|value| value.to_str().ok()))
                 .ok_or_else(|| ApiError::unauthorized("missing bearer token"))?;
             // Check every token so timing does not reveal which one matched.
             let mut caller = None;
@@ -407,7 +411,12 @@ impl Server {
             usage: self.usage,
             recent_requests: Mutex::new(HashMap::new()),
         });
-        let built_in = Router::new().route("/v1/chat", post(chat)).route("/v1/models", get(models)).with_state(shared.clone());
+        let built_in = Router::new()
+            .route("/v1/chat", post(chat))
+            .route("/v1/messages", post(anthropic_messages))
+            .route("/v1/responses", post(openai_responses))
+            .route("/v1/models", get(models))
+            .with_state(shared.clone());
         let router = api
             .merge(built_in)
             .layer(middleware::from_fn_with_state(shared, authenticate))
@@ -607,7 +616,48 @@ fn usage_report(usage: &dyn UsageStore, caller: &Caller, query: &UsageQuery) -> 
 
 async fn models(State(shared): State<Arc<Shared>>) -> Json<serde_json::Value> {
     let names: Vec<&str> = shared.models.iter().map(|(name, _)| name.as_str()).collect();
-    Json(serde_json::json!({ "models": names }))
+    // `models` is Forge's own listing; `data` is the shape Anthropic's and
+    // OpenAI's SDKs read.
+    let data: Vec<_> = names
+        .iter()
+        .map(|name| serde_json::json!({ "id": name, "object": "model", "type": "model", "display_name": name, "created": 0, "owned_by": "forge" }))
+        .collect();
+    Json(serde_json::json!({ "models": names, "object": "list", "data": data, "has_more": false }))
+}
+
+impl Shared {
+    /// Starts a model turn for `caller`: applies the chat filter and token
+    /// limits, picks the model, and meters the reply. Every way of reaching
+    /// a model goes through here.
+    fn start(&self, caller: Caller, mut body: ChatRequest) -> Result<(String, usage::Metered), ApiError> {
+        if let Some(filter) = &self.chat_filter {
+            filter(&caller, &mut body)?;
+        }
+        self.check_tokens(&caller, body.conversation.as_deref())?;
+        let model = match &body.model {
+            Some(name) => self.models.iter().find(|(known, _)| known == name),
+            None => self.models.first(),
+        };
+        let Some((name, model)) = model else {
+            return Err(ApiError::not_found(match &body.model {
+                Some(name) => format!("this server has no model named {name}"),
+                None => "this server has no models".to_owned(),
+            }));
+        };
+
+        // Dropping the returned stream, which happens when the caller
+        // disconnects, drops the model's stream and so cancels the provider
+        // request. It also records the call's usage, however the call ended.
+        let conversation = body.conversation.clone();
+        let events = model.stream(forge_ai::Request {
+            messages: body.messages,
+            tools: body.tools,
+            conversation: body.conversation,
+            system: body.system,
+            max_output_tokens: body.max_output_tokens,
+        });
+        Ok((name.clone(), usage::Metered::new(events, self.usage.clone(), caller.id, name.clone(), conversation)))
+    }
 }
 
 /// Relays one model turn as server-sent events, one [`ChatFrame`] each.
@@ -616,35 +666,14 @@ async fn chat(
     Extension(caller): Extension<Caller>,
     body: Result<Json<ChatRequest>, JsonRejection>,
 ) -> Response {
-    let Json(mut body) = match body {
+    let Json(body) = match body {
         Ok(body) => body,
         Err(rejection) => return error_response(&ApiError::new(rejection.status().as_u16(), rejection.body_text())),
     };
-    if let Some(filter) = &shared.chat_filter
-        && let Err(error) = filter(&caller, &mut body)
-    {
-        return error_response(&error);
-    }
-    if let Err(error) = shared.check_tokens(&caller, body.conversation.as_deref()) {
-        return error_response(&error);
-    }
-    let model = match &body.model {
-        Some(name) => shared.models.iter().find(|(known, _)| known == name),
-        None => shared.models.first(),
+    let events = match shared.start(caller, body) {
+        Ok((_, events)) => events,
+        Err(error) => return error_response(&error),
     };
-    let Some((name, model)) = model else {
-        return error_response(&ApiError::not_found(match &body.model {
-            Some(name) => format!("this server has no model named {name}"),
-            None => "this server has no models".to_owned(),
-        }));
-    };
-
-    // Dropping this stream, which happens when the app disconnects, drops the
-    // model's stream and so cancels the provider request. It also records
-    // the call's usage, however the call ended.
-    let conversation = body.conversation.clone();
-    let events = model.stream(forge_ai::Request { messages: body.messages, tools: body.tools, conversation: body.conversation });
-    let events = usage::Metered::new(events, shared.usage.clone(), caller.id, name.clone(), conversation);
     let frames = events.map(|event| {
         let frame = match event {
             Ok(event) => ChatFrame::Event(event),
@@ -653,4 +682,49 @@ async fn chat(
         Ok::<_, Infallible>(sse_json(&frame))
     });
     Sse::new(frames).keep_alive(KeepAlive::default()).into_response()
+}
+
+/// Anthropic's Messages API. See [`compat`].
+async fn anthropic_messages(
+    State(shared): State<Arc<Shared>>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Response {
+    let turn = async {
+        let Json(body) = body.map_err(|rejection| ApiError::new(rejection.status().as_u16(), rejection.body_text()))?;
+        let (mut request, stream) = compat::messages::parse(&body)?;
+        request.conversation = compat::conversation(&headers);
+        let (model, events) = shared.start(caller, request)?;
+        if stream {
+            let mut streamer = compat::messages::Streamer::new(model);
+            return Ok(compat::relay(events, move |event| streamer.on(event)));
+        }
+        let (finish, usage) = compat::collect(events).await?;
+        Ok(Json(compat::messages::response(&model, &finish, &usage)).into_response())
+    };
+    turn.await.unwrap_or_else(|error: ApiError| error_response(&error))
+}
+
+/// OpenAI's Responses API. See [`compat`].
+async fn openai_responses(
+    State(shared): State<Arc<Shared>>,
+    Extension(caller): Extension<Caller>,
+    headers: HeaderMap,
+    body: Result<Json<serde_json::Value>, JsonRejection>,
+) -> Response {
+    let turn = async {
+        let Json(body) = body.map_err(|rejection| ApiError::new(rejection.status().as_u16(), rejection.body_text()))?;
+        let (mut request, stream) = compat::responses::parse(&body)?;
+        request.conversation = compat::conversation(&headers);
+        let (model, events) = shared.start(caller, request)?;
+        let echo = compat::responses::Echo::new(&model, &body);
+        if stream {
+            let mut streamer = compat::responses::Streamer::new(echo);
+            return Ok(compat::relay(events, move |event| streamer.on(event)));
+        }
+        let (finish, usage) = compat::collect(events).await?;
+        Ok(Json(compat::responses::response(&echo, &finish, &usage)).into_response())
+    };
+    turn.await.unwrap_or_else(|error: ApiError| error_response(&error))
 }

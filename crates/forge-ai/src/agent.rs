@@ -122,6 +122,7 @@ impl Agent {
                 messages: messages.clone(),
                 tools: specs.clone(),
                 conversation: self.conversation.clone(),
+                ..Request::default()
             });
             let mut finish = None;
             let mut usage = None;
@@ -130,6 +131,8 @@ impl Agent {
                     Event::Text(text) => emit!(AgentEvent::Text(text)),
                     Event::ToolCallStarted { id, name } => emit!(AgentEvent::ToolCallStarted { id, name }),
                     Event::Usage(latest) => usage = Some(latest),
+                    // Already part of the finished message.
+                    Event::Opaque(_) => {}
                     Event::Finished(done) => finish = Some(done),
                 }
             }

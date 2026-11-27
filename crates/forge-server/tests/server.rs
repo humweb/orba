@@ -90,6 +90,8 @@ fn a_turn_arrives_unchanged_and_the_model_sees_the_same_request() {
             input_schema: json!({"type": "object", "properties": {"city": {"type": "string"}}}),
         }],
         conversation: Some("chat-1".into()),
+        system: Some("Be brief.".into()),
+        max_output_tokens: Some(512),
     };
     let received = collect(&RemoteModel::new(handle.url()).token(TOKEN), request.clone());
 
@@ -209,7 +211,7 @@ fn models_are_chosen_by_name_and_unknown_names_are_reported() {
         let client = reqwest::Client::new();
         client.get(format!("{}/v1/models", handle.url())).bearer_auth(TOKEN).send().await.unwrap().json().await.unwrap()
     });
-    assert_eq!(listed, json!({"models": ["fast", "smart"]}));
+    assert_eq!(listed["models"], json!(["fast", "smart"]));
 }
 
 /// A model that sends one event and then never finishes, noting when its

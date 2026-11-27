@@ -118,12 +118,25 @@ pub struct Request {
     /// Forge server uses it to add up usage per chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// Instructions for this turn, added after any the model was set up with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    /// The most tokens the reply may run to. A model set up with a lower
+    /// cap keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
 }
 
 impl Request {
     pub fn new(messages: Vec<ChatMessage>) -> Self {
-        Self { messages, tools: Vec::new(), conversation: None }
+        Self { messages, ..Self::default() }
     }
+}
+
+/// The model's own instructions followed by the request's.
+pub(crate) fn join_system(configured: Option<&str>, requested: Option<&str>) -> Option<String> {
+    let parts: Vec<&str> = [configured, requested].into_iter().flatten().filter(|text| !text.trim().is_empty()).collect();
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
 /// Why the model stopped.
@@ -187,6 +200,10 @@ pub enum Event {
     Text(String),
     /// The model began a tool call; its input is still streaming.
     ToolCallStarted { id: String, name: String },
+    /// A complete provider-specific block, such as Claude's thinking, sent
+    /// at the point in the reply where it occurred. The same block is in
+    /// the finished message; this only tells a relay where it belongs.
+    Opaque(Value),
     /// The turn's usage so far. A later one replaces an earlier one, so a
     /// turn that is stopped early still reports what it had consumed.
     /// Providers that do not report usage never send this.

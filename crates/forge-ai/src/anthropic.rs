@@ -98,13 +98,13 @@ impl Anthropic {
         let messages: Vec<Value> = request.messages.iter().filter_map(wire_message).collect();
         let mut body = json!({
             "model": self.model,
-            "max_tokens": self.max_tokens,
+            "max_tokens": request.max_output_tokens.map_or(self.max_tokens, |asked| asked.min(self.max_tokens)),
             "stream": true,
             "thinking": { "type": "adaptive" },
             "output_config": { "effort": self.effort },
             "messages": messages,
         });
-        if let Some(system) = &self.system {
+        if let Some(system) = crate::join_system(self.system.as_deref(), request.system.as_deref()) {
             body["system"] = json!(system);
         }
         if self.fallbacks {
@@ -273,7 +273,16 @@ impl Reply {
             Some("error") => {
                 bail!("{}", event["error"]["message"].as_str().unwrap_or("the API reported an error"))
             }
-            // `content_block_stop` and `ping` need no action.
+            // Blocks this code does not interpret are complete here; saying so
+            // lets a relay place them between the text around them.
+            Some("content_block_stop") => Ok(self
+                .blocks
+                .get(&index)
+                .filter(|block| !matches!(block.json["type"].as_str(), Some("text" | "tool_use")))
+                .map(|block| Event::Opaque(block.json.clone()))
+                .into_iter()
+                .collect()),
+            // `ping` needs no action.
             _ => Ok(Vec::new()),
         }
     }

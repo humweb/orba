@@ -129,9 +129,20 @@ impl ApiError {
         Self::new(500, message)
     }
 
-    /// The JSON body this error is sent as: `{"error": {"message": ...}}`.
+    /// The JSON body this error is sent as:
+    /// `{"type": "error", "error": {"type": ..., "message": ...}}`. Clients
+    /// of Forge, Anthropic and OpenAI servers all find the message there.
     pub fn to_body(&self) -> serde_json::Value {
-        serde_json::json!({ "error": { "message": self.message } })
+        let kind = match self.status {
+            400 | 422 => "invalid_request_error",
+            401 => "authentication_error",
+            403 => "permission_error",
+            404 => "not_found_error",
+            413 => "request_too_large",
+            429 => "rate_limit_error",
+            _ => "api_error",
+        };
+        serde_json::json!({ "type": "error", "error": { "type": kind, "message": self.message, "code": null, "param": null } })
     }
 }
 

@@ -19,6 +19,11 @@ pub struct ChatRequest {
     /// The chat this turn belongs to, for per-chat usage.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    /// Instructions for this turn. See [`Request::system`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_output_tokens: Option<u32>,
 }
 
 /// One server-sent event of a `POST /v1/chat` response.
@@ -83,6 +88,8 @@ impl ChatModel for RemoteModel {
             messages: request.messages,
             tools: request.tools,
             conversation: request.conversation,
+            system: request.system,
+            max_output_tokens: request.max_output_tokens,
         };
         let mut http = self.client.post(format!("{}/v1/chat", self.base_url)).json(&body);
         if let Some(token) = &self.token {
