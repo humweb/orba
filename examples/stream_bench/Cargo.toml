@@ -1,0 +1,9 @@
+[package]
+name = "stream_bench"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+forge.workspace = true
+gpui-kit = { workspace = true, features = ["profiler"] }

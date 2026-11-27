@@ -1,0 +1,72 @@
+use std::{rc::Rc, sync::Arc};
+
+use gpui_kit::{App, Global, SharedString, Window};
+
+use crate::chat::ChatModel;
+
+/// A unit of functionality compiled into the app.
+///
+/// `register` declares what the plugin contributes; `activate` runs once after
+/// every plugin has registered, with access to the full [`Registry`].
+pub trait Plugin: 'static {
+    /// Stable identifier, e.g. `"acme.notes"`.
+    fn id(&self) -> &'static str;
+
+    fn register(&self, registry: &mut Registry);
+
+    fn activate(&self, _cx: &mut App) {}
+}
+
+/// A named action a plugin exposes to menus, palettes and keybindings.
+#[derive(Clone)]
+pub struct Command {
+    pub id: SharedString,
+    pub title: SharedString,
+    /// The plugin that contributed this command.
+    pub plugin: &'static str,
+    pub run: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+/// Everything plugins have contributed. Stored as a GPUI global.
+#[derive(Default)]
+pub struct Registry {
+    current: &'static str,
+    models: Vec<Arc<dyn ChatModel>>,
+    commands: Vec<Command>,
+}
+
+impl Global for Registry {}
+
+impl Registry {
+    pub(crate) fn begin(&mut self, plugin: &'static str) {
+        self.current = plugin;
+    }
+
+    pub fn model(&mut self, model: impl ChatModel) -> &mut Self {
+        self.models.push(Arc::new(model));
+        self
+    }
+
+    pub fn command(
+        &mut self,
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        run: impl Fn(&mut Window, &mut App) + 'static,
+    ) -> &mut Self {
+        self.commands.push(Command {
+            id: id.into(),
+            title: title.into(),
+            plugin: self.current,
+            run: Rc::new(run),
+        });
+        self
+    }
+
+    pub fn models(&self) -> &[Arc<dyn ChatModel>] {
+        &self.models
+    }
+
+    pub fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+}
