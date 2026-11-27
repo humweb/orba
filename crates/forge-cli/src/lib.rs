@@ -4,11 +4,14 @@
 //! forge new my-app                  # an app with an assistant
 //! forge new my-console --template data
 //! forge templates                   # what there is to choose from
+//! forge package --dmg               # in an app's folder: make it installable
 //! ```
 //!
 //! The templates are real crates in Forge's own workspace, built and
 //! checked with everything else, so a new project starts from code that is
 //! known to compile against the framework it was made with.
+
+pub mod package;
 
 use std::path::{Path, PathBuf};
 
@@ -135,8 +138,11 @@ const USAGE: &str = "\
 Usage:
   forge new <name> [--template <template>] [--forge <path or git url>]
   forge templates
+  forge package [--dmg] [--sign <identity>]
 
-Starts a new Forge app in a folder called <name>.";
+`new` starts a Forge app in a folder called <name>.
+`package`, run in an app's folder, builds it for release and makes an
+installable app from it (macOS only so far).";
 
 /// Runs the command with `arguments` (without the program's own name) in
 /// the folder `here`, returning what to print.
@@ -166,6 +172,17 @@ pub fn run(arguments: &[String], here: &Path) -> anyhow::Result<String> {
             };
             let folder = new_project(here, name, template, &forge)?;
             Ok(format!("Created {} from the `{template}` template.\n\n  cd {name}\n  cargo run", folder.display()))
+        }
+        Some("package") => {
+            let (mut signing, mut dmg) = (package::Signing::AdHoc, false);
+            while let Some(word) = words.next() {
+                match word {
+                    "--dmg" => dmg = true,
+                    "--sign" => signing = package::Signing::Identity(words.next().context("--sign needs the name of a signing certificate")?.to_owned()),
+                    other => bail!("unexpected `{other}`\n\n{USAGE}"),
+                }
+            }
+            package::package(here, signing, dmg)
         }
         Some("help" | "--help" | "-h") | None => Ok(USAGE.to_owned()),
         Some(other) => bail!("unknown command `{other}`\n\n{USAGE}"),

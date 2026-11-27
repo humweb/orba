@@ -8,3 +8,9 @@ publish = false
 forge.workspace = true
 anyhow.workspace = true
 serde = { version = "1", features = ["derive"] }
+
+# What `forge package` puts in the installable app.
+[package.metadata.forge]
+name = "Forge Studio"
+identifier = "dev.forge.examples.studio"
+category = "public.app-category.productivity"

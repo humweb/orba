@@ -31,10 +31,10 @@ In order.
 
 1. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
 2. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
-3. **Packaging.** Signed, installable builds per platform. `cargo build --profile dist` already produces the optimized binary.
+3. **Packaging for Windows and Linux**, and notarization on macOS. `forge package` already makes a signed `.app` and `.dmg` on macOS.
 4. **Publishing.** Forge is not on crates.io, so `forge new` points a new project at a local checkout or a git URL.
 
-Done since this plan was first written: the `#[tool]` macro, and the `forge` command with its `app`, `data` and `minimal` templates.
+Done since this plan was first written: the `#[tool]` macro; the `forge` command with its `app`, `data` and `minimal` templates; and `forge package` for macOS.
 
 ## Performance
 
@@ -66,6 +66,14 @@ Rules the code follows to stay there:
 ## Known limits
 
 These are gaps in what is already built. Each is a candidate for a later round.
+
+### Packaging
+
+- macOS only. There is no installer for Windows or Linux.
+- The app is built for the Mac it is packaged on (Apple silicon here), not as a universal binary that also runs on Intel Macs.
+- Signing with a Developer ID certificate is supported but has not been exercised, and notarization is not automated. An app signed without an identity is refused by other Macs until their owner allows it.
+- An app signed without an identity gets a new signature on every build, so macOS asks again for permission to read keychain entries the previous build saved.
+- The disk image is plain: no background picture or arranged icons.
 
 ### Theming, icons, notifications and data views
 
