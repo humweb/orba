@@ -84,7 +84,7 @@ impl FileRow {
 
 /// A change to saved history, applied off the UI thread in the order made.
 enum Write {
-    Message { conversation: i64, role: &'static str, text: String, parts: String },
+    Message { conversation: i64, message: ChatMessage },
     Usage { conversation: i64, used: TokenCounts },
 }
 
@@ -97,8 +97,11 @@ impl Write {
 
     fn apply(self, store: &ChatStore) -> anyhow::Result<()> {
         match self {
-            Write::Message { conversation, role, text, parts } => {
-                store.append_message(conversation, role, &text, Some(&parts)).map(|_| ())
+            // Turning a message into text is done here, off the UI thread:
+            // with a file attached it is megabytes of work.
+            Write::Message { conversation, message } => {
+                let parts = serde_json::to_string(&message)?;
+                store.append_message(conversation, role_name(message.role), &message.text(), Some(&parts)).map(|_| ())
             }
             Write::Usage { conversation, used } => store.add_usage(conversation, used),
         }
@@ -424,10 +427,7 @@ impl ChatShell {
                 }
             }
         };
-        match serde_json::to_string(message) {
-            Ok(parts) => self.queue(Write::Message { conversation, role: role_name(message.role), text, parts }),
-            Err(error) => self.storage_error = Some(format!("Could not save history: {error:#}").into()),
-        }
+        self.queue(Write::Message { conversation, message: message.clone() });
     }
 
     fn queue(&mut self, write: Write) {
@@ -973,12 +973,16 @@ fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> impl In
 
 impl Render for ChatShell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.rows.clone();
         let streaming = self.is_streaming();
         let shell = cx.entity().downgrade();
 
         let history = MessageScroller::new("forge-chat", self.scroller.clone(), move |ix, _, cx| {
-            match &rows[ix] {
+            // Only the rows on screen are asked for, so only they are
+            // copied out, however long the conversation is.
+            let Some(row) = shell.upgrade().and_then(|shell| shell.read(cx).rows.get(ix).cloned()) else {
+                return div().into_any_element();
+            };
+            match &row {
                 Row::Message { role: Role::User, text, .. } => Message::new()
                     .alignment(MessageAlignment::End)
                     .content(MessageContent::new().bubble(

@@ -243,7 +243,7 @@ pub(crate) fn named(json: Value) -> SseEvent {
 
 /// A file given inline as base64, as both formats allow.
 pub(crate) fn inline_file(media_type: &str, data: &str, name: Option<&str>) -> Attachment {
-    Attachment { media_type: media_type.to_owned(), data: data.to_owned(), name: name.map(str::to_owned) }
+    Attachment { media_type: media_type.to_owned(), data: data.into(), name: name.map(str::to_owned) }
 }
 
 /// Splits a `data:<type>;base64,<data>` URL into its type and data.

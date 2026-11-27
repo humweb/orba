@@ -45,25 +45,6 @@ fn encode(vector: &[f32]) -> Vec<u8> {
     vector.iter().flat_map(|x| x.to_le_bytes()).collect()
 }
 
-fn decode(bytes: &[u8]) -> Vec<f32> {
-    bytes.chunks_exact(4).map(|chunk| f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]])).collect()
-}
-
-/// Cosine similarity, or `None` when the vectors cannot be compared.
-fn closeness(a: &[f32], b: &[f32]) -> Option<f32> {
-    if a.len() != b.len() || a.is_empty() {
-        return None;
-    }
-    let (mut dot, mut length_a, mut length_b) = (0.0f32, 0.0f32, 0.0f32);
-    for (x, y) in a.iter().zip(b) {
-        dot += x * y;
-        length_a += x * x;
-        length_b += y * y;
-    }
-    let scale = length_a.sqrt() * length_b.sqrt();
-    (scale > 0.0).then(|| dot / scale)
-}
-
 impl VectorStore {
     /// Wraps `db`, creating the passage table if needed.
     pub fn new(db: Database) -> anyhow::Result<Self> {
@@ -119,21 +100,47 @@ impl VectorStore {
     /// The `limit` passages closest to `query`, closest first. Passages
     /// whose vectors are a different size from the query's are skipped.
     pub fn search(&self, collection: &str, query: &[f32], limit: usize) -> anyhow::Result<Vec<Hit>> {
-        let mut hits: Vec<Hit> = self.db.with(|c| {
-            let mut statement = c.prepare("SELECT source, position, text, embedding FROM forge_chunks WHERE collection = ?1")?;
+        if limit == 0 || query.is_empty() {
+            return Ok(Vec::new());
+        }
+        let query_length = query.iter().map(|x| x * x).sum::<f32>().sqrt();
+        self.db.with(|c| {
+            // First pass: score every passage from its stored bytes, keeping
+            // only the best few. No text is read and nothing is copied.
+            let mut best: Vec<(f32, i64)> = Vec::with_capacity(limit + 1);
+            let mut statement = c.prepare("SELECT id, embedding FROM forge_chunks WHERE collection = ?1")?;
             let mut rows = statement.query([collection])?;
-            let mut hits = Vec::new();
             while let Some(row) = rows.next()? {
-                let embedding: Vec<u8> = row.get(3)?;
-                if let Some(score) = closeness(query, &decode(&embedding)) {
-                    hits.push(Hit { source: row.get(0)?, position: row.get::<_, i64>(1)? as usize, text: row.get(2)?, score });
+                let bytes = row.get_ref(1)?.as_blob()?;
+                if bytes.len() != query.len() * 4 {
+                    continue;
+                }
+                let (mut dot, mut length) = (0.0f32, 0.0f32);
+                for (chunk, q) in bytes.chunks_exact(4).zip(query) {
+                    let x = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                    dot += x * q;
+                    length += x * x;
+                }
+                let scale = length.sqrt() * query_length;
+                if scale <= 0.0 {
+                    continue;
+                }
+                let score = dot / scale;
+                if best.len() < limit || score > best[best.len() - 1].0 {
+                    let at = best.partition_point(|(kept, _)| *kept >= score);
+                    best.insert(at, (score, row.get(0)?));
+                    best.truncate(limit);
                 }
             }
-            Ok(hits)
-        })?;
-        hits.sort_by(|a, b| b.score.total_cmp(&a.score));
-        hits.truncate(limit);
-        Ok(hits)
+            drop(rows);
+            // Second pass: the text of the winners only.
+            let mut fetch = c.prepare("SELECT source, position, text FROM forge_chunks WHERE id = ?1")?;
+            best.into_iter()
+                .map(|(score, id)| {
+                    Ok(fetch.query_row([id], |row| Ok(Hit { source: row.get(0)?, position: row.get::<_, i64>(1)? as usize, text: row.get(2)?, score }))?)
+                })
+                .collect()
+        })
     }
 }
 

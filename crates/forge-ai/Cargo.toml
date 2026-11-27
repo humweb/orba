@@ -11,7 +11,7 @@ base64 = "0.22.1"
 futures.workspace = true
 reqwest = { version = "0.13.5", features = ["stream", "json"] }
 schemars = "1.2.3"
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.229", features = ["derive", "rc"] }
 # Tool input goes back to the model with its keys in the order the model
 # wrote them, so the replayed turn matches what the provider cached.
 serde_json = { version = "1.0.154", features = ["preserve_order"] }

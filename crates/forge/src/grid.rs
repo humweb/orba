@@ -62,33 +62,6 @@ impl Cell {
     fn is_number(&self) -> bool {
         matches!(self, Cell::Int(_) | Cell::Float(_))
     }
-
-    /// Orders cells for sorting: nothing first, then false and true, then
-    /// numbers by size, then text without regard to case.
-    fn order(&self, other: &Cell) -> Ordering {
-        fn rank(cell: &Cell) -> u8 {
-            match cell {
-                Cell::Null => 0,
-                Cell::Bool(_) => 1,
-                Cell::Int(_) | Cell::Float(_) => 2,
-                Cell::Text(_) => 3,
-            }
-        }
-        fn number(cell: &Cell) -> f64 {
-            match cell {
-                Cell::Int(value) => *value as f64,
-                Cell::Float(value) => *value,
-                _ => 0.0,
-            }
-        }
-        match (self, other) {
-            (Cell::Bool(a), Cell::Bool(b)) => a.cmp(b),
-            (Cell::Int(a), Cell::Int(b)) => a.cmp(b),
-            (a, b) if a.is_number() && b.is_number() => number(a).total_cmp(&number(b)),
-            (Cell::Text(a), Cell::Text(b)) => a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b)),
-            (a, b) => rank(a).cmp(&rank(b)),
-        }
-    }
 }
 
 impl From<&str> for Cell {
@@ -204,30 +177,141 @@ pub struct Rows {
     sort: Option<(usize, SortOrder)>,
     /// What to search for, in lower case. Empty shows everything.
     filter: String,
+    /// Each row's cells as one lower-case string, made the first time a
+    /// search needs it. Searching then reads text instead of building it.
+    haystacks: Vec<String>,
     loading: bool,
 }
 
+/// Keeps one cell's text from running into the next in a row's search text.
+const CELL_BREAK: char = '\u{1f}';
+
+/// A cell reduced to what sorting compares, worked out once per row
+/// rather than on every comparison. The order is: nothing first, then
+/// false and true, then numbers by size, then text without regard to case.
+#[derive(PartialEq, PartialOrd)]
+enum SortKey {
+    Null,
+    Bool(bool),
+    Number(f64),
+    Text(String, SharedString),
+}
+
+impl Eq for SortKey {}
+
+impl Ord for SortKey {
+    fn cmp(&self, other: &Self) -> Ordering {
+        match (self, other) {
+            (SortKey::Number(a), SortKey::Number(b)) => a.total_cmp(b),
+            _ => self.partial_cmp(other).unwrap_or(Ordering::Equal),
+        }
+    }
+}
+
+impl SortKey {
+    fn of(cell: Option<&Cell>) -> Self {
+        match cell {
+            None | Some(Cell::Null) => SortKey::Null,
+            Some(Cell::Bool(value)) => SortKey::Bool(*value),
+            Some(Cell::Int(value)) => SortKey::Number(*value as f64),
+            Some(Cell::Float(value)) => SortKey::Number(*value),
+            Some(Cell::Text(text)) => SortKey::Text(text.to_lowercase(), text.clone()),
+        }
+    }
+}
+
 impl Rows {
-    fn arrange(&mut self) {
-        let words: Vec<&str> = self.filter.split_whitespace().collect();
-        let mut order: Vec<usize> = (0..self.rows.len())
-            .filter(|&row| {
-                // Every word must appear somewhere in the row.
-                words.iter().all(|word| self.rows[row].iter().any(|cell| cell.text().to_lowercase().contains(word)))
+    /// Forgets everything worked out from the rows, because they changed.
+    fn rows_changed(&mut self) {
+        self.haystacks.clear();
+        self.arrange();
+    }
+
+    fn matches(&self, row: usize, words: &[&str]) -> bool {
+        words.iter().all(|word| self.haystacks[row].contains(word))
+    }
+
+    fn prepare_search(&mut self) {
+        if self.haystacks.len() == self.rows.len() {
+            return;
+        }
+        use std::fmt::Write as _;
+        self.haystacks = self
+            .rows
+            .iter()
+            .map(|row| {
+                // Written straight into one string per row, with no
+                // intermediate text for each cell.
+                let mut text = String::with_capacity(row.len() * 12);
+                for cell in row {
+                    match cell {
+                        Cell::Null => text.push_str("null"),
+                        Cell::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
+                        Cell::Int(value) => drop(write!(text, "{value}")),
+                        Cell::Float(value) => drop(write!(text, "{value}")),
+                        Cell::Text(value) if value.is_ascii() => {
+                            let start = text.len();
+                            text.push_str(value);
+                            text[start..].make_ascii_lowercase();
+                        }
+                        Cell::Text(value) => text.extend(value.chars().flat_map(char::to_lowercase)),
+                    }
+                    text.push(CELL_BREAK);
+                }
+                text
             })
             .collect();
-        if let Some((column, direction)) = self.sort {
-            // Rows that tie keep the order they were given in.
-            order.sort_by(|&a, &b| {
-                let (a, b) = (self.rows[a].get(column), self.rows[b].get(column));
-                let ordering = match (a, b) {
-                    (Some(a), Some(b)) => a.order(b),
-                    _ => Ordering::Equal,
-                };
-                if direction == SortOrder::Descending { ordering.reverse() } else { ordering }
-            });
+    }
+
+    /// Works out which rows show and in what order, from scratch.
+    fn arrange(&mut self) {
+        let filter = self.filter.clone();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        self.order = if words.is_empty() {
+            (0..self.rows.len()).collect()
+        } else {
+            self.prepare_search();
+            // Every word must appear somewhere in the row.
+            (0..self.rows.len()).filter(|&row| self.matches(row, &words)).collect()
+        };
+        self.sort_shown();
+    }
+
+    /// Sorts the rows that are showing. Rows that tie keep the order they
+    /// were given in.
+    fn sort_shown(&mut self) {
+        let Some((column, direction)) = self.sort else { return };
+        let rows = &self.rows;
+        // Both sorts are stable, and each key is worked out once.
+        match direction {
+            SortOrder::Ascending => self.order.sort_by_cached_key(|&row| SortKey::of(rows[row].get(column))),
+            SortOrder::Descending => self.order.sort_by_cached_key(|&row| std::cmp::Reverse(SortKey::of(rows[row].get(column)))),
         }
+    }
+
+    /// Changes the search. Typing more of a word can only hide rows, so
+    /// that case looks at the rows already showing and leaves their order.
+    fn set_filter(&mut self, filter: String) {
+        let narrows = !self.filter.is_empty() && filter.starts_with(self.filter.as_str());
+        self.filter = filter;
+        if !narrows {
+            self.arrange();
+            return;
+        }
+        self.prepare_search();
+        let filter = self.filter.clone();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        let mut order = std::mem::take(&mut self.order);
+        order.retain(|&row| self.matches(row, &words));
         self.order = order;
+    }
+
+    /// Applies a changed sort. Sorting needs the rows in the order given
+    /// to break ties, which the search preserved, so only a sort that was
+    /// already applied has to start over.
+    fn resort(&mut self) {
+        self.order.sort_unstable();
+        self.sort_shown();
     }
 
     fn cell(&self, view_row: usize, column: usize) -> Option<&Cell> {
@@ -276,7 +360,7 @@ impl TableDelegate for Rows {
             ColumnSort::Descending => Some((column, SortOrder::Descending)),
             ColumnSort::Default => None,
         };
-        self.arrange();
+        self.resort();
         cx.notify();
     }
 
@@ -294,6 +378,8 @@ impl TableDelegate for Rows {
                 row.insert(to, cell);
             }
         }
+        // The search text was built in the old column order. It finds the
+        // same rows either way, so it is left alone.
         // The sorted column moved with the rest.
         if let Some((sorted, direction)) = self.sort {
             let moved = if sorted == from {
@@ -371,7 +457,7 @@ impl EventEmitter<GridEvent> for DataGrid {}
 
 impl DataGrid {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let rows = Rows { columns: Vec::new(), numeric: Vec::new(), rows: Vec::new(), order: Vec::new(), sort: None, filter: String::new(), loading: false };
+        let rows = Rows { columns: Vec::new(), numeric: Vec::new(), rows: Vec::new(), order: Vec::new(), sort: None, filter: String::new(), haystacks: Vec::new(), loading: false };
         let table = cx.new(|cx| TableState::new(rows, window, cx));
         let subscription = cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
             let original = |view_row: usize, cx: &App| table.read(cx).delegate().order.get(view_row).copied();
@@ -412,7 +498,7 @@ impl DataGrid {
             data.rows = rows;
             data.sort = None;
             data.loading = false;
-            data.arrange();
+            data.rows_changed();
             table.clear_selection(cx);
             // Columns are remembered by the table until told they changed.
             table.refresh(cx);
@@ -432,7 +518,7 @@ impl DataGrid {
             }
             data.rows = rows;
             data.loading = false;
-            data.arrange();
+            data.rows_changed();
             table.clear_selection(cx);
             cx.notify();
         });
@@ -445,8 +531,7 @@ impl DataGrid {
         let selected = self.selected(cx);
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
-            data.filter = text.trim().to_lowercase();
-            data.arrange();
+            data.set_filter(text.trim().to_lowercase());
             // Keep the chosen row chosen if it is still showing.
             let still_shown = selected.and_then(|row| table.delegate().order.iter().position(|&shown| shown == row));
             match still_shown {
@@ -463,7 +548,7 @@ impl DataGrid {
         self.table.update(cx, |table, cx| {
             let data = table.delegate_mut();
             data.sort = sort.filter(|(column, _)| *column < data.columns.len());
-            data.arrange();
+            data.resort();
             // The headings show which column is sorted.
             table.refresh(cx);
             cx.notify();

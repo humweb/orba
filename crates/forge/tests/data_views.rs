@@ -294,3 +294,61 @@ fn a_sql_query_comes_back_ready_for_the_grid() {
     let error = forge::grid::query(&db, "SELEC nonsense").unwrap_err().to_string();
     assert!(error.contains("syntax error"), "{error}");
 }
+
+#[gpui_kit::test]
+fn typing_a_search_letter_by_letter_gives_the_same_rows_as_typing_it_at_once(cx: &mut TestAppContext) {
+    let rows = |n: i64| -> Vec<Vec<Cell>> {
+        (0..n).map(|i| vec![format!("item {} {}", i % 37, ["Alpha", "beta", "GAMMA"][i as usize % 3]).into(), (i % 11).into(), (i % 4 == 0).into()]).collect()
+    };
+    let columns = || vec![GridColumn::new("a", "A"), GridColumn::new("b", "B"), GridColumn::new("c", "C")];
+    let (_, typed) = open(cx, DataGrid::new);
+    let (_, fresh) = open(cx, DataGrid::new);
+    for grid in [&typed, &fresh] {
+        grid.update(cx, |grid, cx| {
+            grid.set_data(columns(), rows(3000), cx);
+            grid.sort_by(Some((1, SortOrder::Descending)), cx);
+        });
+    }
+
+    // Each longer search starts from the rows the shorter one left.
+    for search in ["i", "it", "item 1", "item 1 al", "item 1 alpha", "item 1 alpha tr", "item 1 alpha true"] {
+        typed.update(cx, |grid, cx| grid.set_filter(search, cx));
+        fresh.update(cx, |grid, cx| {
+            grid.set_filter("", cx);
+            grid.set_filter(search, cx);
+        });
+        let (a, b) = (typed.read_with(cx, |grid, cx| grid.shown_rows(cx)), fresh.read_with(cx, |grid, cx| grid.shown_rows(cx)));
+        assert_eq!(a, b, "searching {search:?}");
+        assert!(!a.is_empty(), "{search:?} should match something");
+    }
+    // Deleting a letter widens the search again.
+    typed.update(cx, |grid, cx| grid.set_filter("item 1 alpha", cx));
+    let widened = typed.read_with(cx, |grid, cx| grid.shown_count(cx));
+    typed.update(cx, |grid, cx| grid.set_filter("item 1 alpha true", cx));
+    assert!(typed.read_with(cx, |grid, cx| grid.shown_count(cx)) < widened);
+
+    // Changing the sort under a search, and the rows under both, stays right.
+    typed.update(cx, |grid, cx| grid.sort_by(Some((0, SortOrder::Ascending)), cx));
+    fresh.update(cx, |grid, cx| grid.sort_by(Some((0, SortOrder::Ascending)), cx));
+    assert_eq!(typed.read_with(cx, |grid, cx| grid.shown_rows(cx)), fresh.read_with(cx, |grid, cx| grid.shown_rows(cx)));
+    typed.update(cx, |grid, cx| grid.set_rows(rows(500), cx));
+    assert!(typed.read_with(cx, |grid, cx| grid.shown_rows(cx)).iter().all(|&row| row < 500));
+    // A word must sit within one cell: it cannot straddle two.
+    typed.update(cx, |grid, cx| grid.set_filter("alpha0", cx));
+    assert_eq!(typed.read_with(cx, |grid, cx| grid.shown_count(cx)), 0);
+}
+
+#[gpui_kit::test]
+fn rows_that_tie_keep_their_given_order_in_both_directions(cx: &mut TestAppContext) {
+    let (_, grid) = open(cx, DataGrid::new);
+    let rows: Vec<Vec<Cell>> = [("d", 2), ("a", 1), ("c", 2), ("b", 1), ("e", 2)].iter().map(|(name, group)| vec![(*name).into(), (*group).into()]).collect();
+    grid.update(cx, |grid, cx| grid.set_data(vec![GridColumn::new("n", "Name"), GridColumn::new("g", "Group")], rows, cx));
+
+    grid.update(cx, |grid, cx| grid.sort_by(Some((1, SortOrder::Ascending)), cx));
+    assert_eq!(names(cx, &grid), ["a", "b", "d", "c", "e"]);
+    grid.update(cx, |grid, cx| grid.sort_by(Some((1, SortOrder::Descending)), cx));
+    assert_eq!(names(cx, &grid), ["d", "c", "e", "a", "b"]);
+    // Sorting again by something else starts from the order given, not from the last sort.
+    grid.update(cx, |grid, cx| grid.sort_by(Some((1, SortOrder::Ascending)), cx));
+    assert_eq!(names(cx, &grid), ["a", "b", "d", "c", "e"]);
+}

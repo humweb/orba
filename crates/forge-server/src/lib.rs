@@ -104,8 +104,9 @@ struct Shared {
     limits: LimitsFor,
     chat_filter: Option<ChatFilter>,
     usage: Arc<dyn UsageStore>,
-    /// When each caller's requests of the last minute arrived.
-    recent_requests: Mutex<HashMap<String, VecDeque<Instant>>>,
+    /// When each caller's requests of the last minute arrived, and when
+    /// callers who have gone quiet were last cleared out.
+    recent_requests: Mutex<(HashMap<String, VecDeque<Instant>>, Instant)>,
 }
 
 impl Shared {
@@ -114,9 +115,15 @@ impl Shared {
     fn admit(&self, caller: &str, per_minute: u32) -> Result<(), Duration> {
         const WINDOW: Duration = Duration::from_secs(60);
         let now = Instant::now();
-        let mut recent = self.recent_requests.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        // Callers who have gone quiet would otherwise stay in the map forever.
-        recent.retain(|_, times| times.back().is_some_and(|last| now.duration_since(*last) < WINDOW));
+        let mut guard = self.recent_requests.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (recent, last_cleared) = &mut *guard;
+        // Callers who have gone quiet would otherwise stay in the map
+        // forever. Clearing them out looks at every caller, so it is done
+        // once a minute rather than on every request.
+        if now.duration_since(*last_cleared) >= WINDOW {
+            recent.retain(|_, times| times.back().is_some_and(|last| now.duration_since(*last) < WINDOW));
+            *last_cleared = now;
+        }
         let times = recent.entry(caller.to_owned()).or_default();
         while times.front().is_some_and(|first| now.duration_since(*first) >= WINDOW) {
             times.pop_front();
@@ -409,7 +416,7 @@ impl Server {
             limits: self.limits,
             chat_filter: self.chat_filter,
             usage: self.usage,
-            recent_requests: Mutex::new(HashMap::new()),
+            recent_requests: Mutex::new((HashMap::new(), Instant::now())),
         });
         let built_in = Router::new()
             .route("/v1/chat", post(chat))

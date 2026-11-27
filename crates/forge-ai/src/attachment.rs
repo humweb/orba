@@ -1,4 +1,5 @@
 use std::path::Path;
+use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
 use base64::Engine as _;
@@ -14,8 +15,9 @@ use serde::{Deserialize, Serialize};
 pub struct Attachment {
     /// Such as `image/png` or `application/pdf`.
     pub media_type: String,
-    /// The file's bytes, base64-encoded.
-    pub data: String,
+    /// The file's bytes, base64-encoded. Shared rather than copied, since
+    /// a conversation is handed around whole and a file can be megabytes.
+    pub data: Arc<str>,
     /// The file's name, shown to the user and, for documents, the model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
@@ -30,7 +32,7 @@ impl std::fmt::Debug for Attachment {
 
 impl Attachment {
     pub fn from_bytes(media_type: impl Into<String>, bytes: &[u8]) -> Self {
-        Self { media_type: media_type.into(), data: STANDARD.encode(bytes), name: None }
+        Self { media_type: media_type.into(), data: STANDARD.encode(bytes).into(), name: None }
     }
 
     pub fn named(mut self, name: impl Into<String>) -> Self {
@@ -59,7 +61,7 @@ impl Attachment {
 
     /// The file's bytes. Empty if the stored data is not valid base64.
     pub fn bytes(&self) -> Vec<u8> {
-        STANDARD.decode(&self.data).unwrap_or_default()
+        STANDARD.decode(self.data.as_bytes()).unwrap_or_default()
     }
 
     pub fn is_image(&self) -> bool {

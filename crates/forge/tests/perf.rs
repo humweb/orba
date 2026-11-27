@@ -141,10 +141,14 @@ fn log_view_under_a_fast_stream(cx: &mut TestAppContext) {
         gpui_kit::init(cx);
         gpui_kit::open_window(options(), cx, |window, cx| cx.new(|cx| LogView::new(window, cx))).unwrap()
     });
+    // One update for all of them, as a burst from a stream arrives between
+    // two frames: the window is drawn once, not once a line.
     timed("logs: push 200k lines one at a time", || {
-        for n in 0..200_000 {
-            logs.update(cx, |logs, cx| logs.push(format!("2026-11-27T10:00:00Z INFO request {n} handled in {}ms", n % 90), cx));
-        }
+        logs.update(cx, |logs, cx| {
+            for n in 0..200_000 {
+                logs.push(format!("2026-11-27T10:00:00Z INFO request {n} handled in {}ms", n % 90), cx);
+            }
+        })
     });
     timed("logs: filter 50k held lines", || logs.update(cx, |logs, cx| logs.set_filter("handled in 7", cx)));
     timed("logs: draw 100 frames", || {

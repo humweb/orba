@@ -29,11 +29,37 @@ Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone 
 
 In order.
 
-1. **`#[tool]` macro.** Turn a plain Rust function into a model tool without writing the argument struct and schema by hand.
-2. **`forge` command and templates.** `forge new my-app` to start an app from a working template.
-3. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
-4. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
-5. **Packaging.** Signed, installable builds per platform, and release binary size.
+1. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
+2. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
+3. **Packaging.** Signed, installable builds per platform. `cargo build --profile dist` already produces the optimized binary.
+4. **Publishing.** Forge is not on crates.io, so `forge new` points a new project at a local checkout or a git URL.
+
+Done since this plan was first written: the `#[tool]` macro, and the `forge` command with its `app`, `data` and `minimal` templates.
+
+## Performance
+
+Measured in an optimized build with `cargo test -p forge --release --test perf -- --ignored --nocapture --test-threads 1`. Run it again after changing anything on these paths.
+
+| What | Size | Time |
+|---|---|---|
+| Data grid: load | 200,000 rows | 5 ms |
+| Data grid: first search after loading | 200,000 rows | 15 ms |
+| Data grid: each further keystroke of a search | 200,000 rows | 2 ms |
+| Data grid: sort by a text column | 200,000 rows | 24 ms |
+| Data grid: sort by a number column | 200,000 rows | 17 ms |
+| Data grid: draw a frame | any | under 1 ms |
+| Chat: draw a frame | 900 rows of history | 0.2 ms |
+| Log view: add a line | 50,000 held | 0.1 microseconds |
+| Log view: draw a frame | 50,000 held | 0.1 ms |
+| Vector search | 50,000 passages of 512 numbers | 20 ms |
+
+Rules the code follows to stay there:
+
+- Lists and tables draw only what is on screen.
+- Work that depends on the data, such as a row's search text or a sort key, is done once and kept, not redone per keystroke or per comparison.
+- Anything that waits on disk or network runs off the UI thread: history writes, file reads, model calls, sync.
+- Large values that are passed around whole, such as attachments, are shared rather than copied.
+- Model requests reuse the provider's cache: stable tool order, a marked system prompt, and automatic caching of the conversation.
 
 ## Known limits
 
