@@ -10,6 +10,7 @@ mod plugin;
 
 pub use forge_ai as ai;
 pub use forge_data as data;
+pub use forge_mcp as mcp;
 pub use gpui_kit as kit;
 pub use plugin::{Command, Plugin, Registry};
 
@@ -57,6 +58,25 @@ impl Forge {
                     registry.begin(plugin.id());
                     plugin.register(&mut registry);
                 }
+                // Child MCP servers must be stopped explicitly: nothing is
+                // dropped when the process exits.
+                let servers = registry.mcp_servers().to_vec();
+                cx.on_app_quit(move |_| {
+                    let servers = servers.clone();
+                    async move {
+                        for server in &servers {
+                            server.shutdown().await;
+                        }
+                    }
+                })
+                .detach();
+                // A Forge app has one main window; closing it ends the app.
+                cx.on_window_closed(|cx, _| {
+                    if cx.windows().is_empty() {
+                        cx.quit();
+                    }
+                })
+                .detach();
                 cx.set_global(registry);
                 if let Some(store) = chat_history {
                     cx.set_global(chat::ChatHistory(store));

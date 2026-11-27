@@ -1,6 +1,7 @@
 use forge::ai::{Anthropic, MockModel, NoArgs, OpenAiCompatible, Tool};
 use forge::chat::ChatShell;
 use forge::data::{ChatStore, Database, app_data_dir};
+use forge::mcp::McpServer;
 use forge::{Forge, Plugin, Registry};
 
 /// Contributes the chat model, chosen from the environment:
@@ -65,6 +66,30 @@ impl Plugin for Bell {
     }
 }
 
+/// Connects the MCP server named by `FORGE_MCP_SERVER`, a command line such
+/// as `npx -y @modelcontextprotocol/server-filesystem /tmp`, if it is set.
+struct Mcp;
+
+impl Plugin for Mcp {
+    fn id(&self) -> &'static str {
+        "example.mcp"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        let Ok(command_line) = std::env::var("FORGE_MCP_SERVER") else { return };
+        let mut words = command_line.split_whitespace();
+        let Some(program) = words.next() else { return };
+        let mut command = tokio::process::Command::new(program);
+        command.args(words);
+        match McpServer::spawn_blocking("server", command) {
+            Ok(server) => {
+                registry.mcp_server(server);
+            }
+            Err(error) => eprintln!("MCP server not connected: {error:#}"),
+        }
+    }
+}
+
 /// Opens the history database: `FORGE_CHAT_DB` if set, otherwise the user's app data folder.
 fn open_history() -> anyhow::Result<ChatStore> {
     let path = match std::env::var_os("FORGE_CHAT_DB") {
@@ -75,6 +100,6 @@ fn open_history() -> anyhow::Result<ChatStore> {
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new("Forge Chat").plugin(Models).plugin(Clock).plugin(Bell).chat_history(open_history()?).run(ChatShell::new);
+    Forge::new("Forge Chat").plugin(Models).plugin(Clock).plugin(Bell).plugin(Mcp).chat_history(open_history()?).run(ChatShell::new);
     Ok(())
 }

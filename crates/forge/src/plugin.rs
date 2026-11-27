@@ -3,6 +3,7 @@ use std::{rc::Rc, sync::Arc};
 use gpui_kit::{App, Global, SharedString, Window};
 
 use forge_ai::Tool;
+use forge_mcp::McpServer;
 
 use crate::chat::ChatModel;
 
@@ -35,6 +36,7 @@ pub struct Registry {
     current: &'static str,
     models: Vec<Arc<dyn ChatModel>>,
     tools: Vec<Tool>,
+    mcp_servers: Vec<McpServer>,
     commands: Vec<Command>,
 }
 
@@ -53,6 +55,14 @@ impl Registry {
     /// Adds a tool the chat model may call.
     pub fn tool(&mut self, tool: Tool) -> &mut Self {
         self.tools.push(tool);
+        self
+    }
+
+    /// Adds every tool of a connected MCP server, each requiring the user's
+    /// approval per call. The app shuts the server down when it quits.
+    pub fn mcp_server(&mut self, server: McpServer) -> &mut Self {
+        self.tools.extend(server.tools());
+        self.mcp_servers.push(server);
         self
     }
 
@@ -77,6 +87,10 @@ impl Registry {
 
     pub fn tools(&self) -> &[Tool] {
         &self.tools
+    }
+
+    pub fn mcp_servers(&self) -> &[McpServer] {
+        &self.mcp_servers
     }
 
     pub fn commands(&self) -> &[Command] {
