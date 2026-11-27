@@ -3,9 +3,13 @@
 
 mod chat;
 mod database;
+mod secrets;
+mod settings;
 mod vector;
 
 pub use chat::{ChatStore, Conversation, StoredMessage, TokenCounts};
 pub use database::{Database, Migration, app_data_dir};
 pub use rusqlite;
+pub use secrets::{Keychain, MemorySecrets, SecretStore};
+pub use settings::Settings;
 pub use vector::{Hit, VectorStore};
