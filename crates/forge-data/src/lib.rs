@@ -3,7 +3,9 @@
 
 mod chat;
 mod database;
+mod vector;
 
 pub use chat::{ChatStore, Conversation, StoredMessage, TokenCounts};
 pub use database::{Database, Migration, app_data_dir};
 pub use rusqlite;
+pub use vector::{Hit, VectorStore};

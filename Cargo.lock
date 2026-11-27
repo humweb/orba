@@ -1288,6 +1288,7 @@ version = "0.0.1"
 dependencies = [
  "anyhow",
  "forge",
+ "futures",
  "tokio",
 ]
 
@@ -2875,6 +2876,7 @@ dependencies = [
  "forge-data",
  "forge-mcp",
  "forge-net",
+ "forge-retrieval",
  "futures",
  "gpui-kit",
  "image",
@@ -2941,6 +2943,20 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "forge-retrieval"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge-ai",
+ "forge-data",
+ "futures",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

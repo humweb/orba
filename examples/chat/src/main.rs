@@ -1,7 +1,10 @@
-use forge::ai::{Anthropic, MockModel, NoArgs, OpenAiCompatible, RemoteModel, Tool};
+use std::sync::Arc;
+
+use forge::ai::{Anthropic, Embedder, MockModel, NoArgs, OpenAiCompatible, OpenAiEmbeddings, RemoteModel, Tool, WordEmbedder};
 use forge::chat::ChatShell;
 use forge::data::{ChatStore, Database, app_data_dir};
 use forge::mcp::McpServer;
+use forge::retrieval::Index;
 use forge::{Forge, Plugin, Registry};
 
 /// Contributes the chat model, chosen from the environment:
@@ -97,6 +100,46 @@ impl Plugin for Mcp {
     }
 }
 
+/// Lets the model search the text files in the folder named by
+/// `FORGE_DOCS_DIR`, if it is set. Passages are matched with a local word
+/// count, or by meaning with the Ollama embedding model named by
+/// `OLLAMA_EMBED_MODEL`.
+struct Documents;
+
+impl Plugin for Documents {
+    fn id(&self) -> &'static str {
+        "example.documents"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        let Ok(folder) = std::env::var("FORGE_DOCS_DIR") else { return };
+        let indexed = (|| {
+            let embedder: Arc<dyn Embedder> = match std::env::var("OLLAMA_EMBED_MODEL") {
+                Ok(model) => Arc::new(OpenAiEmbeddings::ollama(model)),
+                Err(_) => Arc::new(WordEmbedder::default()),
+            };
+            // Rebuilt on each launch, which is fine for a folder of notes.
+            let index = Index::new(Database::open_in_memory()?, embedder, "documents")?;
+            let mut files = 0;
+            for entry in std::fs::read_dir(&folder)? {
+                let path = entry?.path();
+                // Anything that is not text is skipped.
+                if path.is_file() && futures::executor::block_on(index.add_file(&path)).is_ok() {
+                    files += 1;
+                }
+            }
+            anyhow::Ok((index, files))
+        })();
+        match indexed {
+            Ok((index, files)) => {
+                println!("Indexed {files} documents from {folder}");
+                registry.tool(index.tool());
+            }
+            Err(error) => eprintln!("Documents not indexed: {error:#}"),
+        }
+    }
+}
+
 /// Opens the history database: `FORGE_CHAT_DB` if set, otherwise the user's app data folder.
 fn open_history() -> anyhow::Result<ChatStore> {
     let path = match std::env::var_os("FORGE_CHAT_DB") {
@@ -107,6 +150,6 @@ fn open_history() -> anyhow::Result<ChatStore> {
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new("Forge Chat").plugin(Models).plugin(Clock).plugin(Bell).plugin(Mcp).chat_history(open_history()?).run(ChatShell::new);
+    Forge::new("Forge Chat").plugin(Models).plugin(Clock).plugin(Bell).plugin(Mcp).plugin(Documents).chat_history(open_history()?).run(ChatShell::new);
     Ok(())
 }

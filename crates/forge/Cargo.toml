@@ -10,6 +10,7 @@ forge-ai.workspace = true
 forge-data.workspace = true
 forge-mcp.workspace = true
 forge-net.workspace = true
+forge-retrieval.workspace = true
 futures.workspace = true
 anyhow.workspace = true
 serde_json = "1"

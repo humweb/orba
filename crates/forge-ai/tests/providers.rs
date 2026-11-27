@@ -59,14 +59,17 @@ fn serve(responses: Vec<Response>) -> (String, Receiver<String>) {
                 "HTTP/1.1 {}\r\ncontent-type: {}\r\nconnection: close\r\n\r\n",
                 response.status, response.content_type
             );
-            socket.write_all(head.as_bytes()).await.unwrap();
+            // A client that has seen enough, such as one about to retry
+            // after an error status, hangs up before the body is all sent.
+            // That must not stop the server from answering the next request.
+            let _ = socket.write_all(head.as_bytes()).await;
             // Split the body mid-stream so events arrive across several chunks.
             let (first, second) = response.body.as_bytes().split_at(response.body.len() / 2);
-            socket.write_all(first).await.unwrap();
-            socket.flush().await.unwrap();
+            let _ = socket.write_all(first).await;
+            let _ = socket.flush().await;
             tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-            socket.write_all(second).await.unwrap();
-            socket.shutdown().await.unwrap();
+            let _ = socket.write_all(second).await;
+            let _ = socket.shutdown().await;
         }
     });
     (url_rx.recv().unwrap(), request_rx)
@@ -903,4 +906,45 @@ fn a_batch_can_be_cancelled_and_failures_carry_the_providers_message() {
     assert!(requests.recv().unwrap().starts_with("POST /v1/messages/batches/msgbatch_1/cancel "));
     let error = futures::executor::block_on(claude.batch_status("msgbatch_404")).unwrap_err();
     assert_eq!(error.to_string(), "404 Not Found: no such batch");
+}
+
+#[test]
+fn openai_embeddings_are_requested_in_batches_and_returned_in_the_order_asked() {
+    use forge_ai::{Embedder as _, OpenAiEmbeddings};
+    // 70 texts make two requests. The first reply lists its vectors backwards.
+    let first: Vec<Value> = (0..64).rev().map(|index| json!({"index": index, "embedding": [index as f64, 0.5]})).collect();
+    let second: Vec<Value> = (0..6).map(|index| json!({"index": index, "embedding": [(64 + index) as f64, 0.5]})).collect();
+    let (url, requests) = serve(vec![json_reply(json!({"data": first})), json_reply(json!({"data": second}))]);
+    let embedder = OpenAiEmbeddings::new(format!("{url}/v1"), "text-embedding-test").api_key("sk");
+    assert_eq!(embedder.name(), "text-embedding-test");
+
+    let texts: Vec<String> = (0..70).map(|index| format!("text {index}")).collect();
+    let vectors = futures::executor::block_on(embedder.embed(texts)).unwrap();
+
+    assert_eq!(vectors.len(), 70);
+    for (index, vector) in vectors.iter().enumerate() {
+        assert_eq!(*vector, vec![index as f32, 0.5]);
+    }
+    let (head, body) = parse(&requests.recv().unwrap());
+    assert!(head.starts_with("post /v1/embeddings "), "{head}");
+    assert!(head.contains("authorization: bearer sk"));
+    assert_eq!(body["model"], "text-embedding-test");
+    assert_eq!(body["input"].as_array().unwrap().len(), 64);
+    assert_eq!(body["input"][0], "text 0");
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert_eq!(body["input"], json!(["text 64", "text 65", "text 66", "text 67", "text 68", "text 69"]));
+}
+
+#[test]
+fn openai_embeddings_report_a_short_or_failed_reply() {
+    use forge_ai::{Embedder as _, OpenAiEmbeddings};
+    let (url, _) = serve(vec![
+        json_reply(json!({"data": [{"index": 0, "embedding": [1.0]}]})),
+        failure("401 Unauthorized", "bad key"),
+    ]);
+    let embedder = OpenAiEmbeddings::new(format!("{url}/v1"), "m");
+    let short = futures::executor::block_on(embedder.embed(vec!["a".into(), "b".into()])).unwrap_err();
+    assert_eq!(short.to_string(), "asked for 2 embeddings and got 1");
+    let refused = futures::executor::block_on(embedder.embed(vec!["a".into()])).unwrap_err();
+    assert_eq!(refused.to_string(), "401 Unauthorized: bad key");
 }

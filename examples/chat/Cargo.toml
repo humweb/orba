@@ -7,4 +7,5 @@ publish = false
 [dependencies]
 forge.workspace = true
 anyhow.workspace = true
+futures.workspace = true
 tokio = { version = "1", features = ["process"] }

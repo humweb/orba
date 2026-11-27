@@ -14,6 +14,7 @@ forge-data = { path = "crates/forge-data" }
 forge-mcp = { path = "crates/forge-mcp" }
 forge-net = { path = "crates/forge-net" }
 forge-plugin = { path = "crates/forge-plugin" }
+forge-retrieval = { path = "crates/forge-retrieval" }
 forge-server = { path = "crates/forge-server" }
 gpui-kit = "0.11.0"
 anyhow = "1"
