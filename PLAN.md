@@ -53,6 +53,8 @@ Measured in an optimized build with `cargo test -p forge --release --test perf -
 | Log view: draw a frame | 50,000 held | 0.1 ms |
 | Vector search | 50,000 passages of 512 numbers | 20 ms |
 
+A shipping build (`cargo build --profile dist`, macOS on Apple silicon) of the `ops` and `studio` examples is about 25 MB each, with every Lucide icon and SQLite included, and takes about a minute and a half to compile from scratch.
+
 Rules the code follows to stay there:
 
 - Lists and tables draw only what is on screen.
