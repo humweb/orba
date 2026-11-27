@@ -31,6 +31,7 @@
 
 use std::cmp::Ordering;
 
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::table::{Column, ColumnSort, DataTable, TableDelegate, TableEvent, TableState};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -125,11 +126,14 @@ pub struct GridColumn {
     pub fixed: bool,
     /// Whether clicking the heading sorts by this column. True unless turned off.
     pub sortable: bool,
+    /// Whether its cells can be edited when the grid is editable. True
+    /// unless turned off.
+    pub editable: bool,
 }
 
 impl GridColumn {
     pub fn new(key: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true }
+        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, editable: true }
     }
 
     pub fn width(mut self, pixels: f32) -> Self {
@@ -147,6 +151,13 @@ impl GridColumn {
         self.sortable = false;
         self
     }
+
+    /// Keeps the column's cells from being edited, as for an id or a
+    /// value worked out from others.
+    pub fn read_only(mut self) -> Self {
+        self.editable = false;
+        self
+    }
 }
 
 /// What the user did in a grid. Rows are numbered as they were given to
@@ -157,6 +168,44 @@ pub enum GridEvent {
     RowSelected(usize),
     /// A row was double-clicked.
     RowActivated(usize),
+    /// The user changed a cell and confirmed it. The grid has not changed
+    /// its data: save the change, then call [`DataGrid::set_cell`], or do
+    /// nothing to leave the cell as it was.
+    CellEdited(CellEdit),
+}
+
+/// A change the user made to one cell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CellEdit {
+    /// The row, numbered as it was given.
+    pub row: usize,
+    /// The column's position now, after any reordering by the user.
+    pub column: usize,
+    /// The column's [`GridColumn::key`], which does not move.
+    pub column_key: SharedString,
+    /// What the user typed, exactly.
+    pub text: String,
+}
+
+impl CellEdit {
+    /// What was typed, as the kind of value the cell held before: a number
+    /// where there was a number, true or false where there was one of
+    /// those. Nothing typed into a cell that did not hold text is no value.
+    pub fn value(&self, before: &Cell) -> Cell {
+        let text = self.text.trim();
+        match before {
+            Cell::Text(_) => Cell::Text(self.text.clone().into()),
+            _ if text.is_empty() || text.eq_ignore_ascii_case("null") => Cell::Null,
+            Cell::Bool(_) if text.eq_ignore_ascii_case("true") || text == "1" => Cell::Bool(true),
+            Cell::Bool(_) if text.eq_ignore_ascii_case("false") || text == "0" => Cell::Bool(false),
+            Cell::Int(_) | Cell::Float(_) | Cell::Null => match (text.parse::<i64>(), text.parse::<f64>()) {
+                (Ok(whole), _) => Cell::Int(whole),
+                (_, Ok(float)) if float.is_finite() => Cell::Float(float),
+                _ => Cell::Text(self.text.clone().into()),
+            },
+            _ => Cell::Text(self.text.clone().into()),
+        }
+    }
 }
 
 /// How a grid is sorted.
@@ -181,6 +230,20 @@ pub struct Rows {
     /// search needs it. Searching then reads text instead of building it.
     haystacks: Vec<String>,
     loading: bool,
+    /// Whether cells can be edited by double-clicking them.
+    editable: bool,
+    /// The cell being edited, if one is.
+    editing: Option<Editing>,
+    /// Edits the user has confirmed, waiting for the grid to announce them.
+    confirmed: Vec<CellEdit>,
+}
+
+struct Editing {
+    /// The row, numbered as it was given.
+    row: usize,
+    column: usize,
+    input: Entity<InputState>,
+    _subscription: Subscription,
 }
 
 /// Keeps one cell's text from running into the next in a row's search text.
@@ -221,8 +284,44 @@ impl SortKey {
 }
 
 impl Rows {
+    /// Puts a text field in a cell, holding what the cell holds now.
+    fn begin_edit(table: &mut TableState<Self>, row: usize, column: usize, window: &mut Window, cx: &mut Context<TableState<Self>>) {
+        let current = match table.delegate().rows.get(row).and_then(|cells| cells.get(column)) {
+            // Nothing is edited as nothing, not as the word shown for it.
+            Some(Cell::Null) | None => String::new(),
+            Some(cell) => cell.text().to_string(),
+        };
+        let input = cx.new(|cx| InputState::new(window, cx));
+        input.update(cx, |input, cx| {
+            input.set_value(current, window, cx);
+            input.focus(window, cx);
+        });
+        let subscription = cx.subscribe(&input, |table, _, event: &InputEvent, cx| {
+            // Enter confirms, and so does clicking or tabbing away.
+            if matches!(event, InputEvent::PressEnter { .. } | InputEvent::Blur) {
+                Rows::confirm(table, cx);
+            }
+        });
+        table.delegate_mut().editing = Some(Editing { row, column, input, _subscription: subscription });
+        cx.notify();
+    }
+
+    /// Ends the edit under way, if there is one, keeping what was typed
+    /// for the grid to announce. Safe to call when nothing is being edited,
+    /// which matters because Enter also takes the focus away.
+    fn confirm(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
+        let data = table.delegate_mut();
+        let Some(editing) = data.editing.take() else { return };
+        let text = editing.input.read(cx).value().to_string();
+        let column_key = data.columns.get(editing.column).map(|column| column.key.clone()).unwrap_or_default();
+        data.confirmed.push(CellEdit { row: editing.row, column: editing.column, column_key, text });
+        cx.notify();
+    }
+
     /// Forgets everything worked out from the rows, because they changed.
     fn rows_changed(&mut self) {
+        // A cell being edited may no longer be where it was.
+        self.editing = None;
         self.haystacks.clear();
         self.arrange();
     }
@@ -368,6 +467,7 @@ impl TableDelegate for Rows {
         if from >= self.columns.len() || to >= self.columns.len() {
             return;
         }
+        self.editing = None;
         let column = self.columns.remove(from);
         self.columns.insert(to, column);
         let numeric = self.numeric.remove(from);
@@ -397,8 +497,44 @@ impl TableDelegate for Rows {
     }
 
     fn render_td(&mut self, row: usize, column: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
+        let original = self.order.get(row).copied();
+        if let (Some(editing), Some(original)) = (&self.editing, original)
+            && editing.row == original
+            && editing.column == column
+        {
+            return div()
+                .id("forge-grid-editor")
+                .w_full()
+                // Escape gives up the edit. The text field turns the key into
+                // its own action, which is caught here before it or the table
+                // can act on it.
+                .capture_action(cx.listener(|table, _: &gpui_kit::base::input::Escape, _, cx| {
+                    table.delegate_mut().editing = None;
+                    cx.stop_propagation();
+                    cx.notify();
+                }))
+                .child(Input::new(&editing.input).id("forge-grid-edit").xsmall())
+                .into_any_element();
+        }
         let cell = self.cell(row, column).cloned().unwrap_or(Cell::Null);
-        div().truncate().when(cell == Cell::Null, |this| this.text_color(cx.theme().muted_foreground.opacity(0.6))).child(cell.text())
+        let text = div().truncate().when(cell == Cell::Null, |this| this.text_color(cx.theme().muted_foreground.opacity(0.6))).child(cell.text());
+        let can_edit = self.editable && self.columns.get(column).is_some_and(|column| column.editable);
+        let Some(original) = original.filter(|_| can_edit) else { return text.into_any_element() };
+        div()
+            .id(("forge-grid-cell", original * 4096 + column))
+            .test_support()
+            .aria_label(cell.text())
+            .w_full()
+            // The first click chooses the row as usual; the second starts
+            // the edit. Either one confirms an edit under way elsewhere.
+            .on_click(cx.listener(move |table, event: &ClickEvent, window, cx| {
+                Rows::confirm(table, cx);
+                if event.click_count() == 2 {
+                    Rows::begin_edit(table, original, column, window, cx);
+                }
+            }))
+            .child(text)
+            .into_any_element()
     }
 
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
@@ -483,10 +619,36 @@ impl EventEmitter<GridEvent> for DataGrid {}
 
 impl DataGrid {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let rows = Rows { columns: Vec::new(), numeric: Vec::new(), rows: Vec::new(), order: Vec::new(), sort: None, filter: String::new(), haystacks: Vec::new(), loading: false };
+        let rows = Rows { columns: Vec::new(), numeric: Vec::new(), rows: Vec::new(), order: Vec::new(), sort: None, filter: String::new(), haystacks: Vec::new(), loading: false, editable: false, editing: None, confirmed: Vec::new() };
         let table = cx.new(|cx| TableState::new(rows, window, cx));
+        // Confirmed edits are left by the table for the grid to announce.
+        cx.observe(&table, |_, table, cx| {
+            let confirmed = table.update(cx, |table, _| std::mem::take(&mut table.delegate_mut().confirmed));
+            for edit in confirmed {
+                // Typing nothing new is not an edit.
+                let unchanged = table.read(cx).delegate().rows.get(edit.row).and_then(|cells| cells.get(edit.column)).is_some_and(|cell| match cell {
+                    Cell::Null => edit.text.is_empty(),
+                    cell => cell.text().as_ref() == edit.text,
+                });
+                if !unchanged {
+                    cx.emit(GridEvent::CellEdited(edit));
+                }
+            }
+        })
+        .detach();
         let subscription = cx.subscribe(&table, |_, table, event: &TableEvent, cx| {
             let original = |view_row: usize, cx: &App| table.read(cx).delegate().order.get(view_row).copied();
+            // Choosing another row, even by a read-only cell, also confirms
+            // an edit under way.
+            // The row being edited is excluded: the double-click that starts
+            // an edit chooses that row too.
+            if let TableEvent::SelectRow(row) = event {
+                let chosen = original(*row, cx);
+                let editing = table.read(cx).delegate().editing.as_ref().map(|editing| editing.row);
+                if editing.is_some() && editing != chosen {
+                    table.update(cx, |table, cx| Rows::confirm(table, cx));
+                }
+            }
             match event {
                 TableEvent::SelectRow(row) => {
                     if let Some(row) = original(*row, cx) {
@@ -546,6 +708,56 @@ impl DataGrid {
             data.loading = false;
             data.rows_changed();
             table.clear_selection(cx);
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Lets cells be edited: a double-click puts a text field in the cell,
+    /// Enter or clicking away confirms, Escape gives up. Each confirmed
+    /// change arrives as [`GridEvent::CellEdited`]. Columns marked
+    /// [`read_only`](GridColumn::read_only) stay as they are.
+    pub fn set_editable(&mut self, editable: bool, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            data.editable = editable;
+            data.editing = None;
+            cx.notify();
+        });
+    }
+
+    /// Starts editing a cell, as a double-click on it does. The row is
+    /// numbered as it was given. Does nothing if the cell cannot be edited
+    /// or is hidden by the search.
+    pub fn edit_cell(&mut self, row: usize, column: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate();
+            let allowed = data.editable && data.columns.get(column).is_some_and(|column| column.editable) && data.order.contains(&row);
+            if allowed {
+                Rows::begin_edit(table, row, column, window, cx);
+            }
+        });
+    }
+
+    /// Whether a cell is being edited.
+    pub fn is_editing(&self, cx: &App) -> bool {
+        self.table.read(cx).delegate().editing.is_some()
+    }
+
+    /// Changes one cell, typically after saving a [`CellEdit`]. The row is
+    /// numbered as it was given. The sort, the search and the selection
+    /// are kept; the row moves if its new value sorts elsewhere.
+    pub fn set_cell(&mut self, row: usize, column: usize, value: Cell, cx: &mut Context<Self>) {
+        let selected = self.selected(cx);
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            let Some(cell) = data.rows.get_mut(row).and_then(|cells| cells.get_mut(column)) else { return };
+            *cell = value;
+            data.rows_changed();
+            match selected.and_then(|row| table.delegate().order.iter().position(|&shown| shown == row)) {
+                Some(view_row) => table.set_selected_row(view_row, cx),
+                None => table.clear_selection(cx),
+            }
             cx.notify();
         });
         cx.notify();
