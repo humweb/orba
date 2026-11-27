@@ -2976,6 +2976,7 @@ name = "forge"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "forge-acp",
  "forge-ai",
  "forge-data",
  "forge-db",
@@ -2989,6 +2990,17 @@ dependencies = [
  "jiff",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "forge-acp"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge-ai",
+ "futures",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

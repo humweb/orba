@@ -123,6 +123,10 @@ impl Agent {
 
     /// Continues `messages` until the model gives a final reply.
     pub fn run(&self, messages: Vec<ChatMessage>) -> AgentStream {
+        // A model that is itself an agent runs the turn with its own tools.
+        if let Some(stream) = self.model.run(crate::Turn { messages: messages.clone(), approver: self.approver.clone() }) {
+            return stream;
+        }
         let (tx, rx) = mpsc::unbounded();
         let agent = self.clone();
         runtime().spawn(async move {

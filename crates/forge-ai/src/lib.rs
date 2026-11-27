@@ -339,6 +339,25 @@ pub trait ChatModel: Send + Sync + 'static {
     fn name(&self) -> String;
 
     fn stream(&self, request: Request) -> EventStream;
+
+    /// For a model that is a whole agent, such as a coding agent running
+    /// as its own program: runs a turn itself, with its own tools, and
+    /// reports what it does. [`Agent`] hands such a model the turn instead
+    /// of looping over it. Ordinary models return `None`, which is the default.
+    fn run(&self, turn: Turn) -> Option<AgentStream> {
+        let _ = turn;
+        None
+    }
+}
+
+/// A turn handed to a model that runs turns itself. See [`ChatModel::run`].
+#[derive(Clone)]
+pub struct Turn {
+    /// The conversation so far, ending with the user's new message.
+    pub messages: Vec<ChatMessage>,
+    /// Who to ask before the agent does something that needs permission.
+    /// With nobody to ask, such things are declined.
+    pub approver: Option<std::sync::Arc<dyn Approver>>,
 }
 
 #[cfg(test)]

@@ -14,8 +14,9 @@ This file records what is built, what is left, and the known limits of what is b
 | Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `forge::theme`, `forge::icons` | Light, dark and follow-system; custom themes; every Lucide icon; custom icon sets |
 | Notifications | `forge::notify` | Toasts and operating-system notifications |
-| Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins |
+| Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, a Forge server |
 | Models | `forge-ai` | Claude, OpenAI-compatible servers, Ollama, a Forge server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
+| Coding agents | `forge-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
 | Tools | `forge-mcp`, `forge-plugin` | MCP servers; JavaScript plugins with approval and their own tools |
 | Local data | `forge-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
 | Databases | `forge-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
@@ -119,7 +120,20 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Sync is pull-based. The server does not push changes.
 - Deletion markers are only dropped when an app or server calls `forget_deletions`; nothing does it on a schedule. A copy that syncs after a marker is dropped keeps the deleted document.
 
+### Coding agents (Agent Client Protocol)
+
+- Not yet run against Claude Code, Codex or Gemini CLI. The client is tested against a stand-in agent that speaks the protocol, and its greeting and session opening were checked against the real OpenCode, with no message sent. `cargo test -p forge-acp --test live -- --ignored claude_code --nocapture` sends two short messages to the real thing.
+- Speaks version 1 of the protocol. The newer version 2, which Claude Code's adapter offers as a preview, is not spoken.
+- The agent reads, writes and runs things itself in its working folder. The app does not offer it the editor-style services Zed does (reading unsaved files, running its commands in a terminal the user can see), and does not show a file change for review before it is made: only the agent's own request for permission, answered with Allow or Decline. "Always allow" is never chosen for the user.
+- The agent's model, mode and slash commands cannot be chosen from the app, and the app's own tools and MCP servers are not passed to it.
+- How much of its context or allowance the agent has used is not shown. Usage totals in the chat stay at zero for an agent.
+- A conversation continues in the agent's memory only while the app runs. Reopened later, or after the agent's program restarts, the earlier messages are sent again as text; the agent's own saved session is not resumed.
+- A file attached in the chat reaches the agent only if it is an image and the agent takes images.
+- The Claude Code and Codex adapters are fetched and started with `npx`, so they need Node.js and, the first time, a network connection. On Windows the program is started directly rather than through a shell, which is untested.
+
 ### Models and agents
+
+- xAI, Gemini, Mistral, DeepSeek, Groq and OpenRouter are offered through their OpenAI-style addresses, with no default model name and no request made to any of them yet.
 
 - No provider has been exercised against its live API: prompt caching savings, thinking summaries, structured output, batch and attachments are built to documented request shapes.
 - Compaction of long Claude conversations is opt-in and tested only against a canned response.

@@ -2,8 +2,11 @@
 //! where its key is kept. Nothing here needs a server.
 //!
 //! Providers are descriptions, not a fixed list. Forge comes with
-//! Anthropic, OpenAI, Ollama, a Forge server and an offline stand-in, and a
-//! plugin adds more with [`Registry::provider`](crate::Registry::provider).
+//! Anthropic, OpenAI and other hosted services, Ollama, a Forge server,
+//! an offline stand-in, and coding agents that run as their own program
+//! (Claude Code, Codex, Gemini CLI, OpenCode, or any other that speaks
+//! the Agent Client Protocol). A plugin adds more with
+//! [`Registry::provider`](crate::Registry::provider).
 //! Any service that speaks the OpenAI protocol takes one line:
 //!
 //! ```
@@ -20,6 +23,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
+use forge_acp::AcpAgent;
 use forge_ai::{Anthropic, ChatModel, MockModel, OpenAiCompatible, RemoteModel};
 use forge_data::{SecretStore, Settings};
 use gpui_kit::{App, Global};
@@ -83,6 +87,12 @@ pub struct ProviderSpec {
     pub model_hint: String,
     /// Shown under the address field.
     pub address_hint: String,
+    /// What the model field is called. `Model name` unless set.
+    pub model_label: String,
+    /// What the address field is called. `Address` unless set.
+    pub address_label: String,
+    /// Whether there is a model to name at all. False hides the field.
+    pub uses_model: bool,
     build: Build,
 }
 
@@ -104,6 +114,9 @@ impl ProviderSpec {
             address_required: false,
             model_hint: String::new(),
             address_hint: "Leave empty unless you use a gateway.".into(),
+            model_label: "Model name".into(),
+            address_label: "Address".into(),
+            uses_model: true,
             build: Arc::new(build),
         }
     }
@@ -166,7 +179,80 @@ impl ProviderSpec {
 
     /// Whether the provider has nothing to configure at all.
     pub fn needs_nothing(&self) -> bool {
-        self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty()
+        self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty() && self.uses_model
+    }
+
+    /// A coding agent that runs as its own program on this computer and
+    /// speaks the Agent Client Protocol. It brings its own tools, model
+    /// and sign-in; the only thing to choose is the folder it works in.
+    pub fn agent(id: impl Into<String>, agent: AcpAgent) -> Self {
+        use forge_ai::ChatModel as _;
+        let label = agent.name();
+        let mut spec = Self::new(id, label.clone(), move |input| {
+            Ok(Arc::new(match input.address {
+                Some(folder) => agent.clone().cwd(folder),
+                None => agent.clone(),
+            }))
+        })
+        .model_optional()
+        .address_hint(format!("The folder {label} reads, changes and runs things in. Leave empty for your home folder."));
+        spec.address_label = "Working folder".into();
+        spec.uses_model = false;
+        spec
+    }
+
+    /// Claude Code, as installed and signed in on this computer.
+    pub fn claude_code() -> Self {
+        Self::agent("claude-code", AcpAgent::claude_code())
+    }
+
+    /// OpenAI's Codex agent, as signed in on this computer.
+    pub fn codex() -> Self {
+        Self::agent("codex", AcpAgent::codex())
+    }
+
+    /// Google's Gemini CLI, as installed and signed in on this computer.
+    pub fn gemini_cli() -> Self {
+        Self::agent("gemini-cli", AcpAgent::gemini())
+    }
+
+    /// OpenCode, as installed on this computer.
+    pub fn opencode() -> Self {
+        Self::agent("opencode", AcpAgent::opencode())
+    }
+
+    /// Any other agent that speaks the Agent Client Protocol, started by
+    /// a command the user gives.
+    pub fn other_agent() -> Self {
+        let mut spec = Self::new("acp", "Other agent", |input| {
+            let agent = AcpAgent::command_line("Agent", input.model);
+            Ok(Arc::new(match input.address {
+                Some(folder) => agent.cwd(folder),
+                None => agent,
+            }))
+        })
+        .model_hint("The command that starts the agent speaking the Agent Client Protocol, such as `opencode acp`.")
+        .address_hint("The folder the agent works in. Leave empty for your home folder.");
+        spec.model_label = "Command".into();
+        spec.address_label = "Working folder".into();
+        spec
+    }
+
+    /// Hosted services that speak the OpenAI protocol, each with the
+    /// user's own key: xAI (Grok), Google Gemini, Mistral, DeepSeek, Groq
+    /// and OpenRouter.
+    pub fn hosted() -> Vec<Self> {
+        [
+            ("xai", "xAI (Grok)", "https://api.x.ai/v1"),
+            ("gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+            ("mistral", "Mistral", "https://api.mistral.ai/v1"),
+            ("deepseek", "DeepSeek", "https://api.deepseek.com/v1"),
+            ("groq", "Groq", "https://api.groq.com/openai/v1"),
+            ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"),
+        ]
+        .into_iter()
+        .map(|(id, label, address)| Self::openai_compatible(id, label, address))
+        .collect()
     }
 
     /// Claude, straight from Anthropic's API with the user's own key.
@@ -225,7 +311,10 @@ impl ProviderSpec {
 
     /// The providers every Forge app offers.
     pub fn built_in() -> Vec<Self> {
-        vec![Self::anthropic(), Self::openai(), Self::ollama(), Self::forge_server(), Self::offline()]
+        let mut all = vec![Self::anthropic(), Self::openai()];
+        all.extend(Self::hosted());
+        all.extend([Self::ollama(), Self::claude_code(), Self::codex(), Self::gemini_cli(), Self::opencode(), Self::other_agent(), Self::forge_server(), Self::offline()]);
+        all
     }
 }
 

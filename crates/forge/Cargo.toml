@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 gpui-kit.workspace = true
+forge-acp.workspace = true
 forge-ai.workspace = true
 forge-data.workspace = true
 forge-db.workspace = true

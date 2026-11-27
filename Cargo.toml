@@ -9,6 +9,7 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 forge = { path = "crates/forge" }
+forge-acp = { path = "crates/forge-acp" }
 forge-ai = { path = "crates/forge-ai" }
 forge-data = { path = "crates/forge-data" }
 forge-db = { path = "crates/forge-db" }

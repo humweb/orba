@@ -17,6 +17,7 @@ pub mod theme;
 pub mod ui;
 mod plugin;
 
+pub use forge_acp as acp;
 pub use forge_ai as ai;
 pub use forge_data as data;
 pub use forge_db as db;

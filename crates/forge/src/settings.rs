@@ -169,10 +169,13 @@ impl Render for SettingsPage {
             if spec.needs_nothing() {
                 model = model.child(div().text_sm().text_color(muted).child("Nothing to set up. Nothing leaves this computer."));
             } else {
+                if spec.uses_model {
+                    model = model
+                        .child(labelled(spec.model_label.clone(), Input::new(&self.model).id("forge-settings-model")))
+                        .child(div().text_xs().text_color(muted).child(spec.model_hint.clone()));
+                }
                 model = model
-                    .child(labelled("Model name", Input::new(&self.model).id("forge-settings-model")))
-                    .child(div().text_xs().text_color(muted).child(spec.model_hint.clone()))
-                    .child(labelled("Address", Input::new(&self.address).id("forge-settings-address")))
+                    .child(labelled(spec.address_label.clone(), Input::new(&self.address).id("forge-settings-address")))
                     .child(div().text_xs().text_color(muted).child(spec.address_hint.clone()));
             }
             if let Some(called) = &spec.credential {
