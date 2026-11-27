@@ -1,5 +1,6 @@
 use forge::ai::{Anthropic, MockModel, OpenAiCompatible};
 use forge::chat::ChatShell;
+use forge::data::{ChatStore, Database, app_data_dir};
 use forge::{Forge, Plugin, Registry};
 
 /// Contributes the chat model, chosen from the environment:
@@ -23,6 +24,16 @@ impl Plugin for Models {
     }
 }
 
-fn main() {
-    Forge::new("Forge Chat").plugin(Models).run(ChatShell::new);
+/// Opens the history database: `FORGE_CHAT_DB` if set, otherwise the user's app data folder.
+fn open_history() -> anyhow::Result<ChatStore> {
+    let path = match std::env::var_os("FORGE_CHAT_DB") {
+        Some(path) => path.into(),
+        None => app_data_dir("forge-chat")?.join("chat.db"),
+    };
+    ChatStore::new(Database::open(path)?)
+}
+
+fn main() -> anyhow::Result<()> {
+    Forge::new("Forge Chat").plugin(Models).chat_history(open_history()?).run(ChatShell::new);
+    Ok(())
 }

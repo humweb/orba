@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 forge.workspace = true
+anyhow.workspace = true

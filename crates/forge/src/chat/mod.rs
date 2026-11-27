@@ -3,4 +3,4 @@
 mod shell;
 
 pub use forge_ai::{ChatMessage, ChatModel, ChatStream, MockModel, Role};
-pub use shell::ChatShell;
+pub use shell::{ChatHistory, ChatShell};

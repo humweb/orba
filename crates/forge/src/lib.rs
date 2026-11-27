@@ -9,6 +9,7 @@ pub mod ui;
 mod plugin;
 
 pub use forge_ai as ai;
+pub use forge_data as data;
 pub use gpui_kit as kit;
 pub use plugin::{Command, Plugin, Registry};
 
@@ -18,16 +19,24 @@ use gpui_kit::{AppContext, Context, Render, SharedString, TitlebarOptions, Windo
 pub struct Forge {
     title: SharedString,
     plugins: Vec<Box<dyn Plugin>>,
+    chat_history: Option<forge_data::ChatStore>,
 }
 
 impl Forge {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new() }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
     pub fn plugin(mut self, plugin: impl Plugin) -> Self {
         self.plugins.push(Box::new(plugin));
+        self
+    }
+
+    /// Saves conversations to `store`. Chat shells created with
+    /// [`chat::ChatShell::new`] reload the most recent one on launch.
+    pub fn chat_history(mut self, store: forge_data::ChatStore) -> Self {
+        self.chat_history = Some(store);
         self
     }
 
@@ -37,7 +46,7 @@ impl Forge {
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins } = self;
+        let Self { title, plugins, chat_history } = self;
         gpui_kit::application()
             .with_assets(gpui_kit::assets::Assets)
             .run(move |cx| {
@@ -49,6 +58,9 @@ impl Forge {
                     plugin.register(&mut registry);
                 }
                 cx.set_global(registry);
+                if let Some(store) = chat_history {
+                    cx.set_global(chat::ChatHistory(store));
+                }
                 for plugin in &plugins {
                     plugin.activate(cx);
                 }
