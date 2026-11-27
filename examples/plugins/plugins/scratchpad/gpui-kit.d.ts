@@ -28178,7 +28178,6 @@ declare module "forge" {
   import { NativeElement, HostValue } from "gpui-kit";
 
   export function app_name(...args: HostValue[]): HostValue;
-  export function count(...args: HostValue[]): HostValue;
   export function log(...args: HostValue[]): HostValue;
 }
 

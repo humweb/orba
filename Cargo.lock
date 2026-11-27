@@ -2784,6 +2784,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-plugin"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "gpui-kit",
+ "gpui-shell",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7295,6 +7306,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "plugins"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge",
+ "forge-plugin",
+]
+
+[[package]]
 name = "png"
 version = "0.17.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9081,15 +9101,6 @@ dependencies = [
  "digest 0.11.3",
  "keccak",
  "sponge-cursor",
-]
-
-[[package]]
-name = "shell_trial"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "forge",
- "gpui-shell",
 ]
 
 [[package]]

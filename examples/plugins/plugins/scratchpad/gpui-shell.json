@@ -1,0 +1,9 @@
+{
+  "id": "com.example.scratchpad",
+  "name": "Scratchpad",
+  "version": "1.0.0",
+  "entry": "main.js",
+  "capabilities": {
+    "storage": true
+  }
+}
