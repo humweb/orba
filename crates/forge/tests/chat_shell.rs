@@ -9,10 +9,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use forge::Registry;
-use forge::ai::{ChatModel, EventStream, MockModel, NoArgs, Part, Request, Role, Tool, Usage};
+use forge::ai::{Attachment, ChatModel, EventStream, MockModel, NoArgs, Part, Request, Role, Tool, Usage};
 use forge::chat::{ChatHistory, ChatShell};
 use forge::data::{ChatStore, Database};
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, Point, TestAppContext, Window,
     WindowBounds, WindowOptions, px, size,
@@ -126,7 +126,11 @@ impl Fixture {
 
     fn wait_for_reply(&self, cx: &mut TestAppContext) {
         let shell = self.shell.clone();
-        self.wait_for(cx, "the reply to finish", move |_, cx| !shell.read(cx).is_streaming());
+        // History is written in the background, so wait for that too.
+        self.wait_for(cx, "the reply to finish and be saved", move |_, cx| {
+            let shell = shell.read(cx);
+            !shell.is_streaming() && !shell.is_saving()
+        });
     }
 
     /// Waits for a tool card to ask for approval, returning its Allow button's id.
@@ -367,4 +371,206 @@ fn each_chat_names_itself_to_the_model_and_totals_its_usage(cx: &mut TestAppCont
     let sent = fixture.chats_sent.lock().unwrap();
     assert_eq!(sent.len(), 4);
     assert!(sent[2].is_some() && sent[2] != Some(first_chat));
+}
+
+/// Sends a prompt and declines the bell, the quickest way to a finished reply.
+fn exchange(fixture: &Fixture, cx: &mut TestAppContext, prompt: &str) {
+    fixture.send(cx, prompt);
+    let approve = fixture.wait_for_approval_prompt(cx);
+    fixture.in_window(cx, |window, cx| window.click(decline_id(&approve), cx));
+    fixture.wait_for_reply(cx);
+}
+
+fn count(fixture: &Fixture, cx: &mut TestAppContext, id: impl Into<gpui_kit::ElementId>) -> usize {
+    let id = id.into();
+    fixture.in_window(cx, |window, _| window.find_all(id).len())
+}
+
+#[gpui_kit::test]
+fn attached_files_go_out_with_the_message_and_come_back_with_the_history(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let notes = Attachment::from_bytes("text/plain", b"buy milk").named("notes.txt");
+    let report = Attachment::from_bytes("application/pdf", b"%PDF-1.7").named("report.pdf");
+    fixture.shell.update(cx, |shell, cx| {
+        shell.attach(notes.clone(), cx);
+        shell.attach(report.clone(), cx);
+        shell.attach(Attachment::from_bytes("text/plain", b"oops").named("wrong.txt"), cx);
+    });
+
+    // Each waiting file is listed with a way to take it back.
+    assert_eq!(count(&fixture, cx, ("forge-chat-attachment", 2u64)), 1);
+    fixture.in_window(cx, |window, cx| {
+        assert_eq!(window.find(("forge-chat-attachment", 2u64)).label(), Some("wrong.txt"));
+        window.click(("forge-chat-attachment-remove", 2u64), cx);
+    });
+    assert_eq!(count(&fixture, cx, ("forge-chat-attachment", 2u64)), 0);
+    fixture.shell.read_with(cx, |shell, _| assert_eq!(shell.pending_files(), [notes.clone(), report.clone()]));
+
+    fixture.send(cx, "What is in these?");
+    fixture.wait_for_reply(cx);
+
+    // The model was given both files, ahead of the question.
+    fixture.shell.read_with(cx, |shell, _| {
+        assert!(shell.pending_files().is_empty());
+        let sent = &shell.messages()[0];
+        assert_eq!(sent.parts, vec![Part::File(notes.clone()), Part::File(report.clone()), Part::Text("What is in these?".into())]);
+        let reply = shell.messages()[1].text();
+        assert!(reply.contains("You attached: notes.txt (text/plain, 8 bytes), report.pdf (application/pdf, 8 bytes)."), "{reply}");
+    });
+    assert_eq!(count(&fixture, cx, "forge-chat-attachment"), 0);
+
+    // Reopening the app shows the files again and still sends them.
+    let reopened = open_with(cx, fixture.store.clone());
+    reopened.shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.messages()[0].files().cloned().collect::<Vec<_>>(), [notes.clone(), report.clone()]);
+    });
+    reopened.in_window(cx, |window, _| {
+        let shown: Vec<String> = window.find_all_by_role(gpui_kit::Role::Image).iter().filter_map(|file| file.label().map(str::to_owned)).collect();
+        assert_eq!(shown, ["notes.txt", "report.pdf"]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_message_can_be_only_a_file(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    // A 1x1 PNG, which the history shows as a picture.
+    let pixel = [
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0,
+        0x1f, 0x15, 0xc4, 0x89, 0, 0, 0, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0, 0x1f, 0, 5, 0, 1,
+        0xff, 0x89, 0x99, 0x3d, 0x1d, 0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+    ];
+    let photo = Attachment::from_bytes("image/png", &pixel).named("photo.png");
+    fixture.shell.update(cx, |shell, cx| shell.attach(photo.clone(), cx));
+
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-send", cx));
+    fixture.wait_for_reply(cx);
+
+    fixture.shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.messages()[0].files().count(), 1);
+        assert!(shell.messages()[1].text().contains("photo.png (image/png"));
+    });
+    // With no words to go by, the chat is named after the file.
+    assert_eq!(fixture.store.conversations().unwrap()[0].title, "photo.png");
+}
+
+#[gpui_kit::test]
+fn a_file_a_model_cannot_read_is_refused_with_a_reason(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let dir = std::env::temp_dir().join(format!("forge-shell-attach-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (binary, text) = (dir.join("archive.zip"), dir.join("readme.md"));
+    std::fs::write(&binary, [0x50, 0x4b, 0xff, 0xfe]).unwrap();
+    std::fs::write(&text, "# Hello").unwrap();
+
+    fixture.shell.update(cx, |shell, cx| shell.attach_paths(vec![binary, text], cx));
+    let shell = fixture.shell.clone();
+    fixture.wait_for(cx, "the readable file to be attached", move |_, cx| shell.read(cx).pending_files().len() == 1);
+
+    fixture.shell.read_with(cx, |shell, _| assert_eq!(shell.pending_files()[0].name.as_deref(), Some("readme.md")));
+    fixture.in_window(cx, |window, _| {
+        let error = window.find("forge-chat-attach-error").label().unwrap_or_default().to_owned();
+        assert!(error.contains("archive.zip is not an image, a PDF or a text file"), "{error}");
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[gpui_kit::test]
+fn the_models_thinking_is_folded_away_until_opened(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    exchange(&fixture, cx, "hello");
+
+    let thinking = fixture.in_window(cx, |window, _| window.find_all_by_label("Thinking").len());
+    assert!(thinking >= 1, "each model call should show that it thought");
+    assert_eq!(count(&fixture, cx, ("forge-chat-thinking-text", 1u64)), 0);
+
+    // The first reply's thinking sits right after the user's message.
+    fixture.in_window(cx, |window, cx| window.click(("forge-chat-thinking", 1u64), cx));
+    assert_eq!(count(&fixture, cx, ("forge-chat-thinking-text", 1u64)), 1);
+    fixture.in_window(cx, |window, cx| window.click(("forge-chat-thinking", 1u64), cx));
+    assert_eq!(count(&fixture, cx, ("forge-chat-thinking-text", 1u64)), 0);
+
+    // Thinking is shown, not kept: it is no part of what the model is sent next.
+    fixture.shell.read_with(cx, |shell, _| {
+        assert!(shell.messages().iter().all(|message| !message.text().contains("Working out how to reply")));
+    });
+}
+
+#[gpui_kit::test]
+fn a_chats_usage_is_shown_and_remembered(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    assert_eq!(count(&fixture, cx, "forge-chat-usage"), 0);
+
+    exchange(&fixture, cx, "hello");
+
+    let used = fixture.shell.read_with(cx, |shell, _| shell.usage());
+    assert!(used.input_tokens > 0 && used.output_tokens > 0);
+    let label = fixture.in_window(cx, |window, _| window.find("forge-chat-usage").label().unwrap_or_default().to_owned());
+    assert_eq!(label, format!("{} tokens in \u{b7} {} out", used.input_tokens, used.output_tokens));
+
+    // Reopening the app picks the total up where it left off.
+    let reopened = open_with(cx, fixture.store.clone());
+    assert_eq!(reopened.shell.read_with(cx, |shell, _| shell.usage()), used);
+    exchange(&reopened, cx, "again");
+    let more = reopened.shell.read_with(cx, |shell, _| shell.usage());
+    assert!(more.output_tokens > used.output_tokens);
+    let id = reopened.shell.read_with(cx, |shell, _| shell.conversation_id()).unwrap();
+    assert_eq!(reopened.store.usage(id).unwrap().output, more.output_tokens);
+}
+
+#[gpui_kit::test]
+fn the_open_chat_can_be_renamed_from_the_sidebar(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    exchange(&fixture, cx, "first topic");
+    let id = fixture.shell.read_with(cx, |shell, _| shell.conversation_id()).unwrap();
+
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-rename", cx));
+    assert_eq!(count(&fixture, cx, "forge-chat-rename-input"), 1);
+    fixture.in_window(cx, |window, cx| {
+        // The field starts with the current title, selected by a click.
+        window.click("forge-chat-rename-input", cx);
+        window.press("cmd-a", cx);
+        window.input("Trip to Lisbon", cx);
+        window.press("enter", cx);
+    });
+
+    assert_eq!(count(&fixture, cx, "forge-chat-rename-input"), 0);
+    assert_eq!(fixture.store.conversations().unwrap()[0].title, "Trip to Lisbon");
+    fixture.in_window(cx, |window, _| {
+        assert_eq!(window.find(("forge-chat-conversation", id as u64)).label(), Some("Trip to Lisbon"));
+    });
+    // Renaming changes nothing about the conversation itself.
+    fixture.shell.read_with(cx, |shell, _| assert_eq!(shell.messages()[0].text(), "first topic"));
+}
+
+#[gpui_kit::test]
+fn deleting_a_chat_takes_a_second_click_and_removes_it_for_good(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    exchange(&fixture, cx, "keep me");
+    let kept = fixture.shell.read_with(cx, |shell, _| shell.conversation_id()).unwrap();
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-new", cx));
+    exchange(&fixture, cx, "delete me");
+    let doomed = fixture.shell.read_with(cx, |shell, _| shell.conversation_id()).unwrap();
+
+    // Backing out leaves everything as it was.
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-delete", cx));
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-delete-cancel", cx));
+    assert_eq!(fixture.store.conversations().unwrap().len(), 2);
+    assert_eq!(count(&fixture, cx, "forge-chat-delete-confirm"), 0);
+
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-delete", cx));
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-delete-confirm", cx));
+
+    let left: Vec<i64> = fixture.store.conversations().unwrap().into_iter().map(|conversation| conversation.id).collect();
+    assert_eq!(left, [kept]);
+    assert!(fixture.store.messages(doomed).unwrap().is_empty());
+    assert_eq!(count(&fixture, cx, ("forge-chat-conversation", doomed as u64)), 0);
+    // The deleted chat was on screen, so the view starts fresh.
+    fixture.shell.read_with(cx, |shell, _| {
+        assert_eq!(shell.conversation_id(), None);
+        assert!(shell.messages().is_empty());
+        assert_eq!(shell.usage(), Usage::default());
+    });
+    // The other chat is untouched and still opens.
+    fixture.in_window(cx, |window, cx| window.click(("forge-chat-conversation", kept as u64), cx));
+    fixture.shell.read_with(cx, |shell, _| assert_eq!(shell.messages()[0].text(), "keep me"));
 }

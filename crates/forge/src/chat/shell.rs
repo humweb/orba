@@ -1,8 +1,9 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-use forge_ai::{Agent, AgentEvent, Part, Tool, ToolCall, ToolResult, Usage};
-use forge_data::{ChatStore, Conversation};
+use forge_ai::{Agent, AgentEvent, Attachment, Part, Tool, ToolCall, ToolResult, Usage};
+use forge_data::{ChatStore, Conversation, TokenCounts};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt as _, stream};
 use gpui_kit::component::bubble::{Bubble, BubbleContent};
@@ -11,12 +12,12 @@ use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::message::{Message, MessageAlignment, MessageContent};
 use gpui_kit::component::message_scroller::{MessageScroller, MessageScrollerState};
 use gpui_kit::component::text::{TextView, TextViewState};
-use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _};
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-use super::{ChatMessage, ChatModel, Role};
+use super::{ChatMessage, ChatModel, Role, attach};
 use crate::Registry;
 
 /// The app-wide chat history store, set by [`crate::Forge::chat_history`].
@@ -52,6 +53,79 @@ enum Row {
         content: String,
     },
     Tool(ToolRow),
+    /// Files the user attached to the message that follows.
+    Files(Vec<FileRow>),
+    /// The model's reasoning, folded away until the user opens it.
+    Thinking { text: String, open: bool },
+}
+
+#[derive(Clone)]
+struct FileRow {
+    name: SharedString,
+    /// Set for images, which are shown rather than named.
+    image: Option<Arc<Image>>,
+}
+
+impl FileRow {
+    fn new(file: &Attachment) -> Self {
+        let format = match file.media_type.as_str() {
+            "image/png" => Some(ImageFormat::Png),
+            "image/jpeg" => Some(ImageFormat::Jpeg),
+            "image/gif" => Some(ImageFormat::Gif),
+            "image/webp" => Some(ImageFormat::Webp),
+            _ => None,
+        };
+        Self {
+            name: file.name.clone().unwrap_or_else(|| "attachment".into()).into(),
+            image: format.map(|format| Arc::new(Image::from_bytes(format, file.bytes()))),
+        }
+    }
+}
+
+/// A change to saved history, applied off the UI thread in the order made.
+enum Write {
+    Message { conversation: i64, role: &'static str, text: String, parts: String },
+    Usage { conversation: i64, used: TokenCounts },
+}
+
+impl Write {
+    fn conversation(&self) -> i64 {
+        match self {
+            Write::Message { conversation, .. } | Write::Usage { conversation, .. } => *conversation,
+        }
+    }
+
+    fn apply(self, store: &ChatStore) -> anyhow::Result<()> {
+        match self {
+            Write::Message { conversation, role, text, parts } => {
+                store.append_message(conversation, role, &text, Some(&parts)).map(|_| ())
+            }
+            Write::Usage { conversation, used } => store.add_usage(conversation, used),
+        }
+    }
+}
+
+/// A token count short enough for a status line: `950`, `12.3k`, `1.2M`.
+fn compact(count: u64) -> String {
+    match count {
+        0..1_000 => count.to_string(),
+        1_000..1_000_000 => format!("{:.1}k", count as f64 / 1_000.0),
+        _ => format!("{:.1}M", count as f64 / 1_000_000.0),
+    }
+}
+
+/// What a chat has used, for the line above the conversation.
+fn usage_label(usage: &Usage) -> Option<String> {
+    let prompt = usage.input_tokens + usage.cache_read_tokens + usage.cache_write_tokens;
+    if prompt + usage.output_tokens == 0 {
+        return None;
+    }
+    let mut label = format!("{} tokens in \u{b7} {} out", compact(prompt), compact(usage.output_tokens));
+    // Cached input costs a fraction of the rest, so a high share is good news.
+    if usage.cache_read_tokens > 0 {
+        label.push_str(&format!(" \u{b7} {}% from cache", usage.cache_read_tokens * 100 / prompt));
+    }
+    Some(label)
 }
 
 #[derive(Clone)]
@@ -106,8 +180,23 @@ pub struct ChatShell {
     reply_transcript_start: usize,
     /// Whether the in-flight run has already handed back its full transcript.
     transcript_synced: bool,
-    /// Tokens used by replies in this view since it was opened or cleared.
+    /// Tokens the open conversation has used, across every session.
     usage: Usage,
+    /// Files waiting to go out with the next message.
+    pending_files: Vec<Attachment>,
+    /// Why the last file could not be attached, shown above the composer.
+    attach_error: Option<SharedString>,
+    /// The conversation whose title is being edited, and its field.
+    renaming: Option<(i64, Entity<InputState>)>,
+    /// The conversation the user has asked to delete but not yet confirmed.
+    confirming_delete: Option<i64>,
+    /// Feeds the task that writes history off the UI thread.
+    writes: Option<mpsc::UnboundedSender<Write>>,
+    pending_writes: usize,
+    /// Conversations deleted here, whose late writes are expected to fail.
+    deleted: HashSet<i64>,
+    _writer: Option<Task<()>>,
+    _rename_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -149,6 +238,36 @@ impl ChatShell {
                 }
             });
         input.update(cx, |input, cx| input.focus(window, cx));
+
+        // Saving waits on the disk, which can stall for long enough to drop
+        // frames, so it happens on a background thread, one write at a time.
+        let (writes, writer) = match store.clone() {
+            Some(store) => {
+                let (tx, mut rx) = mpsc::unbounded::<Write>();
+                let writer = cx.spawn(async move |this, cx| {
+                    while let Some(write) = rx.next().await {
+                        let conversation = write.conversation();
+                        let store = store.clone();
+                        let result = cx.background_executor().spawn(async move { write.apply(&store) }).await;
+                        let alive = this.update(cx, |this, cx| {
+                            this.pending_writes = this.pending_writes.saturating_sub(1);
+                            match result {
+                                Err(_) if this.deleted.contains(&conversation) => {}
+                                Err(error) => this.storage_error = Some(format!("Could not save history: {error:#}").into()),
+                                // Saving reorders the list.
+                                Ok(()) => this.refresh_conversations(),
+                            }
+                            cx.notify();
+                        });
+                        if alive.is_err() {
+                            return;
+                        }
+                    }
+                });
+                (Some(tx), Some(writer))
+            }
+            None => (None, None),
+        };
         let mut this = Self {
             model,
             tools,
@@ -167,6 +286,15 @@ impl ChatShell {
             reply_transcript_start: 0,
             transcript_synced: false,
             usage: Usage::default(),
+            pending_files: Vec::new(),
+            attach_error: None,
+            renaming: None,
+            confirming_delete: None,
+            writes,
+            pending_writes: 0,
+            deleted: HashSet::new(),
+            _writer: writer,
+            _rename_subscription: None,
             _subscriptions: vec![subscription],
         };
         this.refresh_conversations();
@@ -191,6 +319,14 @@ impl ChatShell {
             Ok(messages) => {
                 self.clear(cx);
                 self.conversation = Some(id);
+                if let Ok(used) = store.usage(id) {
+                    self.usage = Usage {
+                        input_tokens: used.input,
+                        output_tokens: used.output,
+                        cache_read_tokens: used.cache_read,
+                        cache_write_tokens: used.cache_write,
+                    };
+                }
                 for stored in messages {
                     // Rows saved before full messages were kept hold text only.
                     let message = stored
@@ -217,7 +353,7 @@ impl ChatShell {
 
     /// Switches to a saved conversation, stopping any reply in progress.
     pub fn open_conversation(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.conversation == Some(id) {
+        if self.conversation == Some(id) || !self.conversations.iter().any(|conversation| conversation.id == id) {
             return;
         }
         if self.is_streaming() {
@@ -236,33 +372,57 @@ impl ChatShell {
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
     }
 
-    /// Saves one message in full, creating the conversation on its first message.
+    /// Saves one message in full, creating the conversation on its first
+    /// message. The conversation is created at once, since the reply needs
+    /// its name; the message itself is written in the background.
     fn save(&mut self, message: &ChatMessage) {
-        let Some(store) = &self.store else { return };
+        let Some(store) = self.store.clone() else { return };
         let text = message.text();
-        let saved = (|| {
-            let conversation = match self.conversation {
-                Some(id) => id,
-                None => {
-                    let title: String = text.chars().take(TITLE_LENGTH).collect();
-                    let id = store.create_conversation(title.trim())?.id;
-                    self.conversation = Some(id);
-                    id
+        let conversation = match self.conversation {
+            Some(id) => id,
+            None => {
+                // A message that is only files is titled by the first of them.
+                let named = message.files().next().and_then(|file| file.name.clone()).unwrap_or_else(|| "Attachment".into());
+                let title: String = if text.trim().is_empty() { named } else { text.chars().take(TITLE_LENGTH).collect() };
+                match store.create_conversation(title.trim()) {
+                    Ok(created) => {
+                        self.conversation = Some(created.id);
+                        self.refresh_conversations();
+                        created.id
+                    }
+                    Err(error) => {
+                        self.storage_error = Some(format!("Could not save history: {error:#}").into());
+                        return;
+                    }
                 }
-            };
-            let parts = serde_json::to_string(message)?;
-            store.append_message(conversation, role_name(message.role), &text, Some(&parts))
-        })();
-        self.storage_error = saved.err().map(|error| format!("Could not save history: {error:#}").into());
-        // Saving reorders the list, and may have added a conversation to it.
-        if self.storage_error.is_none() {
-            self.refresh_conversations();
+            }
+        };
+        match serde_json::to_string(message) {
+            Ok(parts) => self.queue(Write::Message { conversation, role: role_name(message.role), text, parts }),
+            Err(error) => self.storage_error = Some(format!("Could not save history: {error:#}").into()),
         }
+    }
+
+    fn queue(&mut self, write: Write) {
+        if let Some(writes) = &self.writes
+            && writes.unbounded_send(write).is_ok()
+        {
+            self.pending_writes += 1;
+        }
+    }
+
+    /// Whether history changes are still being written to disk.
+    pub fn is_saving(&self) -> bool {
+        self.pending_writes > 0
     }
 
     /// Adds the rows for a message that is already complete, such as one
     /// loaded from history: its text, and a card for each tool call.
     fn show_message(&mut self, message: &ChatMessage, cx: &mut Context<Self>) {
+        let files: Vec<FileRow> = message.files().map(FileRow::new).collect();
+        if !files.is_empty() {
+            self.push_row(Row::Files(files), cx);
+        }
         for part in &message.parts {
             match part {
                 Part::Text(text) if !text.is_empty() => self.push_message_row(message.role, text, cx),
@@ -277,7 +437,13 @@ impl ChatShell {
                     let output = preview(&result.output);
                     self.update_tool_row(&result.call_id, "tool", cx, |tool| tool.result = Some((output, result.is_error)));
                 }
-                // Empty text and provider blocks have nothing to show.
+                Part::Opaque(block) if block["type"] == "thinking" => {
+                    if let Some(text) = block["thinking"].as_str().filter(|text| !text.is_empty()) {
+                        self.push_row(Row::Thinking { text: text.to_owned(), open: false }, cx);
+                    }
+                }
+                // Empty text and other provider blocks have nothing to show,
+                // and files were shown above.
                 Part::Text(_) | Part::Opaque(_) | Part::File(_) => {}
             }
         }
@@ -303,10 +469,132 @@ impl ChatShell {
         self.extra_tools = tools;
     }
 
-    /// Tokens used by replies since this conversation was opened or started.
-    /// Usage from before it was last opened is not included.
+    /// Tokens the open conversation has used so far, including in earlier
+    /// sessions when the app keeps chat history.
     pub fn usage(&self) -> Usage {
         self.usage
+    }
+
+    /// Adds a file to go out with the next message. A large image is scaled
+    /// down first, since a model is billed for an image by its size.
+    pub fn attach(&mut self, file: Attachment, cx: &mut Context<Self>) {
+        self.attach_error = None;
+        self.pending_files.push(attach::shrink(file));
+        cx.notify();
+    }
+
+    /// Reads files from disk and attaches the ones a model can read. The
+    /// reading happens in the background; a file that is the wrong kind or
+    /// too large is reported above the composer.
+    pub fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.attach_error = None;
+        cx.spawn(async move |this, cx| {
+            for path in paths {
+                let prepared = cx.background_executor().spawn(async move { attach::prepare(&path) }).await;
+                let alive = this.update(cx, |this, cx| {
+                    match prepared {
+                        Ok(file) => this.pending_files.push(file),
+                        Err(error) => this.attach_error = Some(format!("{error:#}").into()),
+                    }
+                    cx.notify();
+                });
+                if alive.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Files attached but not yet sent.
+    pub fn pending_files(&self) -> &[Attachment] {
+        &self.pending_files
+    }
+
+    fn remove_pending_file(&mut self, index: usize, cx: &mut Context<Self>) {
+        if index < self.pending_files.len() {
+            self.pending_files.remove(index);
+        }
+        cx.notify();
+    }
+
+    fn pick_files(&mut self, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = picked.await {
+                let _ = this.update(cx, |this, cx| this.attach_paths(paths, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Starts editing a saved conversation's title in the sidebar.
+    fn start_rename(&mut self, id: i64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(title) = self.conversations.iter().find(|conversation| conversation.id == id).map(|c| c.title.clone()) else {
+            return;
+        };
+        let field = cx.new(|cx| InputState::new(window, cx));
+        field.update(cx, |field, cx| {
+            field.set_value(title, window, cx);
+            field.focus(window, cx);
+        });
+        self._rename_subscription = Some(cx.subscribe_in(&field, window, |this, field, event: &InputEvent, _, cx| match event {
+            InputEvent::PressEnter { .. } => {
+                let title = field.read(cx).value().trim().to_string();
+                this.rename(&title, cx);
+            }
+            // Clicking away abandons the edit.
+            InputEvent::Blur => this.cancel_rename(cx),
+            _ => {}
+        }));
+        self.confirming_delete = None;
+        self.renaming = Some((id, field));
+        cx.notify();
+    }
+
+    fn cancel_rename(&mut self, cx: &mut Context<Self>) {
+        self.renaming = None;
+        self._rename_subscription = None;
+        cx.notify();
+    }
+
+    /// Gives the conversation being renamed its new title. An empty title
+    /// leaves the old one.
+    fn rename(&mut self, title: &str, cx: &mut Context<Self>) {
+        if let (Some((id, _)), Some(store), false) = (self.renaming.take(), &self.store, title.is_empty()) {
+            match store.rename_conversation(id, title) {
+                Ok(()) => self.refresh_conversations(),
+                Err(error) => self.storage_error = Some(format!("Could not rename the chat: {error:#}").into()),
+            }
+        }
+        self.cancel_rename(cx);
+    }
+
+    /// Deletes a saved conversation and its messages for good. If it is the
+    /// one on screen, the view is cleared.
+    pub fn delete_conversation(&mut self, id: i64, cx: &mut Context<Self>) {
+        self.confirming_delete = None;
+        let Some(store) = self.store.clone() else { return };
+        if self.conversation == Some(id) {
+            if self.is_streaming() {
+                self.stop(cx);
+            }
+            self.clear(cx);
+        }
+        self.deleted.insert(id);
+        match store.delete_conversation(id) {
+            Ok(()) => self.refresh_conversations(),
+            Err(error) => self.storage_error = Some(format!("Could not delete the chat: {error:#}").into()),
+        }
+        cx.notify();
+    }
+
+    fn toggle_thinking(&mut self, index: usize, cx: &mut Context<Self>) {
+        if let Some(Row::Thinking { open, .. }) = self.rows.get_mut(index) {
+            *open = !*open;
+            self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(index..index + 1, cx));
+        }
+        cx.notify();
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -415,10 +703,27 @@ impl ChatShell {
                     tool.awaiting_approval = false;
                 });
             }
-            Ok(AgentEvent::Thinking(_)) => {}
+            Ok(AgentEvent::Thinking(delta)) => {
+                let index = self.rows.len().saturating_sub(1);
+                match self.rows.last_mut() {
+                    Some(Row::Thinking { text, .. }) if index >= self.reply_start => {
+                        text.push_str(&delta);
+                        self.scroller.update(cx, |scroller, cx| scroller.remeasure_items(index..index + 1, cx));
+                    }
+                    _ => self.push_row(Row::Thinking { text: delta, open: false }, cx),
+                }
+            }
             Ok(AgentEvent::Usage(usage)) => {
                 self.usage.add(&usage);
-                cx.notify();
+                if let Some(conversation) = self.conversation {
+                    let used = TokenCounts {
+                        input: usage.input_tokens,
+                        output: usage.output_tokens,
+                        cache_read: usage.cache_read_tokens,
+                        cache_write: usage.cache_write_tokens,
+                    };
+                    self.queue(Write::Usage { conversation, used });
+                }
             }
             Ok(AgentEvent::Done { messages }) => {
                 self.transcript = messages;
@@ -492,12 +797,14 @@ impl ChatShell {
             return;
         }
         let prompt = self.input.read(cx).value().trim().to_string();
-        if prompt.is_empty() {
+        if prompt.is_empty() && self.pending_files.is_empty() {
             return;
         }
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
-        self.push_message_row(Role::User, &prompt, cx);
-        let message = ChatMessage::user(prompt);
+        self.attach_error = None;
+        let files = std::mem::take(&mut self.pending_files);
+        let message = if files.is_empty() { ChatMessage::user(prompt) } else { ChatMessage::user_with(prompt, files) };
+        self.show_message(&message, cx);
         self.save(&message);
         self.transcript.push(message);
         self.reply_start = self.rows.len();
@@ -627,6 +934,70 @@ impl Render for ChatShell {
                     .content(MessageContent::new().child(TextView::new(text).selectable(true)))
                     .into_any_element(),
                 Row::Tool(tool) => div().px_3().py_1().child(tool_card(tool, &shell, cx)).into_any_element(),
+                Row::Files(files) => div()
+                    .h_flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .px_3()
+                    .py_1()
+                    .children(files.iter().enumerate().map(|(file_ix, file)| {
+                        let shown = div()
+                            .id(("forge-chat-file", (ix * 1000 + file_ix) as u64))
+                            .test_support()
+                            .role(gpui_kit::Role::Image)
+                            .aria_label(file.name.clone());
+                        match &file.image {
+                            Some(image) => shown.child(img(image.clone()).max_h(px(180.)).max_w(px(280.)).rounded(cx.theme().radius)),
+                            None => shown
+                                .px_2()
+                                .py_1()
+                                .rounded(cx.theme().radius)
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .text_sm()
+                                .child(file.name.clone()),
+                        }
+                    }))
+                    .into_any_element(),
+                Row::Thinking { text, open } => {
+                    let toggle = {
+                        let shell = shell.clone();
+                        move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
+                            let _ = shell.update(cx, |shell, cx| shell.toggle_thinking(ix, cx));
+                        }
+                    };
+                    div()
+                        .v_flex()
+                        .gap_1()
+                        .px_3()
+                        .py_1()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(
+                            div()
+                                .id(("forge-chat-thinking", ix as u64))
+                                .test_support()
+                                .role(gpui_kit::Role::Button)
+                                .aria_label("Thinking")
+                                .cursor_pointer()
+                                .text_xs()
+                                .child(if *open { "\u{25be} Thinking" } else { "\u{25b8} Thinking" })
+                                .on_click(toggle),
+                        )
+                        .when(*open, |this| {
+                            this.child(
+                                div()
+                                    .id(("forge-chat-thinking-text", ix as u64))
+                                    .test_support()
+                                    .pl_3()
+                                    .border_l_2()
+                                    .border_color(cx.theme().border)
+                                    .text_sm()
+                                    .child(SharedString::from(text.clone())),
+                            )
+                        })
+                        .into_any_element()
+                }
             }
         })
         .flex_1()
@@ -645,11 +1016,21 @@ impl Render for ChatShell {
 
         let header = div()
             .h_flex()
-            .justify_end()
+            .justify_between()
+            .items_center()
             .px_3()
             .py_2()
             .border_b_1()
             .border_color(cx.theme().border)
+            .child(div().children(usage_label(&self.usage).map(|label| {
+                div()
+                    .id("forge-chat-usage")
+                    .test_support()
+                    .aria_label(label.clone())
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label)
+            })))
             .child(
                 Button::new("forge-chat-new")
                     .label("New chat")
@@ -672,22 +1053,80 @@ impl Render for ChatShell {
                 .bg(cx.theme().sidebar)
                 .children(self.conversations.iter().map(|conversation| {
                     let id = conversation.id;
-                    div()
+                    let selected = current == Some(id);
+                    let row = div()
                         .id(("forge-chat-conversation", id as u64))
                         .test_support()
                         .role(gpui_kit::Role::Button)
                         .aria_label(conversation.title.clone())
-                        .aria_selected(current == Some(id))
+                        .aria_selected(selected)
+                        .v_flex()
+                        .gap_1()
                         .px_2()
                         .py_1p5()
                         .rounded(cx.theme().radius)
                         .text_sm()
-                        .truncate()
                         .cursor_pointer()
-                        .when(current == Some(id), |this| this.bg(cx.theme().sidebar_accent).font_medium())
+                        .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
                         .hover(|this| this.bg(cx.theme().sidebar_accent))
-                        .on_click(cx.listener(move |this, _, window, cx| this.open_conversation(id, window, cx)))
-                        .child(SharedString::from(conversation.title.clone()))
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_conversation(id, window, cx)));
+                    match &self.renaming {
+                        Some((renaming, field)) if *renaming == id => {
+                            return row.child(Input::new(field).id("forge-chat-rename-input").small());
+                        }
+                        _ => {}
+                    }
+                    let row = row.child(div().truncate().child(SharedString::from(conversation.title.clone())));
+                    if self.confirming_delete == Some(id) {
+                        // Deleting cannot be undone, so it takes a second click.
+                        return row.child(
+                            div()
+                                .h_flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("forge-chat-delete-confirm")
+                                        .danger()
+                                        .xsmall()
+                                        .label("Delete for good")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.delete_conversation(id, cx);
+                                        })),
+                                )
+                                .child(Button::new("forge-chat-delete-cancel").xsmall().label("Keep").on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.confirming_delete = None;
+                                        cx.notify();
+                                    },
+                                ))),
+                        );
+                    }
+                    // The open conversation offers its own controls.
+                    row.when(selected, |this| {
+                        this.child(
+                            div()
+                                .h_flex()
+                                .gap_1()
+                                .child(
+                                    Button::new("forge-chat-rename")
+                                        .ghost()
+                                        .xsmall()
+                                        .label("Rename")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            cx.stop_propagation();
+                                            this.start_rename(id, window, cx);
+                                        })),
+                                )
+                                .child(Button::new("forge-chat-delete").ghost().xsmall().label("Delete").on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.confirming_delete = Some(id);
+                                        cx.notify();
+                                    },
+                                ))),
+                        )
+                    })
                 }))
         });
 
@@ -701,6 +1140,48 @@ impl Render for ChatShell {
             .when_some(self.storage_error.clone(), |this, error| {
                 this.child(div().px_3().py_1().text_sm().text_color(cx.theme().danger).child(error))
             })
+            .when_some(self.attach_error.clone(), |this, error| {
+                this.child(
+                    div()
+                        .id("forge-chat-attach-error")
+                        .test_support()
+                        .aria_label(error.clone())
+                        .px_3()
+                        .py_1()
+                        .text_sm()
+                        .text_color(cx.theme().danger)
+                        .child(error),
+                )
+            })
+            .when(!self.pending_files.is_empty(), |this| {
+                this.child(div().h_flex().flex_wrap().gap_2().px_3().pt_2().children(self.pending_files.iter().enumerate().map(
+                    |(index, file)| {
+                        let name: SharedString = file.name.clone().unwrap_or_else(|| "attachment".into()).into();
+                        div()
+                            .id(("forge-chat-attachment", index as u64))
+                            .test_support()
+                            .aria_label(name.clone())
+                            .h_flex()
+                            .items_center()
+                            .gap_1()
+                            .pl_2()
+                            .rounded(cx.theme().radius)
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .text_sm()
+                            .child(name)
+                            .child(
+                                Button::new(("forge-chat-attachment-remove", index as u64))
+                                    .ghost()
+                                    .xsmall()
+                                    .label("\u{d7}")
+                                    .on_click(cx.listener(move |this, _, _, cx| this.remove_pending_file(index, cx))),
+                            )
+                    },
+                )))
+            })
+            // Files dragged in from the desktop are attached.
+            .on_drop(cx.listener(|this, dropped: &ExternalPaths, _, cx| this.attach_paths(dropped.paths().to_vec(), cx)))
             .child(
                 div()
                     .h_flex()
@@ -708,6 +1189,12 @@ impl Render for ChatShell {
                     .p_3()
                     .border_t_1()
                     .border_color(cx.theme().border)
+                    .child(
+                        Button::new("forge-chat-attach")
+                            .label("Attach")
+                            .disabled(streaming)
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
+                    )
                     .child(div().flex_1().child(Input::new(&self.input).id("forge-chat-input").disabled(streaming)))
                     .child(action),
             );

@@ -2877,6 +2877,7 @@ dependencies = [
  "forge-net",
  "futures",
  "gpui-kit",
+ "image",
  "serde_json",
 ]
 

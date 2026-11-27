@@ -4,6 +4,6 @@
 mod chat;
 mod database;
 
-pub use chat::{ChatStore, Conversation, StoredMessage};
+pub use chat::{ChatStore, Conversation, StoredMessage, TokenCounts};
 pub use database::{Database, Migration, app_data_dir};
 pub use rusqlite;

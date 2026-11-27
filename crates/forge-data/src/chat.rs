@@ -29,7 +29,27 @@ const MIGRATIONS: &[Migration] = &[Migration {
     // unlike `id`, two installs of an app never produce the same one.
     sql: "ALTER TABLE forge_conversations ADD COLUMN key TEXT;
           UPDATE forge_conversations SET key = lower(hex(randomblob(16)));",
+}, Migration {
+    version: 4,
+    // What the conversation has cost so far, so it can be shown without
+    // asking a server.
+    sql: "ALTER TABLE forge_conversations ADD COLUMN input_tokens INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE forge_conversations ADD COLUMN output_tokens INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE forge_conversations ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE forge_conversations ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;",
 }];
+
+/// Model tokens a conversation has used, by how they are billed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct TokenCounts {
+    /// Prompt tokens at the normal rate.
+    pub input: u64,
+    pub output: u64,
+    /// Prompt tokens served from the provider's cache.
+    pub cache_read: u64,
+    /// Prompt tokens written to the provider's cache.
+    pub cache_write: u64,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversation {
@@ -73,6 +93,43 @@ impl ChatStore {
     pub fn conversation_key(&self, conversation: i64) -> anyhow::Result<String> {
         self.db.with(|c| {
             Ok(c.query_row("SELECT key FROM forge_conversations WHERE id = ?1", [conversation], |row| row.get(0))?)
+        })
+    }
+
+    /// Changes a conversation's title.
+    pub fn rename_conversation(&self, conversation: i64, title: &str) -> anyhow::Result<()> {
+        self.db.with(|c| {
+            c.execute("UPDATE forge_conversations SET title = ?2 WHERE id = ?1", (conversation, title))?;
+            Ok(())
+        })
+    }
+
+    /// Adds to the running total of what a conversation has used.
+    pub fn add_usage(&self, conversation: i64, used: TokenCounts) -> anyhow::Result<()> {
+        let stored = |count: u64| i64::try_from(count).unwrap_or(i64::MAX);
+        self.db.with(|c| {
+            c.execute(
+                "UPDATE forge_conversations SET input_tokens = input_tokens + ?2, output_tokens = output_tokens + ?3,
+                     cache_read_tokens = cache_read_tokens + ?4, cache_write_tokens = cache_write_tokens + ?5
+                 WHERE id = ?1",
+                (conversation, stored(used.input), stored(used.output), stored(used.cache_read), stored(used.cache_write)),
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What a conversation has used so far.
+    pub fn usage(&self, conversation: i64) -> anyhow::Result<TokenCounts> {
+        self.db.with(|c| {
+            Ok(c.query_row(
+                "SELECT input_tokens, output_tokens, cache_read_tokens, cache_write_tokens
+                 FROM forge_conversations WHERE id = ?1",
+                [conversation],
+                |row| {
+                    let count = |index: usize| row.get::<_, i64>(index).map(|count| count.max(0) as u64);
+                    Ok(TokenCounts { input: count(0)?, output: count(1)?, cache_read: count(2)?, cache_write: count(3)? })
+                },
+            )?)
         })
     }
 
@@ -225,5 +282,31 @@ mod tests {
         // Stable: asking again gives the same key.
         assert_eq!(store.conversation_key(new.id).unwrap(), keys[2]);
         assert!(store.conversation_key(999).is_err());
+    }
+
+    #[test]
+    fn a_conversation_can_be_renamed_and_keeps_a_running_total_of_its_usage() {
+        let db = Database::open_in_memory().unwrap();
+        // A conversation from before usage was kept starts at zero.
+        db.migrate("forge.chat", &MIGRATIONS[..3]).unwrap();
+        db.with(|c| {
+            c.execute("INSERT INTO forge_conversations (title, key) VALUES ('old', 'k')", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let store = ChatStore::new(db).unwrap();
+        assert_eq!(store.usage(1).unwrap(), TokenCounts::default());
+
+        store.add_usage(1, TokenCounts { input: 10, output: 5, cache_read: 100, cache_write: 20 }).unwrap();
+        store.add_usage(1, TokenCounts { input: 1, output: 2, cache_read: 3, cache_write: 4 }).unwrap();
+        assert_eq!(store.usage(1).unwrap(), TokenCounts { input: 11, output: 7, cache_read: 103, cache_write: 24 });
+
+        store.rename_conversation(1, "Trip to Lisbon").unwrap();
+        assert_eq!(store.conversations().unwrap()[0].title, "Trip to Lisbon");
+        // Renaming is not using: it must not reorder the list.
+        let other = store.create_conversation("newer").unwrap();
+        store.append(other.id, "user", "hi").unwrap();
+        store.rename_conversation(1, "Renamed again").unwrap();
+        assert_eq!(store.conversations().unwrap()[0].id, other.id);
     }
 }

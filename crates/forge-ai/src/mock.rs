@@ -58,6 +58,8 @@ impl ChatModel for MockModel {
             (crate::structured::placeholder(schema).to_string(), None)
         } else if !tool_results.is_empty() {
             (format!("The tool returned: **{}**\n\nThat came back through the agent loop.\n", tool_results.join(", ")), None)
+        } else if !attached.is_empty() {
+            (format!("You said: **{prompt}**\n\nYou attached: {}.\n", attached.join(", ")), None)
         } else if let Some(tool) = callable {
             let call = ToolCall {
                 id: format!("mock_call_{}", request.messages.len()),
@@ -66,8 +68,6 @@ impl ChatModel for MockModel {
                 malformed_input: None,
             };
             (format!("Let me use `{}` for that.\n", tool.name), Some(call))
-        } else if !attached.is_empty() {
-            (format!("You said: **{prompt}**\n\nYou attached: {}.\n", attached.join(", ")), None)
         } else {
             let reply = format!(
                 "You said: **{prompt}**\n\nThis reply comes from `MockModel`, so no network is involved.\n\n\
