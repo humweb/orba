@@ -2920,6 +2920,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-cli"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "tempfile",
+]
+
+[[package]]
 name = "forge-data"
 version = "0.0.1"
 dependencies = [
@@ -10135,6 +10143,30 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "template-app"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge",
+]
+
+[[package]]
+name = "template-data"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge",
+]
+
+[[package]]
+name = "template-minimal"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge",
 ]
 
 [[package]]

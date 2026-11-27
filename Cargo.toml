@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "examples/*"]
+members = ["crates/*", "examples/*", "templates/*"]
 
 [workspace.package]
 version = "0.0.1"
@@ -29,3 +29,11 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# For builds that ship: `cargo build --profile dist`. Slower to compile than
+# `--release`, smaller and a little faster to run.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,0 +1,9 @@
+[package]
+name = "template-app"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+forge.workspace = true
+anyhow.workspace = true
