@@ -56,10 +56,90 @@ impl Plugin for ShopTools {
 
 Register the plugin with `Forge::new(...).plugin(ShopTools)`. Every chat page then has the tools.
 
+### A tool that uses the app's data
+
+A `#[tool]` function is a plain function, so it reaches the app's store through something set once at startup:
+
+```rust
+use std::sync::OnceLock;
+
+use forge::ai::tool;
+use forge::data::Database;
+
+/// The app's database, set in `main` before the app runs.
+static STORE: OnceLock<Database> = OnceLock::new();
+
+pub fn set_store(db: Database) {
+    let _ = STORE.set(db);
+}
+
+/// How many of an item are in stock. Call this when the user asks
+/// about stock levels.
+#[tool]
+fn stock_of(
+    /// The item's name.
+    name: String,
+) -> anyhow::Result<String> {
+    let db = STORE.get().ok_or_else(|| anyhow::anyhow!("the store is not open"))?;
+    let quantity: Option<i64> = db.with(|connection| {
+        use forge::data::rusqlite::OptionalExtension as _;
+        Ok(connection.query_row("SELECT qty FROM items WHERE name = ?1", [&name], |row| row.get(0)).optional()?)
+    })?;
+    Ok(match quantity {
+        Some(quantity) => format!("{quantity} of {name} in stock"),
+        None => format!("there is no item called {name}"),
+    })
+}
+```
+
+A tool runs off the UI thread and cannot touch a view. When a tool changes data that a page is showing, the page finds out by checking: keep a counter in the store that every write bumps, and have the page look at it now and then.
+
+```rust
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use forge::kit::*;
+
+struct Stock {
+    /// Bumped by every write to the store, from anywhere.
+    writes: Arc<AtomicU64>,
+    seen: u64,
+}
+
+impl Stock {
+    fn new(writes: Arc<AtomicU64>, cx: &mut Context<Self>) -> Self {
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_millis(500)).await;
+                // Stops when the page is gone.
+                let alive = this.update(cx, |this, cx| {
+                    let now = this.writes.load(Ordering::Relaxed);
+                    if now != this.seen {
+                        this.seen = now;
+                        this.reload(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+        Self { writes, seen: 0 }
+    }
+
+    fn reload(&mut self, cx: &mut Context<Self>) {
+        // Read the rows again and put them in the grid.
+        cx.notify();
+    }
+}
+```
+
 - Return text the model can use. An `Err` is shown to the model as a failure, and it can try something else.
 - `#[tool(requires_approval)]` makes the chat ask the user before each call. Use it for anything that changes or sends something.
 - Keep what a tool returns short: it is paid for again on every later turn.
-- Without the macro: `forge::ai::Tool::new("name", "description", |args: MyArgs| async move { Ok(String::new()) })`, where `MyArgs` derives `serde::Deserialize` and `schemars::JsonSchema`.
+- Without the macro: `forge::ai::Tool::new("name", "description", |args: MyArgs| async move { Ok(String::new()) })`, where `MyArgs` derives `serde::Deserialize` and `schemars::JsonSchema`. That form can capture a store in its closure, but the app must then add `serde` (with the `derive` feature) and `schemars` to its `Cargo.toml`. `#[tool]` needs neither.
 
 ## Model providers
 

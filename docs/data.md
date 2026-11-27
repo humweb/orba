@@ -27,7 +27,28 @@ fn add(db: &Database, customer: &str, total: f64) -> anyhow::Result<i64> {
 }
 ```
 
-`Database` is cheap to clone and safe to use from any thread. `db.with` blocks while it runs, so call it from background work, not from `render` or an event handler, when the query might be slow.
+`Database` is cheap to clone and safe to use from any thread.
+
+`db.with` blocks while it runs. A quick read or write of a small local table is fine in an event handler. Anything that could take a noticeable time (a large table, a search, a save of many rows) goes in background work: `cx.background_executor().spawn(async move { db.with(...) }).await` inside `cx.spawn`. Never query in `render`.
+
+Several writes that must all happen go in one transaction:
+
+```rust
+use forge::data::Database;
+
+fn move_stock(db: &Database, from: i64, to: i64, quantity: i64) -> anyhow::Result<()> {
+    db.with(|connection| {
+        let transaction = connection.transaction()?;
+        transaction.execute("UPDATE items SET qty = qty - ?1 WHERE id = ?2", [quantity, from])?;
+        transaction.execute("UPDATE items SET qty = qty + ?1 WHERE id = ?2", [quantity, to])?;
+        // Dropped without this, nothing is changed.
+        transaction.commit()?;
+        Ok(())
+    })
+}
+```
+
+To put starting rows in a new database, do it in the migration that creates the table (`CREATE TABLE ...; INSERT INTO ...;` in one `sql`), so it happens once. Tests that want an empty table then delete the rows, or use a store opened without that migration.
 
 ## Settings and credentials
 
@@ -76,7 +97,7 @@ fn notes(db: Database) -> anyhow::Result<()> {
 }
 ```
 
-Reads and writes are local and immediate. `forge::sync::Syncer::new(store, client).sync().await` sends what changed and takes in what others changed; the later edit to a document wins. `examples/studio` in the Forge repository shows the whole of it, with `examples/server` as the other end.
+Reads and writes are local and immediate. `forge::sync::Syncer::new(store, client).sync().await` sends what changed and takes in what others changed; the later edit to a document wins. The Forge repository (not this project) has a complete example in `examples/studio`, with `examples/server` as the other end.
 
 ## Other people's databases
 

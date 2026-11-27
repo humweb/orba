@@ -44,16 +44,40 @@ impl Render for People {
 
 Rows are numbered as they were given, whatever the sort or search on screen. `grid.row(n, cx)` and every event use that number.
 
-| To | Call |
-|---|---|
-| Replace everything | `set_data(columns, rows, cx)` |
-| Refresh rows, keeping the user's sort and search | `set_rows(rows, cx)` |
-| Add a page of rows | `append_rows(rows, cx)` |
-| Search every column | `set_filter("text", cx)` |
-| Sort from code | `sort_by(Some((column, SortOrder::Ascending)), cx)` |
-| Show a placeholder while loading | `set_loading(true, cx)` |
-| Choose a row | `select(row, cx)`; read it with `selected(cx)` |
-| Export what is on screen | `to_csv(cx)` |
+| To | Call | Returns |
+|---|---|---|
+| Replace everything (drops pending changes) | `set_data(columns, rows, cx)` | |
+| Refresh rows, keeping the user's sort and search (drops pending changes) | `set_rows(rows, cx)` | |
+| Add a page of rows | `append_rows(rows, cx)` | |
+| Search every column | `set_filter("text", cx)` | |
+| Sort from code | `sort_by(Some((column, SortOrder::Ascending)), cx)` | |
+| Show a placeholder while loading | `set_loading(true, cx)` | |
+| Choose a row | `select(row, cx)` | |
+| The chosen row | `selected(cx)` | `Option<usize>` |
+| One row's cells | `row(n, cx)` | `Option<Vec<Cell>>` |
+| The columns as the user has arranged them | `columns(cx)` | `Vec<GridColumn>` |
+| How many rows there are, and how many the search shows | `row_count(cx)`, `shown_count(cx)` | `usize` |
+| The rows on screen, top to bottom | `shown_rows(cx)` | `Vec<usize>` |
+| Export what is on screen | `to_csv(cx)` | `String` |
+
+A cell is one of five things. This is every case:
+
+```rust
+use forge::grid::Cell;
+
+fn describe(cell: &Cell) -> String {
+    match cell {
+        Cell::Null => "no value".to_owned(),
+        Cell::Bool(yes) => format!("{yes}"),
+        Cell::Int(whole) => format!("{whole}"),
+        Cell::Float(number) => format!("{number}"),
+        // A SharedString: `text.to_string()` for a String, `text.as_ref()` for a &str.
+        Cell::Text(text) => text.to_string(),
+    }
+}
+```
+
+`cell.text()` gives any cell as the text the user sees (`NULL` for no value).
 
 From a local SQLite database: `let (columns, rows) = forge::grid::query(&db, "SELECT ...")?;`. From any database: `forge::grid::from_result(result)`.
 
@@ -87,7 +111,21 @@ fn make_editable(grid: &Entity<DataGrid>, cx: &mut App) {
 }
 ```
 
-A column's kind decides its editor: a field for text and numbers (number fields refuse letters), a checkbox, a list, a calendar, a time field. Dates are text in the form `2026-11-27`, times `14:30:00`, date-times `2026-11-27 14:30:00`.
+A column's kind decides its editor and what an edit leaves in the cell:
+
+| Kind | Editor | An edited cell holds |
+|---|---|---|
+| `Text` | A field | `Cell::Text`, exactly as typed (empty text is `Text("")`, not `Null`) |
+| `Integer` | A field that refuses letters | `Cell::Int`; `Cell::Text` for a number too long for an `i64` |
+| `Decimal` | A field that refuses letters | `Cell::Int` or `Cell::Float`; `Cell::Text` when a float would lose digits |
+| `Bool` | A checkbox, changed with one click | `Cell::Bool` (`Cell::Int` 1 or 0 if that is what the cell held) |
+| `Choice(list)` | A list to pick from | `Cell::Text` of the choice |
+| `Date` | A field with a calendar | `Cell::Text` such as `2026-11-27` |
+| `Time` | An hours, minutes, seconds field | `Cell::Text` such as `14:30:00` |
+| `DateTime` | A field with a calendar | `Cell::Text` such as `2026-11-27 14:30:00` |
+| `Auto` (the default) | A field | The kind of value the cell held before |
+
+Emptying any cell but a `Text` one leaves `Cell::Null`. `.nullable()` adds a "Set to NULL" button for text. `.read_only()` keeps a column from being edited. `.generated()` marks a column the database fills in, such as an id: a duplicated row leaves it `Null`.
 
 There are two ways to handle edits.
 
@@ -122,13 +160,104 @@ fn on_event(event: &GridEvent) {
 }
 ```
 
-`add_row(cells, cx)`, `duplicate_row(row, cx)`, `delete_row(row, cx)`, `undo(cx)`, `redo(cx)`, `discard_changes(cx)`. Changes come out in an order that is safe to save: removals, then edits, then additions.
+The change itself:
+
+- `RowChange::Insert { row: usize, cells: Vec<Cell> }`: a row the user added. `cells` is the whole row; columns the user did not fill are `Null`.
+- `RowChange::Update { row: usize, before: Vec<Cell>, cells: Vec<(usize, Cell)> }`: `before` is the whole row as it was given; `cells` pairs each changed column's position with its new value.
+- `RowChange::Delete { row: usize, before: Vec<Cell> }`: a row that was given and is now marked for removal.
+
+They come out in an order that is safe to save: removals, then edits, then additions. A row added and then deleted before saving is in neither list, and a cell edited back to what it was is not a change.
+
+| To | Call | Returns |
+|---|---|---|
+| Add an empty or filled row at the bottom | `add_row(cells, cx)` | `Option<usize>`: the new row's number, `None` if not keeping changes |
+| Copy a row | `duplicate_row(row, cx)` | `Option<usize>` |
+| Mark a row for removal | `delete_row(row, cx)` | |
+| Take back, or bring back, the latest change | `undo(cx)`, `redo(cx)` | `bool`: whether there was one |
+| Whether there is anything to take or bring back | `can_undo(cx)`, `can_redo(cx)` | `bool` |
+| Throw the changes away | `discard_changes(cx)` | |
+| Make them the grid's own, once saved | `accept_changes(cx)` | |
+| Start editing a cell from code | `edit_cell(row, column, window, cx)` | |
+
+`undo` returns a `bool`, so in a button handler end the statement: `this.grid.update(cx, |grid, cx| { grid.undo(cx); });`.
+
+`set_cell(row, column, value, cx)` changes what is shown and is never recorded as a change. It is for the one-at-a-time way below, not for making edits from code.
 
 **One at a time** (without `track_changes`): each confirmed edit arrives as `GridEvent::CellEdited(edit)` and the grid is not changed. Save it, then call `grid.set_cell(edit.row, edit.column, edit.value, cx)`.
 
-The grid's keys (arrows, Tab, Enter or typing to edit, Backspace to empty, Cmd-C/X/V, Cmd-Z, Cmd-I/D/Backspace for rows, Cmd-S) are listed on `forge::grid::init`.
+## Saving to the app's own database
 
-For a table in a database, `forge::grid::describe(&mut columns, &details)` sets every column's kind from what the database says about it. See [Data](data.md), and `examples/dbclient` in the Forge repository for a complete database client.
+The usual case: a grid over a table in the app's SQLite database. One transaction, so that either every change is saved or none is.
+
+```rust
+use forge::data::Database;
+use forge::data::rusqlite::{self, types::Value};
+use forge::grid::{Cell, RowChange};
+
+/// A cell as a value SQLite can store.
+fn sql(cell: &Cell) -> Value {
+    match cell {
+        Cell::Null => Value::Null,
+        Cell::Bool(yes) => Value::Integer((*yes).into()),
+        Cell::Int(whole) => Value::Integer(*whole),
+        Cell::Float(number) => Value::Real(*number),
+        Cell::Text(text) => Value::Text(text.to_string()),
+    }
+}
+
+/// Saves a grid's changes to `items (id, name, qty)`, whose columns are
+/// in that order in the grid.
+fn save(db: &Database, changes: &[RowChange]) -> anyhow::Result<()> {
+    const COLUMNS: [&str; 3] = ["id", "name", "qty"];
+    db.with(|connection| {
+        let transaction = connection.transaction()?;
+        for change in changes {
+            match change {
+                // The row is found by its key as it was before any change.
+                RowChange::Delete { before, .. } => {
+                    transaction.execute("DELETE FROM items WHERE id = ?1", [sql(&before[0])])?;
+                }
+                RowChange::Update { before, cells, .. } => {
+                    for (column, value) in cells {
+                        // Column names come from the app's own list, never from the user.
+                        transaction.execute(&format!("UPDATE items SET {} = ?1 WHERE id = ?2", COLUMNS[*column]), [sql(value), sql(&before[0])])?;
+                    }
+                }
+                // The id is left for the database to hand out.
+                RowChange::Insert { cells, .. } => {
+                    transaction.execute("INSERT INTO items (name, qty) VALUES (?1, ?2)", rusqlite::params![sql(&cells[1]), sql(&cells[2])])?;
+                }
+            }
+        }
+        transaction.commit()?;
+        Ok(())
+    })
+}
+```
+
+After a successful save, load the rows again and `set_data` them (so new rows show the ids they were given), or call `accept_changes(cx)`. If the save fails, leave the changes pending and show the error.
+
+For a table in someone else's database (PostgreSQL, MySQL, SQL Server), build the statements with `db.insert_row`, `update_row` and `delete_row` from `forge::db`, add `.expecting(1)` to each, and run them in one `db.transaction(...)`; `forge::grid::describe(&mut columns, &details)` sets every column's kind from what the database says about it. See [Data](data.md).
+
+## Keys
+
+In a grid that is editable:
+
+| Key | Does |
+|---|---|
+| Arrows | Move between cells |
+| Tab, Shift-Tab | Next and previous cell, confirming an edit |
+| Enter, F2 | Edit the cell; Enter again confirms |
+| Any character | Edit the cell, starting with that character |
+| Space | Tick or clear a checkbox |
+| Escape | Give up an edit |
+| Backspace, Delete | Empty the cell |
+| Cmd-C, Cmd-X, Cmd-V | Copy, cut and paste the cell |
+| Cmd-Z, Cmd-Shift-Z | Undo and redo (when keeping changes) |
+| Cmd-I, Cmd-D, Cmd-Backspace | Add, duplicate and remove a row (when keeping changes) |
+| Cmd-S | Sends `GridEvent::SaveRequested` (when keeping changes) |
+
+Cmd is Ctrl on Windows and Linux. A grid that is not editable copies the chosen row with Cmd-C.
 
 ## A log
 

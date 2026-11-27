@@ -79,6 +79,26 @@ fn app() -> Forge {
 }
 ```
 
+A command gets the window and the app, not a view. When it needs to do something slow first, such as read a database, it starts the work and shows the result when it is ready:
+
+```rust
+use forge::kit::*;
+use forge::Registry;
+
+fn register(registry: &mut Registry) {
+    registry.command("count", "Count the orders", |window, cx| {
+        window
+            .spawn(cx, async move |cx| {
+                // Off the UI thread.
+                let count = cx.background_executor().spawn(async { 42 }).await;
+                // Back on it, with the window, to say so.
+                let _ = cx.update(|window, cx| forge::notify::info(format!("{count} orders"), window, cx));
+            })
+            .detach();
+    });
+}
+```
+
 `Registry` also takes `tool(...)` (something the assistant can call), `provider(...)` (a model provider for the settings page), `model(...)` and `mcp_server(...)`. See [The assistant](assistant.md).
 
 ## Notifications

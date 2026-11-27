@@ -59,6 +59,10 @@ impl Render for Orders {
 - The grid needs a parent with a size: `div().flex_1().min_h_0().child(grid)` inside a column.
 - Load slow data in `cx.spawn`, with `grid.set_loading(true, cx)` meanwhile, then `set_data`.
 - Refresh on a timer with `set_rows`, which keeps the user's sort, search and place.
-- For editing, give each column a `CellKind` and call `set_editable(true, cx)`. To let the user make several changes and save them together, call `track_changes(true, cx)` and read `grid.changes(cx)` when saving; call `accept_changes(cx)` once saved.
-- Saving to a database: build statements with `db.insert_row` / `update_row` / `delete_row` and run them in one `db.transaction(...)`, each with `.expecting(1)`. `examples/dbclient` in the Forge repository is the worked example.
+- For editing, give each column a `CellKind` and call `set_editable(true, cx)`. To let the user make several changes and save them together, call `track_changes(true, cx)` and read `grid.changes(cx)` when saving; call `accept_changes(cx)` once saved, or reload the rows.
+- Saving to the app's own SQLite database: the guide's "Saving to the app's own database" section has the whole function, one transaction over `RowChange`s. Copy it.
+- Saving to someone else's database (`forge::db`): `db.insert_row` / `update_row` / `delete_row`, each `.expecting(1)`, in one `db.transaction(...)`.
+- `set_cell` is never recorded as a change. `set_data` and `set_rows` drop pending changes.
+- `undo`, `redo` return `bool`; `add_row`, `duplicate_row` return `Option<usize>`. In a `cx.listener` handler, end the call with `;` inside a block.
 - Never paste a cell's value into SQL. Bind it.
+- Testing a grid is in `docs/testing.md`: `edit_cell`, then `cmd-a`, type, `enter`.

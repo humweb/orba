@@ -164,7 +164,7 @@ impl Report {
 | `TabBar`, `Tab` | `forge::ui::tab::{Tab, TabBar}` | `.selected_index(n).on_click(cx.listener(|this, index: &usize, _, cx| ...))` |
 | `DescriptionList` | `forge::ui::description_list::DescriptionList` | Label and value pairs |
 | Split panes | `forge::ui::{h_resizable, v_resizable, resizable_panel}` | `h_resizable("id").child(resizable_panel().size(px(240.)).child(a)).child(resizable_panel().child(b))` |
-| `Badge`, `Progress`, `Tag`, `Tooltip`, `Dialog`, `Sheet`, `Select`, `Slider`, `Accordion` | `forge::ui::<name>::...` | Run `cargo run -p gallery` in the Forge repository to see them |
+| `Badge`, `Progress`, `Tag`, `Tooltip`, `Dialog`, `Sheet`, `Select`, `Slider`, `Accordion` | `forge::ui::<name>::...` | Each is under `forge::ui::<name>`. If you need one and no guide shows its use, say so rather than guess its methods |
 
 A screen that uses several of them:
 

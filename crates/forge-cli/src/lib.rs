@@ -163,6 +163,16 @@ pub fn check_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The version of the UI toolkit this Forge was built with, read from
+/// Forge's own manifest when this command was compiled.
+fn kit_version() -> &'static str {
+    include_str!("../../../Cargo.toml")
+        .lines()
+        .find_map(|line| line.strip_prefix("gpui-kit = \""))
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or("0.11.0")
+}
+
 /// Creates the project `name` in a new folder of that name inside `parent`.
 /// Returns the folder. Refuses to write into a folder that has anything in it.
 pub fn new_project(parent: &Path, name: &str, template: &str, forge: &ForgeSource) -> anyhow::Result<PathBuf> {
@@ -181,11 +191,14 @@ pub fn new_project(parent: &Path, name: &str, template: &str, forge: &ForgeSourc
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n\
          # Forge is not published yet, so this points at where it was found.\n\
          forge = {}\nanyhow = \"1\"\n\n\
+         # For tests that drive a window. Keep it at the version Forge uses.\n\
+         [dev-dependencies]\ngpui-kit = {{ version = \"{}\", features = [\"test-support\"] }}\n\n\
          # Dependencies are rarely debugged, and their debug info is most of a build's size.\n\
          [profile.dev.package.\"*\"]\ndebug = false\n\n\
          # For the build you ship: `cargo build --profile dist`.\n\
          [profile.dist]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\nstrip = true\n",
-        forge.dependency()
+        forge.dependency(),
+        kit_version()
     );
     let main_rs = template.main_rs.replace(TEMPLATE_TITLE, &title_of(name)).replace(TEMPLATE_ID, name);
     let files = [
@@ -396,6 +409,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         run(&arguments(&["new", "trip-planner"]), dir.path()).unwrap();
         let app = dir.path().join("trip-planner");
+
+        // What a window test needs is already in the manifest, at Forge's version.
+        let manifest = std::fs::read_to_string(app.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains(&format!("gpui-kit = {{ version = \"{}\", features = [\"test-support\"] }}", kit_version())), "{manifest}");
+        assert!(kit_version().starts_with(|first: char| first.is_ascii_digit()));
 
         // Notes that name the app and point at where its guides are.
         let notes = std::fs::read_to_string(app.join("CLAUDE.md")).unwrap();

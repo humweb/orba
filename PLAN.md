@@ -73,7 +73,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 ### Guides and skills
 
-- The code samples are compiled, not run. A sample can compile and still describe behaviour wrongly.
+- The code samples are compiled, and the test file in the testing guide is run, but the rest are not run: a sample can compile and still describe behaviour wrongly.
+- They were tried once: an agent with no other knowledge built an inventory app (an editable grid over SQLite, two assistant tools, a command, sixteen tests) from a generated project in about five compile-fix cycles. What it reported wrong or missing was fixed; the fixed guides have not been tried again.
 - The guides cover what an app usually needs. The server, plugins written in JavaScript, batch processing, typed network endpoints and custom database drivers are documented only in their crates' own doc comments.
 - The component table names the common components. The rest of the kit's components are not described; the `gallery` example shows some.
 - An app's copy of the guides is as old as the Forge that made it, until `forge skills` is run again.

@@ -36,7 +36,9 @@ Skills in `.claude/skills/` (`forge-app`, `forge-views`, `forge-data-grid`, `for
 - If the guides do not show a way to do something, say so. Do not invent an API.
 - After changing state in a view, call `cx.notify()`.
 - Colours come from `cx.theme()`, so light and dark both work.
-- Never block the UI thread with a database or network call: use `cx.spawn`.
+- Do not make the window wait: network calls, other people's databases and anything slow go in `cx.spawn`. A quick read of the app's own small SQLite table in a handler is fine. Never query in `render`.
+- Tests live in `tests/` and import from the app's library, so keep views and stores in `src/lib.rs` and its modules, with `src/main.rs` only starting the app.
+- The guides mention examples "in the Forge repository". Those are not in this project.
 - Secrets go in the system keychain (`AppSecrets`), never in settings, files or source.
 - Bind values in SQL. Never paste them into a statement.
 - Anything the assistant can do that changes, deletes, sends or spends is a tool marked `requires_approval`.

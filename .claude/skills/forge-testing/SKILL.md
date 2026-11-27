@@ -15,39 +15,20 @@ Read `docs/testing.md`. It has the set-up, the calls for clicking, typing and re
 
 ## A window test
 
-```rust,ignore
-// tests/counter.rs
-extern crate gpui_kit as gpui;
+`docs/testing.md` has a whole test file that is compiled and run with Forge's own tests: a view with a button and a field, and a grid that is searched and edited. Copy its `open` and `in_window` helpers and its imports exactly.
 
-use forge::kit::*;
-use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{TestAppContext, WindowOptions};
-use my_app::Counter;
+The two things that go wrong first:
 
-#[gpui_kit::test]
-fn clicking_more_adds_one(cx: &mut TestAppContext) {
-    let (window, view) = cx.update(|cx| {
-        gpui_kit::init(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Counter::default())).unwrap()
-    });
-    let window: AnyWindowHandle = window.into();
-    cx.update_window(window, |_, window, cx| {
-        window.render_frame(cx);
-        window.click("more", cx);
-    })
-    .unwrap();
-    cx.run_until_parked();
-    assert_eq!(view.read_with(cx, |counter, _| counter.count), 1);
-}
-```
-
-`Cargo.toml` needs `gpui-kit = { version = "<the version Forge uses>", features = ["test-support"] }` under `[dev-dependencies]`. Views under test must be reachable from the test, so keep them in `src/lib.rs` (with `main.rs` a thin caller) or a module the test can import.
+- Do not write `use forge::kit::*;` in a test file. It clashes with `#[test]` and the error (`recursion limit reached while expanding #[test]`) does not say why. Name the items.
+- The view under test must be importable: keep views and stores in `src/lib.rs` or its `pub mod`s, with `src/main.rs` only calling them.
 
 ## Checklist
 
 - `window.render_frame(cx)` before finding or clicking anything.
 - `cx.run_until_parked()` after acting, before asserting.
 - Elements are found by the id the view gave them. Your own `div`s also need `.test_support()`, and `.aria_label(text)` to be read back with `.label()`.
-- Work on real threads (the agent loop, databases): `cx.executor().allow_parking()` first, then poll until the view shows the result, with a deadline.
+- `cx.run_until_parked()` covers `cx.spawn` and `cx.background_executor()` work, including local SQLite. Work on Tokio or real threads (the agent loop, `forge::db`): `cx.executor().allow_parking()` first, then poll until the view shows the result, with a deadline.
+- To type in a field, click it first, and press `cmd-a` before typing to replace what it holds.
+- To test editing a grid cell: `edit_cell(row, column, window, cx)`, `cmd-a`, type, `enter`. `set_cell` does not record a change.
 - Shortcuts only work after `forge::app::init(cx)` and `forge::grid::init(cx)`.
 - Make each test prove something: check it fails when the behaviour is broken.

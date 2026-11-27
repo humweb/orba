@@ -2,7 +2,7 @@
 
 Forge is a Rust framework for desktop apps with AI built in. An app made with it runs on the user's machine; a server is optional.
 
-These guides are written to be read by a person or by an AI coding agent. Every Rust sample in them is compiled against the framework when its tests run, so what they show is what works.
+These guides are written to be read by a person or by an AI coding agent. The Rust samples in them are compiled against the framework when its tests run, and the test file in the testing guide is run as well, so what they show is what works.
 
 | Guide | Read it when |
 |---|---|
@@ -31,4 +31,4 @@ Where things are:
 | `forge-retrieval` | `forge::retrieval::` | Indexing documents for a model to search |
 | `forge-sync` | `forge::sync::` | Reconciling offline changes with a server |
 
-`PLAN.md` at the root of the Forge repository lists what is built and the known limits of each part. Check it before promising a feature.
+Some guides mention examples such as `examples/dbclient`. Those are in the Forge repository, not in an app made with `forge new`. So is `PLAN.md`, which lists what is built and the known limits of each part.

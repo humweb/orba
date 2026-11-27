@@ -53,8 +53,9 @@ impl Orders {
 - Use the same `app_id` everywhere, and never change it once the app has users.
 - Migrations are numbered from 1 with no gaps. Never edit one that has shipped; add the next.
 - Bind every value (`?1` with rusqlite, `?` with `forge::db::Statement::bind`). Never format a value into SQL.
-- `db.with` blocks. From a view, call it inside `cx.background_executor().spawn(...)` if the query may be slow, then update the view.
-- `forge::db` calls are async and need Tokio: await them inside `cx.spawn`.
-- Group writes that must all happen in `db.transaction(vec![...])`; add `.expecting(1)` to a statement that must change exactly one row.
+- `db.with` blocks. A quick read or write of a small local table is fine in an event handler; anything that may take noticeable time goes in `cx.background_executor().spawn(...)`, then update the view. Never in `render`.
+- Writes to the app's own database that must all happen: `let transaction = connection.transaction()?; ...; transaction.commit()?;` inside `db.with`.
+- `forge::db` (other people's databases) is a different API: its calls are async and need Tokio, so await them inside `cx.spawn`; group writes with `db.transaction(vec![...])` and add `.expecting(1)` to a statement that must change exactly one row.
+- Starting rows go in the migration that creates the table.
 - Open the store once (in `main`, or a plugin's `activate`) and share it: `Database` is cheap to clone. To reach it from views, put it in a global: `cx.set_global(...)` with a type that implements `forge::kit::Global`.
 - Tests use `Database::open_in_memory()` and `forge::data::MemorySecrets`.
