@@ -112,7 +112,9 @@ pub fn new_project(parent: &Path, name: &str, template: &str, forge: &ForgeSourc
          # Forge is not published yet, so this points at where it was found.\n\
          forge = {}\nanyhow = \"1\"\n\n\
          # Dependencies are rarely debugged, and their debug info is most of a build's size.\n\
-         [profile.dev.package.\"*\"]\ndebug = false\n",
+         [profile.dev.package.\"*\"]\ndebug = false\n\n\
+         # For the build you ship: `cargo build --profile dist`.\n\
+         [profile.dist]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\nstrip = true\n",
         forge.dependency()
     );
     let main_rs = template.main_rs.replace(TEMPLATE_TITLE, &title_of(name)).replace(TEMPLATE_ID, name);
@@ -198,6 +200,8 @@ mod tests {
         assert!(main_rs.contains("const APP_ID: &str = \"trip-planner\";"));
         assert!(!main_rs.contains("Template App") && !main_rs.contains("template-app"));
         assert!(folder.join(".gitignore").is_file() && folder.join("rust-toolchain.toml").is_file());
+        // A new app can be built for shipping from the start.
+        assert!(manifest.contains("[profile.dist]") && manifest.contains("lto = \"thin\""));
     }
 
     #[test]
