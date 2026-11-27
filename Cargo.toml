@@ -16,6 +16,7 @@ forge-net = { path = "crates/forge-net" }
 forge-plugin = { path = "crates/forge-plugin" }
 forge-retrieval = { path = "crates/forge-retrieval" }
 forge-server = { path = "crates/forge-server" }
+forge-sync = { path = "crates/forge-sync" }
 gpui-kit = "0.11.0"
 anyhow = "1"
 futures = "0.3"

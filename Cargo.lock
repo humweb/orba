@@ -2888,6 +2888,7 @@ dependencies = [
  "forge-mcp",
  "forge-net",
  "forge-retrieval",
+ "forge-sync",
  "futures",
  "gpui-kit",
  "image",
@@ -2992,6 +2993,20 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+]
+
+[[package]]
+name = "forge-sync"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge-data",
+ "forge-net",
+ "forge-server",
+ "futures",
+ "serde",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -9361,6 +9376,7 @@ dependencies = [
  "forge-ai",
  "forge-data",
  "forge-server",
+ "forge-sync",
  "tokio",
 ]
 
@@ -9790,6 +9806,15 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "studio"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "forge",
+ "serde",
 ]
 
 [[package]]

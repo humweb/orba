@@ -1,0 +1,17 @@
+[package]
+name = "forge-sync"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+forge-data.workspace = true
+forge-net.workspace = true
+anyhow.workspace = true
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
+[dev-dependencies]
+forge-server.workspace = true
+futures.workspace = true
+tempfile = "3.27.0"

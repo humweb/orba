@@ -1,0 +1,10 @@
+[package]
+name = "studio"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+forge.workspace = true
+anyhow.workspace = true
+serde = { version = "1", features = ["derive"] }

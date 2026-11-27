@@ -20,6 +20,7 @@
 //! Optional settings:
 //! - `FORGE_SERVER_ADDR`: where to listen, `127.0.0.1:8787` unless set.
 //! - `FORGE_TLS_CERT` and `FORGE_TLS_KEY`: PEM files; serves HTTPS when both are set.
+//! - `FORGE_SYNC_DB`: the SQLite file synced documents are kept in, `forge-sync.db` unless set.
 //! - `FORGE_USAGE_DB`: the SQLite file usage is kept in, `forge-usage.db` unless set.
 //! - `FORGE_TOKENS_PER_DAY`: each caller's daily token limit, 2,000,000 unless set.
 
@@ -27,6 +28,7 @@ use anyhow::Context as _;
 use forge_ai::{Anthropic, MockModel};
 use forge_data::Database;
 use forge_server::{Limits, Server, SqliteUsage};
+use forge_sync::{SyncEndpoint, SyncHub};
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -39,7 +41,13 @@ async fn main() -> anyhow::Result<()> {
     };
     let usage_db = setting("FORGE_USAGE_DB").unwrap_or_else(|| "forge-usage.db".to_owned());
 
+    // Keeps each caller's synced documents, for apps that work offline.
+    let hub = SyncHub::new(Database::open(setting("FORGE_SYNC_DB").unwrap_or_else(|| "forge-sync.db".to_owned()))?)?;
     let mut server = Server::new()
+        .endpoint::<SyncEndpoint, _, _>(move |caller, request| {
+            let hub = hub.clone();
+            async move { hub.exchange(&caller.id, request) }
+        })
         .bearer_tokens([("example-app", token)])
         .usage_store(SqliteUsage::new(Database::open(&usage_db)?)?)
         .limits(Limits { requests_per_minute: Some(120), tokens_per_day: Some(tokens_per_day), ..Limits::default() });

@@ -16,6 +16,7 @@ pub use forge_data as data;
 pub use forge_mcp as mcp;
 pub use forge_net as net;
 pub use forge_retrieval as retrieval;
+pub use forge_sync as sync;
 pub use gpui_kit as kit;
 pub use plugin::{Command, Plugin, Registry};
 
