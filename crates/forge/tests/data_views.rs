@@ -15,6 +15,7 @@ use gpui_kit::{AnyWindowHandle, App, AppContext as _, Bounds, Entity, Point, Ren
 fn open<V: Render>(cx: &mut TestAppContext, build: impl FnOnce(&mut Window, &mut gpui_kit::Context<V>) -> V + 'static) -> (AnyWindowHandle, Entity<V>) {
     cx.update(|cx| {
         gpui_kit::init(cx);
+        forge::grid::init(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds { origin: Point::default(), size: size(px(900.), px(600.)) })),
             ..Default::default()
@@ -1076,4 +1077,264 @@ fn a_row_s_menu_duplicates_and_removes_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert!(grid.read_with(cx, |grid, cx| grid.is_deleted(0, cx)));
     assert_eq!(changes(cx, &grid).len(), 2);
+}
+
+fn current(cx: &mut TestAppContext, grid: &Entity<DataGrid>) -> Option<(usize, usize)> {
+    grid.read_with(cx, |grid, cx| grid.current_cell(cx))
+}
+
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
+    for key in keys {
+        in_window(cx, window, |window, cx| window.press(key, cx));
+        cx.run_until_parked();
+    }
+}
+
+fn clipboard(cx: &mut TestAppContext) -> Option<String> {
+    cx.update(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+}
+
+#[gpui_kit::test]
+fn the_keyboard_moves_between_cells_and_edits_them(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+    assert_eq!(current(cx, &grid), None);
+
+    // A click makes a cell current; the arrows move from it.
+    in_window(cx, window, |window, cx| window.click(cell(0, 1), cx));
+    assert_eq!(current(cx, &grid), Some((0, 1)));
+    press(cx, window, &["right", "right", "left", "down"]);
+    assert_eq!(current(cx, &grid), Some((1, 2)));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(1));
+    // The ends of a row stop the arrows.
+    press(cx, window, &["left", "left", "left", "left"]);
+    assert_eq!(current(cx, &grid), Some((1, 0)));
+    // A cell that cannot be edited can be current, but Enter does nothing there.
+    press(cx, window, &["enter"]);
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // Enter edits, Enter confirms, and the keyboard is the grid's again.
+    press(cx, window, &["right", "enter"]);
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    in_window(cx, window, |window, _| assert_eq!(window.find("forge-grid-edit").value(), Some("1")));
+    type_and(cx, window, "6", "enter");
+    assert_eq!(latest(&edits), Some((1, 1, Cell::Int(6))));
+    press(cx, window, &["down"]);
+    assert_eq!(current(cx, &grid), Some((2, 1)));
+
+    // F2 edits too; Escape gives up and still leaves the keyboard with the grid.
+    press(cx, window, &["f2"]);
+    type_and(cx, window, "99", "escape");
+    assert_eq!(latest(&edits), None);
+    press(cx, window, &["up"]);
+    assert_eq!(current(cx, &grid), Some((1, 1)));
+
+    // Space ticks a checkbox, and Enter does the same.
+    press(cx, window, &["right", "right", "space"]);
+    assert_eq!(latest(&edits), Some((1, 3, Cell::Bool(false))));
+    press(cx, window, &["enter"]);
+    assert_eq!(latest(&edits), Some((1, 3, Cell::Bool(false))));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+
+    // Enter on a choice opens its list, which the arrows then move through.
+    press(cx, window, &["right", "enter", "up", "enter"]);
+    assert_eq!(latest(&edits), Some((1, 4, Cell::from("packed"))));
+    assert_eq!(current(cx, &grid), Some((1, 4)));
+}
+
+#[gpui_kit::test]
+fn tab_walks_the_cells_and_confirms_what_was_typed(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+    in_window(cx, window, |window, cx| window.click(cell(0, 8), cx));
+
+    // Past the last cell of a row is the first of the next, and back again.
+    press(cx, window, &["tab"]);
+    assert_eq!(current(cx, &grid), Some((1, 0)));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(1));
+    press(cx, window, &["shift-tab"]);
+    assert_eq!(current(cx, &grid), Some((0, 8)));
+    press(cx, window, &["shift-tab", "shift-tab"]);
+    assert_eq!(current(cx, &grid), Some((0, 6)));
+    // At the very end there is nowhere further.
+    grid.update(cx, |grid, cx| grid.set_current_cell(2, 8, cx));
+    press(cx, window, &["tab"]);
+    assert_eq!(current(cx, &grid), Some((2, 8)));
+
+    // While typing, Tab keeps what was typed and moves on.
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 1, cx));
+    press(cx, window, &["enter"]);
+    type_and(cx, window, "41", "tab");
+    assert_eq!(latest(&edits), Some((0, 1, Cell::Int(41))));
+    assert_eq!(current(cx, &grid), Some((0, 2)));
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    // And the next key is the grid's.
+    press(cx, window, &["enter"]);
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    type_and(cx, window, "1.5", "shift-tab");
+    assert_eq!(latest(&edits), Some((0, 2, Cell::Float(1.5))));
+    assert_eq!(current(cx, &grid), Some((0, 1)));
+}
+
+#[gpui_kit::test]
+fn typing_on_a_cell_starts_an_edit_with_what_was_typed(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+    let key = |cx: &mut TestAppContext, key: &'static str, typed: &str| {
+        let mut keystroke = gpui_kit::Keystroke::parse(key).unwrap();
+        keystroke.key_char = Some(typed.to_owned());
+        cx.dispatch_keystroke(window, keystroke);
+        cx.run_until_parked();
+    };
+
+    in_window(cx, window, |window, cx| window.click(cell(0, 8), cx));
+    key(cx, "h", "h");
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    // The character replaces what was there, and typing carries on from it.
+    in_window(cx, window, |window, cx| {
+        assert_eq!(window.find("forge-grid-edit").value(), Some("h"));
+        window.input("i", cx);
+        window.press("enter", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(latest(&edits), Some((0, 8, Cell::from("hi"))));
+
+    // A letter is not the start of a number, so the field opens empty.
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 1, cx));
+    key(cx, "x", "x");
+    in_window(cx, window, |window, _| assert_eq!(window.find("forge-grid-edit").value(), Some("")));
+    press(cx, window, &["escape"]);
+    key(cx, "7", "7");
+    press(cx, window, &["enter"]);
+    assert_eq!(latest(&edits), Some((0, 1, Cell::Int(7))));
+
+    // In a list of choices a letter goes to the choice that starts with it.
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 4, cx));
+    key(cx, "s", "s");
+    press(cx, window, &["enter"]);
+    assert_eq!(latest(&edits), Some((0, 4, Cell::from("sent"))));
+
+    // A key held with Cmd is a shortcut, not something typed.
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 8, cx));
+    key(cx, "cmd-j", "j");
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+}
+
+#[gpui_kit::test]
+fn cells_can_be_emptied_copied_cut_and_pasted(cx: &mut TestAppContext) {
+    let (window, grid, edits) = orders(cx);
+
+    // Backspace empties: no value for a number, and for text that allows it.
+    in_window(cx, window, |window, cx| window.click(cell(0, 1), cx));
+    press(cx, window, &["backspace"]);
+    assert_eq!(latest(&edits), Some((0, 1, Cell::Null)));
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 8, cx));
+    press(cx, window, &["delete"]);
+    assert_eq!(latest(&edits), Some((0, 8, Cell::Null)));
+    // A cell that cannot be edited is left alone.
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 0, cx));
+    press(cx, window, &["backspace"]);
+    assert_eq!(latest(&edits), None);
+
+    // Copy takes the cell as text, even one that cannot be edited.
+    press(cx, window, &["cmd-c"]);
+    assert_eq!(clipboard(cx).as_deref(), Some("1"));
+    grid.update(cx, |grid, cx| grid.set_current_cell(0, 5, cx));
+    press(cx, window, &["cmd-c"]);
+    assert_eq!(clipboard(cx).as_deref(), Some("2026-11-10"));
+    // Paste reads it as the kind of value the column holds.
+    grid.update(cx, |grid, cx| grid.set_current_cell(2, 5, cx));
+    press(cx, window, &["cmd-v"]);
+    assert_eq!(latest(&edits), Some((2, 5, Cell::from("2026-11-10"))));
+    // What is not such a value is not pasted: a date into a number, a
+    // word into a list that does not have it.
+    grid.update(cx, |grid, cx| grid.set_current_cell(2, 1, cx));
+    press(cx, window, &["cmd-v"]);
+    grid.update(cx, |grid, cx| grid.set_current_cell(2, 4, cx));
+    press(cx, window, &["cmd-v"]);
+    assert_eq!(latest(&edits), None);
+    cx.update(|cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("sent".into())));
+    press(cx, window, &["cmd-v"]);
+    assert_eq!(latest(&edits), Some((2, 4, Cell::from("sent"))));
+
+    // Cut copies and empties.
+    grid.update(cx, |grid, cx| grid.set_current_cell(2, 7, cx));
+    press(cx, window, &["cmd-x"]);
+    assert_eq!(clipboard(cx).as_deref(), Some("23:59:59"));
+    assert_eq!(latest(&edits), Some((2, 7, Cell::Null)));
+}
+
+#[gpui_kit::test]
+fn a_grid_that_is_not_editable_copies_the_chosen_row(cx: &mut TestAppContext) {
+    let (window, grid) = grid(cx);
+    in_window(cx, window, |window, cx| window.click(("row", 1usize), cx));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(1));
+    press(cx, window, &["cmd-c"]);
+    assert_eq!(clipboard(cx).as_deref(), Some("Ada\tEngines\t36\ttrue"));
+    // There is no cell to act on, so the other keys do nothing.
+    assert_eq!(current(cx, &grid), None);
+    press(cx, window, &["enter", "backspace", "cmd-v", "cmd-z", "cmd-d"]);
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row_count(cx)), 5);
+}
+
+#[gpui_kit::test]
+fn shortcuts_undo_redo_and_change_rows_in_a_grid_keeping_changes(cx: &mut TestAppContext) {
+    let (window, grid, _) = kept(cx);
+    let saves = Rc::new(RefCell::new(0));
+    let count = saves.clone();
+    cx.update(|cx| {
+        cx.subscribe(&grid, move |_, event: &GridEvent, _| {
+            if *event == GridEvent::SaveRequested {
+                *count.borrow_mut() += 1;
+            }
+        })
+        .detach()
+    });
+
+    in_window(cx, window, |window, cx| window.click(cell(0, 1), cx));
+    press(cx, window, &["enter"]);
+    type_and(cx, window, "5", "enter");
+    press(cx, window, &["backspace"]);
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Null);
+    // Undo, twice, then redo once.
+    press(cx, window, &["cmd-z"]);
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(5));
+    press(cx, window, &["cmd-z"]);
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(2));
+    press(cx, window, &["cmd-shift-z"]);
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(5));
+
+    // While typing in a cell, undo belongs to the typing, not to the grid.
+    press(cx, window, &["enter"]);
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.input("77", cx);
+        window.press("cmd-z", cx);
+    });
+    cx.run_until_parked();
+    assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
+    assert_eq!(value(cx, &grid, 0, 1), Cell::Int(5));
+    press(cx, window, &["escape"]);
+
+    // Rows: duplicate the chosen one, add an empty one, remove one.
+    press(cx, window, &["cmd-d"]);
+    assert_eq!(grid.read_with(cx, |grid, cx| (grid.row_count(cx), grid.selected(cx))), (4, Some(3)));
+    assert_eq!(value(cx, &grid, 3, 1), Cell::Int(5));
+    press(cx, window, &["cmd-i"]);
+    assert_eq!(grid.read_with(cx, |grid, cx| (grid.row_count(cx), grid.selected(cx))), (5, Some(4)));
+    press(cx, window, &["up", "up", "cmd-backspace"]);
+    assert!(grid.read_with(cx, |grid, cx| grid.is_deleted(2, cx)));
+    assert_eq!(changes(cx, &grid).len(), 4);
+    press(cx, window, &["cmd-z"]);
+    assert!(!grid.read_with(cx, |grid, cx| grid.is_deleted(2, cx)));
+
+    // Saving is the app's to do: the grid asks, with what was being typed kept.
+    grid.update(cx, |grid, cx| grid.set_current_cell(1, 1, cx));
+    press(cx, window, &["enter"]);
+    in_window(cx, window, |window, cx| {
+        window.press("cmd-a", cx);
+        window.input("8", cx);
+        window.press("cmd-s", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(*saves.borrow(), 1);
+    assert_eq!(value(cx, &grid, 1, 1), Cell::Int(8));
 }

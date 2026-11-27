@@ -19,6 +19,9 @@
 //! above the table or by right-clicking a row. Nothing reaches the
 //! database until Apply, which saves every pending change together or,
 //! if any one of them fails, none; until then anything can be undone.
+//! All of it works from the keyboard: arrows and Tab move between cells,
+//! Enter or simply typing edits one, and the usual keys copy, paste,
+//! undo and save (see `forge::grid::init` for the full list).
 //! Rows are found by the table's primary key, so tables without one, and
 //! views, are read-only. Every value is sent apart from its statement,
 //! never pasted into it.
@@ -91,6 +94,12 @@ impl Client {
         };
         let subscriptions = vec![
             cx.subscribe(&data, inspect),
+            // Cmd-S in the table applies, as the button does.
+            cx.subscribe_in(&data, window, |this, _, event: &GridEvent, window, cx| {
+                if *event == GridEvent::SaveRequested && !this.saving {
+                    this.apply(window, cx);
+                }
+            }),
             cx.subscribe(&results, inspect),
             cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -419,9 +428,9 @@ impl Render for Client {
             })))
             .child(div().flex_1())
             .child(div().px_2().text_xs().text_color(muted).child(if self.pending == 0 {
-                "Double-click a cell to edit \u{b7} right-click a row for more".to_owned()
+                "Enter or double-click to edit \u{b7} Tab to move \u{b7} right-click a row for more".to_owned()
             } else {
-                format!("{} not yet saved", pending(self.pending))
+                format!("{} not yet saved \u{b7} {} to apply", pending(self.pending), if cfg!(target_os = "macos") { "\u{2318}S" } else { "Ctrl+S" })
             }))
             .child(Button::new("discard").small().label("Discard").disabled(busy || self.pending == 0).on_click(cx.listener(|this, _, _, cx| {
                 this.data.update(cx, |grid, cx| grid.discard_changes(cx));

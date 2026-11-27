@@ -44,6 +44,77 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::base::ElementExt as _;
 use gpui_kit::*;
 
+actions!(
+    forge_grid,
+    [
+        /// Start editing the current cell, or confirm the edit under way.
+        EditCell,
+        /// Move to the next cell, confirming any edit.
+        NextCell,
+        /// Move to the previous cell, confirming any edit.
+        PrevCell,
+        /// Empty the current cell.
+        ClearCell,
+        /// Add a row.
+        AddRow,
+        /// Duplicate the chosen row.
+        DuplicateRow,
+        /// Mark the chosen row to be removed.
+        DeleteRow,
+        /// Ask the app to save the pending changes.
+        Save,
+    ]
+);
+
+/// The key context a grid's shortcuts are bound in.
+const KEYS: &str = "ForgeGrid";
+
+/// Binds the grid's keys. [`Forge::run`](crate::Forge::run) calls this;
+/// tests that press them call it themselves.
+///
+/// | Key | Does |
+/// |---|---|
+/// | Arrows | Move between cells |
+/// | Enter, F2 | Edit the cell; Enter again confirms |
+/// | Any character | Edit the cell, starting with that character |
+/// | Space | Tick or clear a checkbox |
+/// | Tab, Shift-Tab | Next and previous cell, confirming an edit |
+/// | Escape | Give up an edit |
+/// | Backspace, Delete | Empty the cell |
+/// | Cmd-C, Cmd-X, Cmd-V | Copy, cut and paste the cell; copy the row if no cell is current |
+/// | Cmd-Z, Cmd-Shift-Z | Undo and redo |
+/// | Cmd-I, Cmd-D, Cmd-Backspace | Add, duplicate and remove a row |
+/// | Cmd-S | Ask the app to save ([`GridEvent::SaveRequested`]) |
+///
+/// Cmd is Ctrl off macOS. Undo, redo and the row keys need the grid to be
+/// [keeping changes](DataGrid::track_changes).
+pub fn init(cx: &mut App) {
+    use gpui_kit::base::input::{Cut, Paste, Redo, Undo};
+    // Cmd on macOS, Ctrl elsewhere.
+    #[cfg(target_os = "macos")]
+    let [add, duplicate, remove, save, undo, redo, cut, paste] = ["cmd-i", "cmd-d", "cmd-backspace", "cmd-s", "cmd-z", "cmd-shift-z", "cmd-x", "cmd-v"];
+    #[cfg(not(target_os = "macos"))]
+    let [add, duplicate, remove, save, undo, redo, cut, paste] = ["ctrl-i", "ctrl-d", "ctrl-backspace", "ctrl-s", "ctrl-z", "ctrl-shift-z", "ctrl-x", "ctrl-v"];
+    cx.bind_keys([
+        KeyBinding::new("enter", EditCell, Some(KEYS)),
+        KeyBinding::new("f2", EditCell, Some(KEYS)),
+        KeyBinding::new("tab", NextCell, Some(KEYS)),
+        KeyBinding::new("shift-tab", PrevCell, Some(KEYS)),
+        KeyBinding::new("backspace", ClearCell, Some(KEYS)),
+        KeyBinding::new("delete", ClearCell, Some(KEYS)),
+        KeyBinding::new(add, AddRow, Some(KEYS)),
+        KeyBinding::new(duplicate, DuplicateRow, Some(KEYS)),
+        KeyBinding::new(remove, DeleteRow, Some(KEYS)),
+        KeyBinding::new(save, Save, Some(KEYS)),
+        // The same actions a text field and the Edit menu use, so the
+        // menu's Undo and Paste reach a grid too. Copy is bound by the kit.
+        KeyBinding::new(undo, Undo, Some(KEYS)),
+        KeyBinding::new(redo, Redo, Some(KEYS)),
+        KeyBinding::new(cut, Cut, Some(KEYS)),
+        KeyBinding::new(paste, Paste, Some(KEYS)),
+    ]);
+}
+
 /// One value in the grid.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Cell {
@@ -310,6 +381,8 @@ pub enum GridEvent {
     /// something was edited, added, removed, undone or redone. Ask for
     /// them with [`DataGrid::changes`].
     Changed,
+    /// The user pressed the key for saving while the grid is keeping changes.
+    SaveRequested,
 }
 
 /// A change the user made to one cell.
@@ -377,6 +450,12 @@ pub struct Rows {
     /// do to bring back each thing taken back.
     undo: Vec<Step>,
     redo: Vec<Step>,
+    /// The cell the keyboard acts on: a row, numbered as it was given,
+    /// and a column. Its row is the chosen row.
+    cursor: Option<(usize, usize)>,
+    /// Set when an edit ends by the keyboard or a pick, so that the
+    /// grid takes the keyboard back and the next key works.
+    refocus: bool,
 }
 
 enum Outgoing {
@@ -524,7 +603,7 @@ impl Rows {
                 });
                 let with_calendar = matches!(kind, CellKind::Date | CellKind::DateTime);
                 subscriptions.push(cx.subscribe(&input, move |table, _, event: &InputEvent, cx| match event {
-                    InputEvent::PressEnter { .. } => Rows::confirm(table, cx),
+                    InputEvent::PressEnter { .. } => Rows::accept(table, cx),
                     // Clicking or tabbing away confirms too. Under a calendar
                     // the field loses the focus to it, which is not leaving.
                     InputEvent::Blur if !with_calendar => Rows::confirm(table, cx),
@@ -541,7 +620,7 @@ impl Rows {
                         let Some(date) = date.start() else { return };
                         if !with_time {
                             // Picking the day is the whole answer.
-                            Rows::finish(table, Some(Cell::Text(date.to_string().into())), cx);
+                            Rows::finish_here(table, Some(Cell::Text(date.to_string().into())), cx);
                             return;
                         }
                         // The day changes and the time stays; Enter confirms.
@@ -584,6 +663,36 @@ impl Rows {
             Editor::Choice { .. } => None,
         };
         Rows::finish(table, value, cx);
+    }
+
+    /// Ends the edit under way as [`finish`](Self::finish) does, and has
+    /// the grid take the keyboard back. For edits ended by a key or a pick,
+    /// not by clicking somewhere else, which has its own claim on the focus.
+    fn finish_here(table: &mut TableState<Self>, value: Option<Cell>, cx: &mut Context<TableState<Self>>) {
+        if table.delegate().editing.is_some() {
+            table.delegate_mut().refocus = true;
+        }
+        Rows::finish(table, value, cx);
+    }
+
+    /// What emptying a cell leaves in it: no value where that is allowed
+    /// or the column is not text, and empty text otherwise.
+    fn cleared(&self, column: usize) -> Cell {
+        match self.columns.get(column) {
+            Some(spec) if !spec.nullable && matches!(spec.kind, CellKind::Text | CellKind::Auto) => Cell::Text("".into()),
+            _ => Cell::Null,
+        }
+    }
+
+    /// Reads pasted text as a value for a column, if it is one.
+    fn pasted(&self, row: usize, column: usize, text: &str) -> Option<Cell> {
+        let spec = self.columns.get(column)?;
+        let before = self.rows.get(row)?.get(column)?;
+        match &spec.kind {
+            CellKind::Choice(_) if text.is_empty() => spec.nullable.then_some(Cell::Null),
+            CellKind::Choice(choices) => choices.iter().find(|choice| choice.as_ref() == text).map(|choice| Cell::Text(choice.clone())),
+            kind => kind.read(text, before),
+        }
     }
 
     /// Ends the edit under way with a value, or with `None` to give it up.
@@ -745,6 +854,7 @@ impl Rows {
         });
         self.undo.clear();
         self.redo.clear();
+        self.cursor = None;
         self.outbox.push(Outgoing::Changed);
         self.rows_changed();
     }
@@ -752,6 +862,7 @@ impl Rows {
     /// Drops the changes being kept without putting anything back, for
     /// when the rows themselves are replaced.
     fn forget_changes(&mut self) {
+        self.cursor = None;
         if !self.states.is_empty() || !self.undo.is_empty() || !self.redo.is_empty() {
             self.states.clear();
             self.undo.clear();
@@ -923,8 +1034,9 @@ impl Rows {
     fn accept(table: &mut TableState<Self>, cx: &mut Context<TableState<Self>>) {
         if let Some(Editing { editor: Editor::Choice { options, highlighted, .. }, .. }) = &table.delegate().editing {
             let picked = options.get(*highlighted).cloned();
-            Rows::finish(table, picked, cx);
-        } else {
+            Rows::finish_here(table, picked, cx);
+        } else if table.delegate().editing.is_some() {
+            table.delegate_mut().refocus = true;
             Rows::confirm(table, cx);
         }
     }
@@ -965,11 +1077,11 @@ impl Rows {
             // own action and the table into another; both are caught here
             // before either can act on it.
             .capture_action(cx.listener(|table, _: &gpui_kit::base::input::Escape, _, cx| {
-                Rows::finish(table, None, cx);
+                Rows::finish_here(table, None, cx);
                 cx.stop_propagation();
             }))
             .capture_action(cx.listener(|table, _: &gpui_kit::base::actions::Cancel, _, cx| {
-                Rows::finish(table, None, cx);
+                Rows::finish_here(table, None, cx);
                 cx.stop_propagation();
             }))
             .on_key_down(cx.listener(|table, event: &KeyDownEvent, _, cx| {
@@ -1005,7 +1117,7 @@ impl Rows {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|table, _, window, cx| {
-                            Rows::finish(table, Some(Cell::Null), cx);
+                            Rows::finish_here(table, Some(Cell::Null), cx);
                             window.prevent_default();
                             cx.stop_propagation();
                         }),
@@ -1038,7 +1150,7 @@ impl Rows {
                         .when(index == *highlighted, |this| this.bg(accent))
                         .when(*option == Cell::Null, |this| this.text_color(cx.theme().muted_foreground))
                         .hover(|this| this.bg(accent))
-                        .on_click(cx.listener(move |table, _, _, cx| Rows::finish(table, Some(picked.clone()), cx)))
+                        .on_click(cx.listener(move |table, _, _, cx| Rows::finish_here(table, Some(picked.clone()), cx)))
                         .child(option.text())
                 }));
                 frame
@@ -1145,6 +1257,9 @@ impl TableDelegate for Rows {
                 *column = moved(*column);
             }
         }
+        if let Some((_, column)) = &mut self.cursor {
+            *column = moved(*column);
+        }
         cx.notify();
     }
 
@@ -1193,7 +1308,13 @@ impl TableDelegate for Rows {
         let deleted = state.is_some_and(|state| state.deleted);
         // A cell that differs from what was given is picked out.
         let changed = state.is_some_and(|state| state.original.as_ref().is_some_and(|before| before.get(column) != Some(&cell)));
-        let marked = |this: Div| this.when(changed, |this| this.rounded_sm().bg(cx.theme().warning.opacity(0.25)));
+        // The cell the keyboard acts on is outlined.
+        let current = self.editable && original.is_some_and(|row| self.cursor == Some((row, column)));
+        let ring = cx.theme().ring;
+        let marked = |this: Div| {
+            this.when(changed, |this| this.rounded_sm().bg(cx.theme().warning.opacity(0.25)))
+                .when(current, |this| this.relative().child(div().absolute().inset_0().rounded_sm().border_1().border_color(ring)))
+        };
         let can_edit = original.is_some_and(|row| self.can_edit(row, column));
         let spec = self.columns.get(column);
         if let (Some(original), true, Some(spec)) = (original, can_edit, spec.filter(|spec| spec.kind == CellKind::Bool)) {
@@ -1209,7 +1330,9 @@ impl TableDelegate for Rows {
                         .small()
                         .on_click(cx.listener(move |table, _: &bool, _, cx| {
                             Rows::confirm(table, cx);
-                            table.delegate_mut().record_edit(original, column, next_bool(&held, nullable));
+                            let data = table.delegate_mut();
+                            data.cursor = Some((original, column));
+                            data.record_edit(original, column, next_bool(&held, nullable));
                             cx.notify();
                         })),
                 )
@@ -1217,21 +1340,28 @@ impl TableDelegate for Rows {
         }
         let muted = cx.theme().muted_foreground;
         let text = div().truncate().when(cell == Cell::Null, |this| this.text_color(muted.opacity(0.6))).when(deleted, |this| this.line_through().text_color(muted)).child(cell.text());
-        let Some(original) = original.filter(|_| can_edit) else {
+        let Some(original) = original.filter(|_| self.editable) else {
             return if changed { marked(div().w_full()).child(text).into_any_element() } else { text.into_any_element() };
         };
+        // A cell that cannot be edited can still be made current, to copy it.
+        let name = if can_edit { "forge-grid-cell" } else { "forge-grid-fixed" };
         marked(div())
-            .id(("forge-grid-cell", original * 4096 + column))
+            .id((name, original * 4096 + column))
             .test_support()
             .aria_label(cell.text())
             .w_full()
-            // The first click chooses the row as usual; the second starts
-            // the edit. Either one confirms an edit under way elsewhere.
+            // Tall enough to click when it holds nothing.
+            .min_h_5()
+            // The first click chooses the row as usual and makes the cell
+            // current; the second starts the edit. Either one confirms an
+            // edit under way elsewhere.
             .on_click(cx.listener(move |table, event: &ClickEvent, window, cx| {
                 Rows::confirm(table, cx);
-                if event.click_count() == 2 {
+                table.delegate_mut().cursor = Some((original, column));
+                if event.click_count() == 2 && can_edit {
                     Rows::begin_edit(table, original, column, window, cx);
                 }
+                cx.notify();
             }))
             .child(text)
             .into_any_element()
@@ -1375,11 +1505,19 @@ impl DataGrid {
             states: HashMap::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            cursor: None,
+            refocus: false,
         };
         let table = cx.new(|cx| TableState::new(rows, window, cx));
         // What happens inside the table is left by it for the grid to announce.
-        cx.observe(&table, |_, table, cx| {
-            let outbox = table.update(cx, |table, _| std::mem::take(&mut table.delegate_mut().outbox));
+        cx.observe_in(&table, window, |_, table, window, cx| {
+            let (outbox, refocus) = table.update(cx, |table, _| {
+                let data = table.delegate_mut();
+                (std::mem::take(&mut data.outbox), std::mem::take(&mut data.refocus))
+            });
+            if refocus {
+                table.focus_handle(cx).focus(window, cx);
+            }
             let mut changed = false;
             for outgoing in outbox {
                 match outgoing {
@@ -1410,6 +1548,11 @@ impl DataGrid {
             match event {
                 TableEvent::SelectRow(row) => {
                     if let Some(row) = original(*row, cx) {
+                        // The keyboard's cell goes with the chosen row, keeping its column.
+                        table.update(cx, |table, _| {
+                            let data = table.delegate_mut();
+                            data.cursor = Some((row, data.cursor.map_or(0, |(_, column)| column)));
+                        });
                         cx.emit(GridEvent::RowSelected(row));
                     }
                 }
@@ -1614,6 +1757,213 @@ impl DataGrid {
         cx.notify();
     }
 
+    /// The cell the keyboard acts on: its row, numbered as it was given,
+    /// and its column. There is one once a row is chosen in an editable grid.
+    pub fn current_cell(&self, cx: &App) -> Option<(usize, usize)> {
+        let data = self.table.read(cx).delegate();
+        data.cursor.filter(|(row, column)| data.editable && *row < data.rows.len() && *column < data.columns.len() && data.order.contains(row))
+    }
+
+    /// Makes a cell current, choosing its row and bringing it into view.
+    pub fn set_current_cell(&mut self, row: usize, column: usize, cx: &mut Context<Self>) {
+        self.select(row, cx);
+        self.table.update(cx, |table, cx| {
+            if column < table.delegate().columns.len() {
+                table.delegate_mut().cursor = Some((row, column));
+                table.scroll_to_col(column, cx);
+                cx.notify();
+            }
+        });
+    }
+
+    /// Whether the keyboard is the grid's to act on: it is editable and
+    /// no editor has it.
+    fn ready(&self, cx: &App) -> bool {
+        let data = self.table.read(cx).delegate();
+        data.editable && data.editing.is_none()
+    }
+
+    /// Moves the current cell sideways. Past either end of a row, `wrap`
+    /// carries on into the next or previous row on screen.
+    fn step(&mut self, forward: bool, wrap: bool, cx: &mut Context<Self>) {
+        let Some((row, column)) = self.current_cell(cx).or_else(|| self.selected(cx).map(|row| (row, 0))) else { return };
+        let data = self.table.read(cx).delegate();
+        let last = data.columns.len().saturating_sub(1);
+        let view_row = data.order.iter().position(|&shown| shown == row);
+        let target = match (forward, column) {
+            (true, column) if column < last => Some((row, column + 1)),
+            (false, column) if column > 0 => Some((row, column - 1)),
+            _ if !wrap => None,
+            (true, _) => view_row.and_then(|at| data.order.get(at + 1)).map(|&next| (next, 0)),
+            (false, _) => view_row.and_then(|at| at.checked_sub(1)).and_then(|at| data.order.get(at)).map(|&previous| (previous, last)),
+        };
+        if let Some((row, column)) = target {
+            self.set_current_cell(row, column, cx);
+        }
+    }
+
+    fn on_edit_cell(&mut self, _: &EditCell, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_editing(cx) {
+            self.table.update(cx, |table, cx| Rows::accept(table, cx));
+        } else if let Some((row, column)) = self.current_cell(cx) {
+            self.edit_cell(row, column, window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    fn on_next_cell(&mut self, _: &NextCell, _: &mut Window, cx: &mut Context<Self>) {
+        self.tab(true, cx);
+    }
+
+    fn on_prev_cell(&mut self, _: &PrevCell, _: &mut Window, cx: &mut Context<Self>) {
+        self.tab(false, cx);
+    }
+
+    fn tab(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if !self.table.read(cx).delegate().editable || self.selected(cx).is_none() {
+            // Not a grid for the keyboard: Tab moves on to the next control.
+            return cx.propagate();
+        }
+        // Keeps what was typed, as a click on the next cell would.
+        self.table.update(cx, |table, cx| {
+            if table.delegate().editing.is_some() {
+                table.delegate_mut().refocus = true;
+                Rows::confirm(table, cx);
+            }
+        });
+        self.step(forward, true, cx);
+    }
+
+    fn on_clear_cell(&mut self, _: &ClearCell, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.ready(cx) || !self.clear_current(cx) {
+            cx.propagate();
+        }
+    }
+
+    /// Empties the current cell, if there is one that can be edited.
+    fn clear_current(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some((row, column)) = self.current_cell(cx).filter(|(row, column)| self.table.read(cx).delegate().can_edit(*row, *column)) else { return false };
+        self.change(cx, |data| {
+            let empty = data.cleared(column);
+            data.record_edit(row, column, empty);
+        });
+        true
+    }
+
+    /// The current cell as text, or the chosen row with tabs between its
+    /// cells when no cell is current. No value copies as nothing.
+    fn copied(&self, cx: &App) -> Option<String> {
+        let plain = |cell: &Cell| if *cell == Cell::Null { String::new() } else { cell.text().to_string() };
+        let data = self.table.read(cx).delegate();
+        match self.current_cell(cx) {
+            Some((row, column)) => Some(plain(&data.rows[row][column])),
+            None => self.selected(cx).map(|row| data.rows[row].iter().map(plain).collect::<Vec<_>>().join("\t")),
+        }
+    }
+
+    fn on_copy(&mut self, _: &gpui_kit::base::input::Copy, _: &mut Window, cx: &mut Context<Self>) {
+        match self.copied(cx).filter(|_| !self.is_editing(cx)) {
+            Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            None => cx.propagate(),
+        }
+    }
+
+    fn on_cut(&mut self, _: &gpui_kit::base::input::Cut, _: &mut Window, cx: &mut Context<Self>) {
+        match self.copied(cx).filter(|_| self.ready(cx) && self.current_cell(cx).is_some()) {
+            Some(text) if self.clear_current(cx) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
+            _ => cx.propagate(),
+        }
+    }
+
+    fn on_paste(&mut self, _: &gpui_kit::base::input::Paste, _: &mut Window, cx: &mut Context<Self>) {
+        let target = self.current_cell(cx).filter(|(row, column)| self.ready(cx) && self.table.read(cx).delegate().can_edit(*row, *column));
+        let (Some((row, column)), Some(text)) = (target, cx.read_from_clipboard().and_then(|item| item.text())) else { return cx.propagate() };
+        // Text that is not a value of the column's kind is left on the clipboard.
+        self.change(cx, |data| {
+            if let Some(value) = data.pasted(row, column, &text) {
+                data.record_edit(row, column, value);
+            }
+        });
+    }
+
+    /// Whether the keys for rows and for undoing apply.
+    fn keeping(&self, cx: &App) -> bool {
+        self.ready(cx) && self.table.read(cx).delegate().tracking
+    }
+
+    fn on_undo(&mut self, _: &gpui_kit::base::input::Undo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.keeping(cx) { self.undo(cx); } else { cx.propagate() }
+    }
+
+    fn on_redo(&mut self, _: &gpui_kit::base::input::Redo, _: &mut Window, cx: &mut Context<Self>) {
+        if self.keeping(cx) { self.redo(cx); } else { cx.propagate() }
+    }
+
+    fn on_add_row(&mut self, _: &AddRow, _: &mut Window, cx: &mut Context<Self>) {
+        if self.keeping(cx) { self.add_row(Vec::new(), cx); } else { cx.propagate() }
+    }
+
+    fn on_duplicate_row(&mut self, _: &DuplicateRow, _: &mut Window, cx: &mut Context<Self>) {
+        match self.selected(cx).filter(|_| self.keeping(cx)) {
+            Some(row) => drop(self.duplicate_row(row, cx)),
+            None => cx.propagate(),
+        }
+    }
+
+    fn on_delete_row(&mut self, _: &DeleteRow, _: &mut Window, cx: &mut Context<Self>) {
+        match self.selected(cx).filter(|_| self.keeping(cx)) {
+            Some(row) => self.delete_row(row, cx),
+            None => cx.propagate(),
+        }
+    }
+
+    fn on_save(&mut self, _: &Save, _: &mut Window, cx: &mut Context<Self>) {
+        if self.table.read(cx).delegate().tracking {
+            // What is being typed is part of what is saved.
+            self.table.update(cx, |table, cx| Rows::confirm(table, cx));
+            cx.emit(GridEvent::SaveRequested);
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// A character typed onto a cell starts editing it with that character.
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        let Some(typed) = keys.key_char.clone().filter(|typed| !keys.modifiers.platform && !keys.modifiers.control && typed.chars().count() == 1 && !typed.chars().any(char::is_control)) else {
+            return;
+        };
+        let Some((row, column)) = self.current_cell(cx).filter(|_| self.ready(cx)) else { return };
+        let kind = self.table.read(cx).delegate().columns[column].kind.clone();
+        match kind {
+            // Space ticks and clears; nothing else means anything to a checkbox.
+            CellKind::Bool if typed != " " => return,
+            _ => {}
+        }
+        self.edit_cell(row, column, window, cx);
+        self.table.update(cx, |table, cx| match table.delegate_mut().editing.as_mut().map(|editing| &mut editing.editor) {
+            Some(Editor::Text(input) | Editor::Date { input, .. }) => {
+                let input = input.clone();
+                // Refused if the column could not hold it, which leaves the field empty.
+                input.update(cx, |input, cx| {
+                    input.set_value("", window, cx);
+                    input.replace(typed.as_str(), window, cx);
+                });
+            }
+            // In a list, the letter goes to the first choice that starts with it.
+            Some(Editor::Choice { options, highlighted, .. }) => {
+                let letter = typed.to_lowercase();
+                if let Some(found) = options.iter().position(|option| *option != Cell::Null && option.text().to_lowercase().starts_with(&letter)) {
+                    *highlighted = found;
+                }
+            }
+            _ => {}
+        });
+        cx.stop_propagation();
+        cx.notify();
+    }
+
     /// Whether a cell is being edited.
     pub fn is_editing(&self, cx: &App) -> bool {
         self.table.read(cx).delegate().editing.is_some()
@@ -1769,9 +2119,40 @@ impl Render for DataGrid {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (total, shown) = (self.row_count(cx), self.shown_count(cx));
         let count = if shown == total { format!("{total} rows") } else { format!("{shown} of {total} rows") };
+        use gpui_kit::base::actions::{SelectNextColumn, SelectPrevColumn};
         div()
             .v_flex()
             .size_full()
+            .key_context(KEYS)
+            // Left and right move between cells. The table would otherwise
+            // take them for itself, so they are caught on the way down;
+            // an editor that is open is left to use them.
+            .capture_action(cx.listener(|this, _: &SelectPrevColumn, _, cx| {
+                if this.ready(cx) && this.selected(cx).is_some() {
+                    this.step(false, false, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &SelectNextColumn, _, cx| {
+                if this.ready(cx) && this.selected(cx).is_some() {
+                    this.step(true, false, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .on_action(cx.listener(Self::on_edit_cell))
+            .on_action(cx.listener(Self::on_next_cell))
+            .on_action(cx.listener(Self::on_prev_cell))
+            .on_action(cx.listener(Self::on_clear_cell))
+            .on_action(cx.listener(Self::on_copy))
+            .on_action(cx.listener(Self::on_cut))
+            .on_action(cx.listener(Self::on_paste))
+            .on_action(cx.listener(Self::on_undo))
+            .on_action(cx.listener(Self::on_redo))
+            .on_action(cx.listener(Self::on_add_row))
+            .on_action(cx.listener(Self::on_duplicate_row))
+            .on_action(cx.listener(Self::on_delete_row))
+            .on_action(cx.listener(Self::on_save))
+            .on_key_down(cx.listener(Self::on_key))
             .child(div().flex_1().min_h_0().child(DataTable::new(&self.table).stripe(true).small()))
             .child(
                 div()

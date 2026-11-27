@@ -11,7 +11,7 @@ This file records what is built, what is left, and the known limits of what is b
 | UI | `forge` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
 | App shell | `forge::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
 | Chat | `forge::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
-| Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes; a log viewer |
+| Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `forge::theme`, `forge::icons` | Light, dark and follow-system; custom themes; every Lucide icon; custom icon sets |
 | Notifications | `forge::notify` | Toasts and operating-system notifications |
 | Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins |
@@ -93,7 +93,10 @@ These are gaps in what is already built. Each is a candidate for a later round.
 ### Theming, icons, notifications and data views
 
 - System notifications are tested only as far as handing them to the operating system. None has been confirmed appearing in the macOS notification centre.
-- Grid editing is by mouse: a double-click starts an edit and undo is a method the app calls (the database client has buttons). There is no key to start editing a cell, no Cmd-Z, no selecting several cells, and no copy and paste of cells.
+- The grid's keyboard works on one cell at a time: there is no selecting a block of cells, so copy, cut, paste and emptying act on the current cell (or copy the chosen row when the grid is not editable). Pasting several rows or columns at once is not supported.
+- In the time editor Tab walks hours, minutes and seconds and then leaves the cell without moving to the next one; a digit typed onto a time cell opens the editor but is not entered.
+- The grid's shortcuts are fixed. An app cannot rebind them except by binding its own keys in the `ForgeGrid` context.
+- Shortcuts were pressed for real on macOS only. Their Ctrl forms for Windows and Linux are bound but untested.
 - The time editor works in whole seconds. The date-and-time editor picks the day from the calendar; the time is typed. Neither offers a time zone.
 - Rows added to a grid stay at the bottom until saved. Pending changes live in memory: replacing the grid's data, or quitting, drops them.
 - The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.

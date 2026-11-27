@@ -152,6 +152,7 @@ impl Forge {
                 })
                 .detach();
                 app::init(cx);
+                grid::init(cx);
                 cx.set_menus(menus.unwrap_or_else(|| app::default_menus(title.clone())));
                 // Closing the last window ends the app, unless it was asked to stay.
                 cx.on_window_closed(move |cx, _| {
