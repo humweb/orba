@@ -1,0 +1,232 @@
+//! A log viewer: a long, fast-moving list of lines that follows its end.
+//!
+//! Lines are drawn only when on screen, so the view stays quick however
+//! much it holds, and it holds a fixed number: once full, the oldest lines
+//! are dropped as new ones arrive, so a stream left running for days does
+//! not eat the machine's memory.
+//!
+//! ```no_run
+//! use forge::kit::{AppContext as _, Context, Window};
+//! use forge::logs::LogView;
+//!
+//! # struct Page;
+//! # fn build(window: &mut Window, cx: &mut Context<Page>) {
+//! let logs = cx.new(|cx| LogView::new(window, cx));
+//! logs.update(cx, |logs, cx| logs.push("2026-11-27T10:00:01Z INFO server listening on :8080", cx));
+//! # }
+//! ```
+
+use std::collections::VecDeque;
+use std::ops::Range;
+
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::*;
+
+/// How many lines a view keeps unless told otherwise.
+const DEFAULT_CAPACITY: usize = 50_000;
+
+/// A scrolling view of log lines with a search box and a follow switch.
+pub struct LogView {
+    lines: VecDeque<SharedString>,
+    /// The lines the search leaves showing, oldest first.
+    shown: VecDeque<SharedString>,
+    capacity: usize,
+    /// What to search for, in lower case.
+    filter: String,
+    /// Whether the view keeps its end in sight as lines arrive.
+    follow: bool,
+    /// How many lines have been dropped to stay within the capacity.
+    dropped: usize,
+    search: Entity<InputState>,
+    scroll: UniformListScrollHandle,
+    _subscription: Subscription,
+}
+
+impl LogView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter lines\u{2026}"));
+        let subscription = cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
+            if matches!(event, InputEvent::Change) {
+                let text = search.read(cx).value().to_string();
+                this.set_filter(&text, cx);
+            }
+        });
+        Self {
+            lines: VecDeque::new(),
+            shown: VecDeque::new(),
+            capacity: DEFAULT_CAPACITY,
+            filter: String::new(),
+            follow: true,
+            dropped: 0,
+            search,
+            scroll: UniformListScrollHandle::new(),
+            _subscription: subscription,
+        }
+    }
+
+    /// The most lines kept, 50,000 unless set. Older lines are dropped.
+    pub fn capacity(mut self, lines: usize) -> Self {
+        self.capacity = lines.max(1);
+        self
+    }
+
+    fn matches(&self, line: &str) -> bool {
+        self.filter.is_empty() || line.to_lowercase().contains(&self.filter)
+    }
+
+    fn add(&mut self, line: SharedString) {
+        if self.lines.len() == self.capacity {
+            if let Some(oldest) = self.lines.pop_front() {
+                self.dropped += 1;
+                if self.matches(&oldest) {
+                    self.shown.pop_front();
+                }
+            }
+        }
+        if self.matches(&line) {
+            self.shown.push_back(line.clone());
+        }
+        self.lines.push_back(line);
+    }
+
+    fn after_change(&mut self, cx: &mut Context<Self>) {
+        if self.follow {
+            self.scroll.scroll_to_bottom();
+        }
+        cx.notify();
+    }
+
+    /// Adds a line at the end. Text with line breaks becomes several lines.
+    pub fn push(&mut self, text: impl AsRef<str>, cx: &mut Context<Self>) {
+        for line in text.as_ref().lines() {
+            self.add(line.to_owned().into());
+        }
+        self.after_change(cx);
+    }
+
+    /// Adds many lines at once, which is quicker than pushing each.
+    pub fn extend<T: AsRef<str>>(&mut self, lines: impl IntoIterator<Item = T>, cx: &mut Context<Self>) {
+        for text in lines {
+            for line in text.as_ref().lines() {
+                self.add(line.to_owned().into());
+            }
+        }
+        self.after_change(cx);
+    }
+
+    /// Removes every line.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.lines.clear();
+        self.shown.clear();
+        self.dropped = 0;
+        cx.notify();
+    }
+
+    /// Shows only the lines containing `text`, in any case.
+    pub fn set_filter(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.filter = text.trim().to_lowercase();
+        self.shown = self.lines.iter().filter(|line| self.matches(line)).cloned().collect();
+        self.after_change(cx);
+    }
+
+    /// Whether the view keeps up with new lines. On to begin with.
+    pub fn set_follow(&mut self, follow: bool, cx: &mut Context<Self>) {
+        self.follow = follow;
+        self.after_change(cx);
+    }
+
+    pub fn is_following(&self) -> bool {
+        self.follow
+    }
+
+    /// How many lines are held.
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
+    }
+
+    /// How many older lines were dropped to make room.
+    pub fn dropped(&self) -> usize {
+        self.dropped
+    }
+
+    /// The lines the search leaves showing, oldest first.
+    pub fn shown(&self) -> Vec<SharedString> {
+        self.shown.iter().cloned().collect()
+    }
+
+    fn render_lines(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        let theme = cx.theme();
+        range
+            .filter_map(|index| self.shown.get(index).cloned())
+            .map(|line| {
+                // Trouble stands out without the app having to parse anything.
+                let upper = line.to_uppercase();
+                let color = if upper.contains("ERROR") || upper.contains("FATAL") || upper.contains("PANIC") {
+                    theme.danger
+                } else if upper.contains("WARN") {
+                    theme.warning
+                } else {
+                    theme.foreground
+                };
+                div().px_3().whitespace_nowrap().text_color(color).child(line)
+            })
+            .collect()
+    }
+}
+
+impl Render for LogView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let summary = match (self.shown.len() == self.lines.len(), self.dropped) {
+            (true, 0) => format!("{} lines", self.lines.len()),
+            (true, dropped) => format!("{} lines, {dropped} older dropped", self.lines.len()),
+            (false, _) => format!("{} of {} lines", self.shown.len(), self.lines.len()),
+        };
+        let mono = theme.mono_font_family.clone();
+        let follow = Button::new("forge-logs-follow").small().label(if self.follow { "Following" } else { "Follow" });
+        let follow = if self.follow { follow.primary() } else { follow };
+        div()
+            .v_flex()
+            .size_full()
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .gap_2()
+                    .px_3()
+                    .py_1p5()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(div().flex_1().child(Input::new(&self.search).id("forge-logs-filter").small()))
+                    .child(
+                        div()
+                            .id("forge-logs-count")
+                            .test_support()
+                            .aria_label(summary.clone())
+                            .text_xs()
+                            .text_color(theme.muted_foreground)
+                            .child(summary),
+                    )
+                    .child(follow.on_click(cx.listener(|this, _, _, cx| {
+                        let follow = !this.follow;
+                        this.set_follow(follow, cx);
+                    })))
+                    .child(Button::new("forge-logs-clear").small().ghost().label("Clear").on_click(cx.listener(|this, _, _, cx| this.clear(cx)))),
+            )
+            .child(
+                uniform_list("forge-logs-lines", self.shown.len(), cx.processor(Self::render_lines))
+                    .track_scroll(&self.scroll)
+                    .flex_1()
+                    .min_h_0()
+                    .py_1()
+                    .font_family(mono)
+                    .text_xs(),
+            )
+    }
+}

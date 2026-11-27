@@ -334,6 +334,13 @@ impl Render for AppShell {
             .child(pinned);
 
         let model = cx.try_global::<ActiveModel>().and_then(|active| active.0.as_ref().map(|model| model.name()));
+        // Only an app where a model can be chosen says that none has been.
+        let offers_models = self.pages.iter().any(|page| page.pinned && page.id.as_ref() == "settings");
+        let model_line = match &model {
+            Some(model) => format!("Model: {model}"),
+            None if offers_models => "No model chosen".to_owned(),
+            None => String::new(),
+        };
         let status_bar = div()
             .h_flex()
             .justify_between()
@@ -348,7 +355,7 @@ impl Render for AppShell {
                     .id("forge-shell-model")
                     .test_support()
                     .aria_label(model.clone().unwrap_or_default())
-                    .child(model.map_or("No model chosen".to_owned(), |model| format!("Model: {model}"))),
+                    .child(model_line),
             )
             .children(self.status.clone().map(|status| div().id("forge-shell-status").test_support().aria_label(status.clone()).child(status)));
 

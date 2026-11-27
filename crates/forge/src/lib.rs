@@ -5,7 +5,9 @@
 //! [`chat::ChatShell`] read from it.
 
 pub mod chat;
+pub mod grid;
 pub mod icons;
+pub mod logs;
 pub mod models;
 pub mod notify;
 pub mod settings;
