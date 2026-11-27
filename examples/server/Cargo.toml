@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 forge-ai.workspace = true
+forge-data.workspace = true
 forge-server.workspace = true
 anyhow.workspace = true
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }

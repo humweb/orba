@@ -89,6 +89,7 @@ fn a_turn_arrives_unchanged_and_the_model_sees_the_same_request() {
             description: "Look up the weather.".into(),
             input_schema: json!({"type": "object", "properties": {"city": {"type": "string"}}}),
         }],
+        conversation: Some("chat-1".into()),
     };
     let received = collect(&RemoteModel::new(handle.url()).token(TOKEN), request.clone());
 
@@ -341,4 +342,178 @@ fn oversized_requests_are_refused() {
         Client::new(handle.url()).token(TOKEN).call::<CreateNote>(NewNote { text: "x".repeat(5000) }),
     );
     assert!(matches!(&result, Err(CallError::Api(error)) if error.status == 413), "{result:?}");
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+struct NoteFilter {
+    author: Option<String>,
+    limit: Option<u32>,
+    pinned: bool,
+}
+
+struct ListNotes;
+
+impl Endpoint for ListNotes {
+    const PATH: &'static str = "/notes";
+    const METHOD: forge_net::Method = forge_net::Method::Get;
+    type Request = NoteFilter;
+    type Response = Vec<String>;
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct NoteId {
+    id: u64,
+}
+
+struct DeleteNote;
+
+impl Endpoint for DeleteNote {
+    const PATH: &'static str = "/notes";
+    const METHOD: forge_net::Method = forge_net::Method::Delete;
+    type Request = NoteId;
+    type Response = bool;
+}
+
+struct ReplaceNote;
+
+impl Endpoint for ReplaceNote {
+    const PATH: &'static str = "/notes";
+    const METHOD: forge_net::Method = forge_net::Method::Put;
+    type Request = Note;
+    type Response = Note;
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Nested {
+    inner: NoteId,
+}
+
+struct BadQuery;
+
+impl Endpoint for BadQuery {
+    const PATH: &'static str = "/bad";
+    const METHOD: forge_net::Method = forge_net::Method::Get;
+    type Request = Nested;
+    type Response = bool;
+}
+
+#[test]
+fn endpoints_can_use_other_methods_and_share_a_path() {
+    let handle = Server::new()
+        .bearer_tokens([("alice", TOKEN)])
+        .endpoint::<ListNotes, _, _>(|caller, filter: NoteFilter| async move {
+            Ok(vec![format!("{} asked for {filter:?}", caller.id)])
+        })
+        .endpoint::<DeleteNote, _, _>(|_, note: NoteId| async move {
+            if note.id == 404 { Err(ApiError::not_found("no such note")) } else { Ok(note.id == 7) }
+        })
+        .endpoint::<ReplaceNote, _, _>(|_, note: Note| async move { Ok(Note { text: note.text.to_uppercase(), ..note }) })
+        .spawn("127.0.0.1:0")
+        .unwrap();
+    let client = Client::new(handle.url()).token(TOKEN);
+    use futures::executor::block_on as block;
+
+    // A GET request travels in the query string, special characters and all.
+    let filter = NoteFilter { author: Some("zo\u{eb} & co?".into()), limit: None, pinned: true };
+    let listed = block(client.call::<ListNotes>(filter)).unwrap();
+    assert_eq!(listed, vec![r#"alice asked for NoteFilter { author: Some("zoë & co?"), limit: None, pinned: true }"#]);
+
+    assert_eq!(block(client.call::<DeleteNote>(NoteId { id: 7 })), Ok(true));
+    assert_eq!(block(client.call::<DeleteNote>(NoteId { id: 404 })), Err(CallError::Api(ApiError::not_found("no such note"))));
+    let replaced = block(client.call::<ReplaceNote>(Note { id: 1, text: "quiet".into(), author: "a".into() })).unwrap();
+    assert_eq!(replaced.text, "QUIET");
+
+    // The method is part of the contract.
+    let (post_status, bad_query) = runtime().block_on(async {
+        let http = reqwest::Client::new();
+        let post = http.post(format!("{}/notes", handle.url())).bearer_auth(TOKEN).json(&json!({})).send().await.unwrap();
+        let bad = http.get(format!("{}/notes?pinned=maybe", handle.url())).bearer_auth(TOKEN).send().await.unwrap();
+        (post.status().as_u16(), (bad.status().as_u16(), bad.json::<serde_json::Value>().await.unwrap()))
+    });
+    assert_eq!(post_status, 405);
+    assert_eq!(bad_query.0, 400);
+    assert!(bad_query.1["error"]["message"].is_string(), "{bad_query:?}");
+
+    // A request that cannot be written as a query string never leaves the app.
+    let nested = block(client.call::<BadQuery>(Nested { inner: NoteId { id: 1 } }));
+    assert!(matches!(&nested, Err(CallError::Transport(message)) if message.contains("query string")), "{nested:?}");
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct CountTo {
+    last: u32,
+    fail_at: Option<u32>,
+    forever: bool,
+}
+
+struct Count;
+
+impl forge_net::StreamEndpoint for Count {
+    const PATH: &'static str = "/count";
+    type Request = CountTo;
+    type Item = u32;
+}
+
+fn counting_server(dropped: Arc<AtomicBool>) -> forge_server::ServerHandle {
+    Server::new()
+        .bearer_tokens([("alice", TOKEN)])
+        .stream_endpoint::<Count, _, _, _>(move |_, request: CountTo| {
+            let flag = DropFlag(dropped.clone());
+            async move {
+                if request.last == 0 {
+                    return Err(ApiError::bad_request("nothing to count"));
+                }
+                let numbers = futures::stream::iter(1..=request.last).map(move |n| {
+                    if request.fail_at == Some(n) { Err(ApiError::internal("lost count")) } else { Ok(n) }
+                });
+                let tail = if request.forever { futures::stream::pending().boxed() } else { futures::stream::empty().boxed() };
+                Ok(numbers.chain(tail).inspect(move |_| {
+                    let _ = &flag;
+                }))
+            }
+        })
+        .spawn("127.0.0.1:0")
+        .unwrap()
+}
+
+#[test]
+fn a_stream_endpoint_delivers_items_then_ends_or_reports_its_failure() {
+    let handle = counting_server(Default::default());
+    let client = Client::new(handle.url()).token(TOKEN);
+    let collect = |client: &Client, request: CountTo| -> Vec<Result<u32, CallError>> {
+        futures::executor::block_on(client.stream::<Count>(request).collect())
+    };
+
+    let all = collect(&client, CountTo { last: 3, fail_at: None, forever: false });
+    assert_eq!(all, vec![Ok(1), Ok(2), Ok(3)]);
+
+    // A failure part-way arrives after the items before it, and ends the stream.
+    let failed = collect(&client, CountTo { last: 5, fail_at: Some(3), forever: false });
+    assert_eq!(failed, vec![Ok(1), Ok(2), Err(CallError::Api(ApiError::internal("lost count")))]);
+
+    // A request refused up front is an ordinary error response.
+    let refused = collect(&client, CountTo { last: 0, fail_at: None, forever: false });
+    assert_eq!(refused, vec![Err(CallError::Api(ApiError::bad_request("nothing to count")))]);
+    let unauthorized = collect(&Client::new(handle.url()), CountTo { last: 1, fail_at: None, forever: false });
+    assert_eq!(unauthorized, vec![Err(CallError::Api(ApiError::unauthorized("missing bearer token")))]);
+}
+
+#[test]
+fn dropping_a_stream_in_the_app_stops_it_on_the_server() {
+    let dropped = Arc::new(AtomicBool::new(false));
+    let handle = counting_server(dropped.clone());
+
+    let mut stream = Client::new(handle.url()).token(TOKEN).stream::<Count>(CountTo { last: 2, fail_at: None, forever: true });
+    let first = futures::executor::block_on(stream.next());
+    assert_eq!(first, Some(Ok(1)));
+    assert!(!dropped.load(Ordering::SeqCst));
+
+    drop(stream);
+    for _ in 0..100 {
+        if dropped.load(Ordering::SeqCst) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    panic!("the server kept producing items after the app stopped listening");
 }

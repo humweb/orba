@@ -3,7 +3,7 @@ use std::{thread, time::Duration};
 use futures::{StreamExt as _, channel::mpsc};
 use serde_json::json;
 
-use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall};
+use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall, Usage};
 
 /// An offline model that streams canned markdown. For demos and tests.
 ///
@@ -67,6 +67,15 @@ impl ChatModel for MockModel {
             (reply, None)
         };
 
+        // Made-up counts, about four characters a token, so apps that show
+        // or limit usage have something to work with offline.
+        let prompt_chars: usize = request.messages.iter().map(|message| message.text().chars().count()).sum();
+        let usage = Usage {
+            input_tokens: prompt_chars.div_ceil(4) as u64,
+            output_tokens: text.chars().count().div_ceil(4) as u64,
+            ..Usage::default()
+        };
+
         let delay = self.delay;
         let (tx, rx) = mpsc::unbounded();
         thread::spawn(move || {
@@ -89,6 +98,7 @@ impl ChatModel for MockModel {
                 None => StopReason::EndTurn,
             };
             let message = ChatMessage { role: Role::Assistant, parts };
+            let _ = tx.unbounded_send(Ok(Event::Usage(usage)));
             let _ = tx.unbounded_send(Ok(Event::Finished(Finish { message, stop })));
         });
         rx.boxed()

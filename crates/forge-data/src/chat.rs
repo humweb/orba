@@ -23,6 +23,12 @@ const MIGRATIONS: &[Migration] = &[Migration {
     // The whole message as the app serialized it, for content that plain
     // text cannot hold, such as tool calls. Absent on rows saved before this.
     sql: "ALTER TABLE forge_messages ADD COLUMN parts TEXT",
+}, Migration {
+    version: 3,
+    // A random name for the conversation that is safe to send to a server:
+    // unlike `id`, two installs of an app never produce the same one.
+    sql: "ALTER TABLE forge_conversations ADD COLUMN key TEXT;
+          UPDATE forge_conversations SET key = lower(hex(randomblob(16)));",
 }];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,8 +63,16 @@ impl ChatStore {
 
     pub fn create_conversation(&self, title: &str) -> anyhow::Result<Conversation> {
         self.db.with(|c| {
-            c.execute("INSERT INTO forge_conversations (title) VALUES (?1)", [title])?;
+            c.execute("INSERT INTO forge_conversations (title, key) VALUES (?1, lower(hex(randomblob(16))))", [title])?;
             Ok(Conversation { id: c.last_insert_rowid(), title: title.to_owned() })
+        })
+    }
+
+    /// The conversation's random, globally unique name. Use this, not its
+    /// local `id`, when telling a server which chat a request belongs to.
+    pub fn conversation_key(&self, conversation: i64) -> anyhow::Result<String> {
+        self.db.with(|c| {
+            Ok(c.query_row("SELECT key FROM forge_conversations WHERE id = ?1", [conversation], |row| row.get(0))?)
         })
     }
 
@@ -187,5 +201,29 @@ mod tests {
         // The delete cascaded rather than leaving orphaned rows behind.
         let orphans: i64 = store.db.with(|c| Ok(c.query_row("SELECT count(*) FROM forge_messages", [], |r| r.get(0))?)).unwrap();
         assert_eq!(orphans, 1);
+    }
+
+    #[test]
+    fn every_conversation_has_its_own_unguessable_key_including_old_ones() {
+        let db = Database::open_in_memory().unwrap();
+        db.migrate("forge.chat", &MIGRATIONS[..2]).unwrap();
+        db.with(|c| {
+            c.execute("INSERT INTO forge_conversations (title) VALUES ('old one'), ('old two')", [])?;
+            Ok(())
+        })
+        .unwrap();
+
+        let store = ChatStore::new(db).unwrap();
+        let new = store.create_conversation("new").unwrap();
+        let keys: Vec<String> = [1, 2, new.id].iter().map(|id| store.conversation_key(*id).unwrap()).collect();
+
+        for key in &keys {
+            assert_eq!(key.len(), 32, "{key}");
+            assert!(key.chars().all(|c| c.is_ascii_hexdigit()));
+        }
+        assert!(keys[0] != keys[1] && keys[1] != keys[2] && keys[0] != keys[2], "{keys:?}");
+        // Stable: asking again gives the same key.
+        assert_eq!(store.conversation_key(new.id).unwrap(), keys[2]);
+        assert!(store.conversation_key(999).is_err());
     }
 }

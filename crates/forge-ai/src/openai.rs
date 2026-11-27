@@ -4,7 +4,7 @@ use anyhow::Context as _;
 use serde_json::{Value, json};
 
 use crate::sse::stream_sse;
-use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall};
+use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall, Usage};
 
 /// Any server speaking the OpenAI chat-completions protocol: OpenAI itself,
 /// Ollama, LM Studio, vLLM and most gateways.
@@ -14,6 +14,7 @@ pub struct OpenAiCompatible {
     api_key: Option<String>,
     model: String,
     system: Option<String>,
+    report_usage: bool,
     client: reqwest::Client,
 }
 
@@ -25,6 +26,7 @@ impl OpenAiCompatible {
             api_key: None,
             model: model.into(),
             system: None,
+            report_usage: true,
             client: reqwest::Client::new(),
         }
     }
@@ -44,6 +46,13 @@ impl OpenAiCompatible {
         self
     }
 
+    /// Whether to ask the server for token counts, on by default. Turn it
+    /// off for a server that rejects the `stream_options` field.
+    pub fn report_usage(mut self, report: bool) -> Self {
+        self.report_usage = report;
+        self
+    }
+
     fn body(&self, request: &Request) -> Value {
         let mut messages: Vec<Value> = Vec::new();
         if let Some(system) = &self.system {
@@ -53,6 +62,9 @@ impl OpenAiCompatible {
             wire_message(message, &mut messages);
         }
         let mut body = json!({ "model": self.model, "stream": true, "messages": messages });
+        if self.report_usage {
+            body["stream_options"] = json!({ "include_usage": true });
+        }
         if !request.tools.is_empty() {
             let tools: Vec<Value> = request
                 .tools
@@ -116,8 +128,11 @@ impl ChatModel for OpenAiCompatible {
         if let Some(key) = &self.api_key {
             http = http.bearer_auth(key);
         }
-        let mut reply = Reply::default();
-        stream_sse(http, move |data| reply.on_event(data))
+        let mut reply = Reply { await_usage: self.report_usage, ..Reply::default() };
+        stream_sse(http, move |data| match data {
+            Some(data) => reply.on_event(data),
+            None => Ok(reply.on_close()),
+        })
     }
 }
 
@@ -125,6 +140,11 @@ impl ChatModel for OpenAiCompatible {
 struct Reply {
     text: String,
     calls: BTreeMap<u64, PendingCall>,
+    /// Usage arrives in its own chunk after the one that ends the reply, so
+    /// when it was asked for the finished turn is held until the stream ends.
+    await_usage: bool,
+    finished: Option<Finish>,
+    usage: Option<Usage>,
 }
 
 #[derive(Default)]
@@ -138,7 +158,8 @@ impl Reply {
     fn on_event(&mut self, data: &str) -> anyhow::Result<Vec<Event>> {
         if data == "[DONE]" {
             // Servers that omit `finish_reason` still end with this marker.
-            return Ok(vec![Event::Finished(self.finish(None))]);
+            let finish = self.finished.take().unwrap_or_else(|| self.finish(None));
+            return Ok(self.end(finish));
         }
         let event: Value = serde_json::from_str(data).context("malformed event from the server")?;
         if let Some(message) = event["error"]["message"].as_str() {
@@ -146,6 +167,21 @@ impl Reply {
         }
         let choice = &event["choices"][0];
         let mut events = Vec::new();
+
+        if let Some(usage) = event["usage"].as_object() {
+            let count = |name: &str| usage.get(name).and_then(Value::as_u64).unwrap_or(0);
+            let cached = event["usage"]["prompt_tokens_details"]["cached_tokens"].as_u64().unwrap_or(0);
+            self.usage = Some(Usage {
+                // The prompt count includes the cached part; keep them apart.
+                input_tokens: count("prompt_tokens").saturating_sub(cached),
+                output_tokens: count("completion_tokens"),
+                cache_read_tokens: cached,
+                cache_write_tokens: 0,
+            });
+            if let Some(finish) = self.finished.take() {
+                return Ok(self.end(finish));
+            }
+        }
 
         if let Some(text) = choice["delta"]["content"].as_str().filter(|text| !text.is_empty()) {
             self.text.push_str(text);
@@ -169,9 +205,29 @@ impl Reply {
             }
         }
         if let Some(reason) = choice["finish_reason"].as_str() {
-            events.push(Event::Finished(self.finish(Some(reason))));
+            let finish = self.finish(Some(reason));
+            if self.await_usage && self.usage.is_none() {
+                self.finished = Some(finish);
+            } else {
+                events.extend(self.end(finish));
+            }
         }
         Ok(events)
+    }
+
+    /// The connection closed. A server that ignored the request for usage
+    /// and sent no `[DONE]` has still finished its reply.
+    fn on_close(&mut self) -> Vec<Event> {
+        match self.finished.take() {
+            Some(finish) => self.end(finish),
+            None => Vec::new(),
+        }
+    }
+
+    fn end(&mut self, finish: Finish) -> Vec<Event> {
+        let mut events: Vec<Event> = self.usage.take().map(Event::Usage).into_iter().collect();
+        events.push(Event::Finished(finish));
+        events
     }
 
     fn finish(&mut self, reason: Option<&str>) -> Finish {

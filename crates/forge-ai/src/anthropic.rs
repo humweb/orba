@@ -4,7 +4,7 @@ use anyhow::{Context as _, anyhow, bail};
 use serde_json::{Value, json};
 
 use crate::sse::stream_sse;
-use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall};
+use crate::{ChatMessage, ChatModel, Event, EventStream, Finish, Part, Request, Role, StopReason, ToolCall, Usage};
 
 const API_VERSION: &str = "2026-10-21";
 /// Enables `fallbacks`: on a safety decline the API re-runs the request on a
@@ -178,7 +178,7 @@ impl ChatModel for Anthropic {
             http = http.header("anthropic-beta", FALLBACK_BETA);
         }
         let mut reply = Reply::default();
-        stream_sse(http, move |data| reply.on_event(data))
+        stream_sse(http, move |data| data.map_or_else(|| Ok(Vec::new()), |data| reply.on_event(data)))
     }
 }
 
@@ -191,6 +191,8 @@ impl ChatModel for Anthropic {
 struct Reply {
     blocks: BTreeMap<u64, Block>,
     stop: Option<StopReason>,
+    /// The latest counts the API reported; `None` until it reports any.
+    usage: Option<Usage>,
 }
 
 struct Block {
@@ -254,14 +256,45 @@ impl Reply {
                     Some(_) => Some(StopReason::EndTurn),
                     None => self.stop,
                 };
+                self.read_usage(&event["usage"]);
                 Ok(Vec::new())
             }
-            Some("message_stop") => Ok(vec![Event::Finished(self.finish())]),
+            // Input tokens are known up front. Reporting them now means a
+            // reply that is stopped early is still accounted for.
+            Some("message_start") => {
+                self.read_usage(&event["message"]["usage"]);
+                Ok(self.usage.map(Event::Usage).into_iter().collect())
+            }
+            Some("message_stop") => {
+                let mut events: Vec<Event> = self.usage.map(Event::Usage).into_iter().collect();
+                events.push(Event::Finished(self.finish()));
+                Ok(events)
+            }
             Some("error") => {
                 bail!("{}", event["error"]["message"].as_str().unwrap_or("the API reported an error"))
             }
-            // `message_start`, `content_block_stop` and `ping` need no action.
+            // `content_block_stop` and `ping` need no action.
             _ => Ok(Vec::new()),
+        }
+    }
+
+    /// Applies a `usage` object. Counts are cumulative, and a later object
+    /// may repeat only some of them.
+    fn read_usage(&mut self, usage: &Value) {
+        if !usage.is_object() {
+            return;
+        }
+        let current = self.usage.get_or_insert_with(Usage::default);
+        let fields = [
+            ("input_tokens", &mut current.input_tokens),
+            ("output_tokens", &mut current.output_tokens),
+            ("cache_read_input_tokens", &mut current.cache_read_tokens),
+            ("cache_creation_input_tokens", &mut current.cache_write_tokens),
+        ];
+        for (name, slot) in fields {
+            if let Some(count) = usage[name].as_u64() {
+                *slot = count;
+            }
         }
     }
 

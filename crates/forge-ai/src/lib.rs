@@ -16,6 +16,7 @@ pub use mock::MockModel;
 pub use openai::OpenAiCompatible;
 pub use remote::{ChatFrame, ChatRequest, RemoteModel};
 pub use runtime::runtime;
+pub use sse::SseParser;
 pub use tool::{NoArgs, Tool, ToolSpec};
 
 use futures::stream::BoxStream;
@@ -113,11 +114,15 @@ pub struct Request {
     /// Tools the model may call this turn.
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
+    /// An opaque id for the chat this turn belongs to. Models ignore it; a
+    /// Forge server uses it to add up usage per chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 impl Request {
     pub fn new(messages: Vec<ChatMessage>) -> Self {
-        Self { messages, tools: Vec::new() }
+        Self { messages, tools: Vec::new(), conversation: None }
     }
 }
 
@@ -136,6 +141,36 @@ pub enum StopReason {
     Pause,
 }
 
+/// Tokens one model turn consumed, as counted by the provider.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Usage {
+    /// Prompt tokens billed at the normal rate.
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    /// Prompt tokens served from the provider's cache.
+    #[serde(default)]
+    pub cache_read_tokens: u64,
+    /// Prompt tokens written to the provider's cache.
+    #[serde(default)]
+    pub cache_write_tokens: u64,
+}
+
+impl Usage {
+    /// Every token the turn touched, cached or not.
+    pub fn total_tokens(&self) -> u64 {
+        self.input_tokens + self.output_tokens + self.cache_read_tokens + self.cache_write_tokens
+    }
+
+    pub fn add(&mut self, other: &Usage) {
+        self.input_tokens += other.input_tokens;
+        self.output_tokens += other.output_tokens;
+        self.cache_read_tokens += other.cache_read_tokens;
+        self.cache_write_tokens += other.cache_write_tokens;
+    }
+}
+
 /// The end of one model turn.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Finish {
@@ -152,6 +187,10 @@ pub enum Event {
     Text(String),
     /// The model began a tool call; its input is still streaming.
     ToolCallStarted { id: String, name: String },
+    /// The turn's usage so far. A later one replaces an earlier one, so a
+    /// turn that is stopped early still reports what it had consumed.
+    /// Providers that do not report usage never send this.
+    Usage(Usage),
     /// Always the last event of a successful turn.
     Finished(Finish),
 }

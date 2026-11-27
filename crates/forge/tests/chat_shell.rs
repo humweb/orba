@@ -4,12 +4,12 @@
 // The test macro expands to paths rooted at `gpui`.
 extern crate gpui_kit as gpui;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use forge::Registry;
-use forge::ai::{MockModel, NoArgs, Part, Role, Tool};
+use forge::ai::{ChatModel, EventStream, MockModel, NoArgs, Part, Request, Role, Tool, Usage};
 use forge::chat::{ChatHistory, ChatShell};
 use forge::data::{ChatStore, Database};
 use gpui_kit::test::TestWindowExt as _;
@@ -24,6 +24,25 @@ struct Fixture {
     store: ChatStore,
     /// How many times the approval-gated tool actually ran.
     rings: Arc<AtomicUsize>,
+    /// The chat name sent with each model request.
+    chats_sent: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+/// The offline model, noting which chat each request said it belonged to.
+struct Recording {
+    model: MockModel,
+    chats_sent: Arc<Mutex<Vec<Option<String>>>>,
+}
+
+impl ChatModel for Recording {
+    fn name(&self) -> String {
+        self.model.name()
+    }
+
+    fn stream(&self, request: Request) -> EventStream {
+        self.chats_sent.lock().unwrap().push(request.conversation.clone());
+        self.model.stream(request)
+    }
 }
 
 /// Opens a chat shell backed by the offline model, an approval-gated tool
@@ -38,13 +57,15 @@ fn open_with(cx: &mut TestAppContext, store: ChatStore) -> Fixture {
     // The agent runs on real threads, which the test executor must wait for.
     cx.executor().allow_parking();
     let rings = Arc::new(AtomicUsize::new(0));
+    let chats_sent = Arc::new(Mutex::new(Vec::new()));
+    let recording = Recording { model: MockModel { delay: Duration::ZERO }, chats_sent: chats_sent.clone() };
 
     let (window, shell) = cx.update(|cx| {
         if !cx.has_global::<Registry>() {
             gpui_kit::init(cx);
         }
         let mut registry = Registry::default();
-        registry.model(MockModel { delay: Duration::ZERO });
+        registry.model(recording);
         let counter = rings.clone();
         let ring = Tool::new("ring_bell", "Ring a bell.", move |_: NoArgs| {
             let counter = counter.clone();
@@ -69,7 +90,7 @@ fn open_with(cx: &mut TestAppContext, store: ChatStore) -> Fixture {
                 .expect("open test window");
         (window.into(), shell)
     });
-    Fixture { window, shell, store, rings }
+    Fixture { window, shell, store, rings, chats_sent }
 }
 
 impl Fixture {
@@ -309,4 +330,41 @@ fn a_stopped_reply_is_saved_without_its_unanswered_tool_call(cx: &mut TestAppCon
         assert_eq!(messages.len(), 2, "{messages:?}");
         assert!(messages.iter().all(|message| message.tool_calls().next().is_none()), "{messages:?}");
     });
+}
+
+#[gpui_kit::test]
+fn each_chat_names_itself_to_the_model_and_totals_its_usage(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let finish = |fixture: &Fixture, cx: &mut TestAppContext, prompt: &str| {
+        fixture.send(cx, prompt);
+        let approve = fixture.wait_for_approval_prompt(cx);
+        fixture.in_window(cx, |window, cx| window.click(decline_id(&approve), cx));
+        fixture.wait_for_reply(cx);
+    };
+    let usage = |fixture: &Fixture, cx: &mut TestAppContext| fixture.shell.read_with(cx, |shell, _| shell.usage());
+
+    assert_eq!(usage(&fixture, cx), Usage::default());
+    finish(&fixture, cx, "first topic");
+    let after_first = usage(&fixture, cx);
+    assert!(after_first.input_tokens > 0 && after_first.output_tokens > 0, "{after_first:?}");
+
+    // Declining the tool made two model calls; both named the same chat.
+    let first_chat = {
+        let sent = fixture.chats_sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0], sent[1]);
+        sent[0].clone().expect("the chat should be named")
+    };
+    let first_id = fixture.shell.read_with(cx, |shell, _| shell.conversation_id()).unwrap();
+    assert_eq!(fixture.store.conversation_key(first_id).unwrap(), first_chat);
+    // Not the local row id, which another install would reuse.
+    assert_eq!(first_chat.len(), 32);
+
+    // A new chat starts its count again and has a name of its own.
+    fixture.in_window(cx, |window, cx| window.click("forge-chat-new", cx));
+    assert_eq!(usage(&fixture, cx), Usage::default());
+    finish(&fixture, cx, "second topic");
+    let sent = fixture.chats_sent.lock().unwrap();
+    assert_eq!(sent.len(), 4);
+    assert!(sent[2].is_some() && sent[2] != Some(first_chat));
 }

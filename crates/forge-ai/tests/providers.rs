@@ -5,7 +5,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use forge_ai::{
     Agent, AgentEvent, Anthropic, ChatMessage, ChatModel, Event, Finish, OpenAiCompatible, Part,
-    Request, StopReason, Tool, ToolSpec, runtime,
+    Request, StopReason, Tool, ToolSpec, Usage, runtime,
 };
 use futures::StreamExt as _;
 use serde_json::{Value, json};
@@ -238,7 +238,7 @@ fn anthropic_reports_a_connection_that_closes_mid_reply() {
 fn anthropic_rebuilds_thinking_text_and_tool_calls_from_fragments() {
     let (url, requests) = serve(vec![sse(anthropic_tool_turn())]);
     let model = Anthropic::new("k").base_url(url).eager_tool_input(true);
-    let request = Request { messages: vec![ChatMessage::user("hi")], tools: vec![weather_tool().spec().clone()] };
+    let request = Request { tools: vec![weather_tool().spec().clone()], ..hi() };
 
     let (events, error) = drain(model.stream(request));
 
@@ -280,6 +280,7 @@ fn agent_runs_the_tool_and_replays_the_assistant_turn_unchanged() {
             AgentEvent::ToolCallStarted { .. } => "started",
             AgentEvent::ToolCall(_) => "call",
             AgentEvent::ToolResult(_) => "result",
+            AgentEvent::Usage(_) => "usage",
             AgentEvent::Done { .. } => "done",
         })
         .collect();
@@ -390,4 +391,85 @@ fn tool_spec_for_a_tool_without_arguments_is_an_empty_object() {
     let ToolSpec { input_schema, .. } = tool.spec();
     assert_eq!(input_schema["type"], "object");
     assert!(input_schema["required"].as_array().is_none_or(|required| required.is_empty()));
+}
+
+fn usage_of(events: &[Event]) -> Vec<Usage> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Usage(usage) => Some(*usage),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn anthropic_reports_usage_at_the_start_and_the_final_count_at_the_end() {
+    let body = [
+        event(json!({"type": "message_start", "message": {"id": "msg_1", "usage": {
+            "input_tokens": 12, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 40, "output_tokens": 1,
+        }}})),
+        anthropic_text_turn("Hello")
+            .replace(r#""delta":{"stop_reason":"end_turn"}"#, r#""delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":25}"#),
+    ]
+    .concat();
+    assert!(body.contains(r#""output_tokens":25"#), "the canned reply should carry final usage");
+    let (url, _) = serve(vec![sse(body)]);
+
+    let (events, error) = drain(Anthropic::new("k").base_url(url).stream(hi()));
+
+    assert_eq!(error, None);
+    let start = Usage { input_tokens: 12, output_tokens: 1, cache_read_tokens: 300, cache_write_tokens: 40 };
+    assert_eq!(usage_of(&events), vec![start, Usage { output_tokens: 25, ..start }]);
+    // Known before any text, so a reply stopped early is still accounted for.
+    assert!(matches!(events[0], Event::Usage(_)));
+    assert!(matches!(events.last(), Some(Event::Finished(_))));
+}
+
+#[test]
+fn openai_compatible_reports_usage_sent_after_the_reply_ends() {
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+        "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":100,\"completion_tokens\":7,\"prompt_tokens_details\":{\"cached_tokens\":60}}}\n\n",
+        "data: [DONE]\n\n",
+    );
+    let (url, requests) = serve(vec![sse(body)]);
+
+    let (events, error) = drain(OpenAiCompatible::new(format!("{url}/v1"), "m").stream(hi()));
+
+    assert_eq!(error, None);
+    let expected = Usage { input_tokens: 40, output_tokens: 7, cache_read_tokens: 60, cache_write_tokens: 0 };
+    assert_eq!(usage_of(&events), vec![expected]);
+    assert_eq!(finish_of(&events).message, ChatMessage::assistant("Hi"));
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert_eq!(body["stream_options"], json!({"include_usage": true}));
+}
+
+#[test]
+fn openai_compatible_finishes_when_a_server_sends_neither_usage_nor_done() {
+    let body = concat!(
+        "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"}}]}\n\n",
+        "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n",
+    );
+    let (url, _) = serve(vec![sse(body)]);
+
+    let (events, error) = drain(OpenAiCompatible::new(format!("{url}/v1"), "m").stream(hi()));
+
+    assert_eq!(error, None);
+    assert_eq!(usage_of(&events), vec![]);
+    assert_eq!(finish_of(&events).message, ChatMessage::assistant("Hi"));
+}
+
+#[test]
+fn openai_compatible_can_leave_usage_out_of_the_request() {
+    let body = "data: {\"choices\":[{\"delta\":{\"content\":\"Hi\"},\"finish_reason\":\"stop\"}]}\n\n";
+    let (url, requests) = serve(vec![sse(body)]);
+
+    let (events, error) = drain(OpenAiCompatible::new(format!("{url}/v1"), "m").report_usage(false).stream(hi()));
+
+    assert_eq!(error, None);
+    assert_eq!(finish_of(&events).message, ChatMessage::assistant("Hi"));
+    let (_, body) = parse(&requests.recv().unwrap());
+    assert!(body.get("stream_options").is_none());
 }

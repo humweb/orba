@@ -7,7 +7,9 @@ use futures::stream::BoxStream;
 use futures::{FutureExt as _, StreamExt as _};
 use serde_json::json;
 
-use crate::{ChatMessage, ChatModel, Event, Part, Request, Role, StopReason, Tool, ToolCall, ToolResult, runtime};
+use crate::{
+    ChatMessage, ChatModel, Event, Part, Request, Role, StopReason, Tool, ToolCall, ToolResult, Usage, runtime,
+};
 
 /// Decides whether a tool call that needs approval may run, typically by asking the user.
 pub trait Approver: Send + Sync + 'static {
@@ -33,6 +35,8 @@ pub enum AgentEvent {
     /// A tool call is complete and about to be approved and run.
     ToolCall(ToolCall),
     ToolResult(ToolResult),
+    /// What one model call of the run consumed, sent when that call ends.
+    Usage(Usage),
     /// The run ended normally. `messages` is the whole conversation, including
     /// everything the run added; keep it for the next run.
     Done { messages: Vec<ChatMessage> },
@@ -49,11 +53,12 @@ pub struct Agent {
     tools: Vec<Tool>,
     approver: Option<Arc<dyn Approver>>,
     max_turns: usize,
+    conversation: Option<String>,
 }
 
 impl Agent {
     pub fn new(model: Arc<dyn ChatModel>) -> Self {
-        Self { model, tools: Vec::new(), approver: None, max_turns: 25 }
+        Self { model, tools: Vec::new(), approver: None, max_turns: 25, conversation: None }
     }
 
     pub fn tool(mut self, tool: Tool) -> Self {
@@ -75,6 +80,13 @@ impl Agent {
     /// The most model turns one run may take before it stops with an error.
     pub fn max_turns(mut self, max_turns: usize) -> Self {
         self.max_turns = max_turns;
+        self
+    }
+
+    /// Names the chat this run belongs to, so a Forge server can add up its
+    /// usage. See [`Request::conversation`].
+    pub fn conversation(mut self, id: impl Into<String>) -> Self {
+        self.conversation = Some(id.into());
         self
     }
 
@@ -106,14 +118,23 @@ impl Agent {
         let specs: Vec<_> = self.tools.iter().map(|tool| tool.spec.clone()).collect();
 
         for _ in 0..self.max_turns {
-            let mut stream = self.model.stream(Request { messages: messages.clone(), tools: specs.clone() });
+            let mut stream = self.model.stream(Request {
+                messages: messages.clone(),
+                tools: specs.clone(),
+                conversation: self.conversation.clone(),
+            });
             let mut finish = None;
+            let mut usage = None;
             while let Some(event) = stream.next().await {
                 match event? {
                     Event::Text(text) => emit!(AgentEvent::Text(text)),
                     Event::ToolCallStarted { id, name } => emit!(AgentEvent::ToolCallStarted { id, name }),
+                    Event::Usage(latest) => usage = Some(latest),
                     Event::Finished(done) => finish = Some(done),
                 }
+            }
+            if let Some(usage) = usage {
+                emit!(AgentEvent::Usage(usage));
             }
             let finish = finish.ok_or_else(|| anyhow!("the model's reply ended without finishing"))?;
             let calls: Vec<ToolCall> = finish.message.tool_calls().cloned().collect();

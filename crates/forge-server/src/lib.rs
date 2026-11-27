@@ -12,6 +12,11 @@
 //! none configured rejects all calls, so a forgotten setting cannot expose
 //! your provider account.
 //!
+//! Each model call is recorded per caller and per chat in a [`UsageStore`],
+//! which [`Limits`] are enforced against and callers can read back through
+//! `forge_net::usage::GetUsage`. Give the server a certificate with
+//! [`Server::tls`] to serve HTTPS directly, without a reverse proxy.
+//!
 //! ```no_run
 //! # async fn run() -> anyhow::Result<()> {
 //! use forge_ai::Anthropic;
@@ -20,31 +25,45 @@
 //! Server::new()
 //!     .model(Anthropic::from_env()?)
 //!     .bearer_tokens([("alice", std::env::var("ALICE_TOKEN")?)])
+//!     .limits(forge_server::Limits { tokens_per_day: Some(2_000_000), ..Default::default() })
+//!     .tls("cert.pem", "key.pem")
 //!     .serve("0.0.0.0:8787")
 //!     .await
 //! # }
 //! ```
 
+mod usage;
+
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
-use std::future::Future;
+use std::future::{Future, ready};
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::Context as _;
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{DefaultBodyLimit, Request, State};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::extract::rejection::{JsonRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, Query, Request, State};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{MethodFilter, MethodRouter, get, on, post};
 use axum::{Extension, Json, Router};
-use forge_ai::{ChatFrame, ChatModel, ChatRequest};
-use futures::StreamExt as _;
+use axum_server::tls_rustls::RustlsConfig;
+use forge_ai::{ChatFrame, ChatModel};
+use forge_net::usage::{GetUsage, UsageQuery, UsageReport};
+use forge_net::{Method, StreamFrame};
+use futures::{Stream, StreamExt as _, stream};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 use tokio::net::TcpListener;
 use tokio::task::JoinHandle;
 
-pub use forge_net::{ApiError, Endpoint};
+pub use forge_ai::ChatRequest;
+pub use forge_net::{ApiError, Endpoint, StreamEndpoint};
+pub use usage::{MemoryUsage, SqliteUsage, UsageRecord, UsageStore};
 
 /// Who is making a request, as decided by the server's authentication.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -53,11 +72,109 @@ pub struct Caller {
     pub id: String,
 }
 
+/// Caps on what one caller may use. Every field is off (`None`) by default.
+///
+/// Token limits count every token a call touched, cached or not, and are
+/// checked when a model call starts. A call already under way is allowed to
+/// finish, so a caller can end up over a limit by at most the calls it had
+/// in flight.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Limits {
+    /// Requests of any kind in any 60 seconds.
+    pub requests_per_minute: Option<u32>,
+    /// Model tokens in any 24 hours.
+    pub tokens_per_day: Option<u64>,
+    /// Model tokens in any 30 days.
+    pub tokens_per_month: Option<u64>,
+    /// Model tokens in a single chat. Only applies to requests that name
+    /// their chat, so pair it with a daily limit.
+    pub tokens_per_conversation: Option<u64>,
+}
+
+const DAY: u64 = 24 * 60 * 60;
+
 type Auth = Arc<dyn Fn(&HeaderMap) -> Result<Caller, ApiError> + Send + Sync>;
+type LimitsFor = Arc<dyn Fn(&Caller) -> Limits + Send + Sync>;
+type ChatFilter = Arc<dyn Fn(&Caller, &mut ChatRequest) -> Result<(), ApiError> + Send + Sync>;
 
 struct Shared {
     models: Vec<(String, Arc<dyn ChatModel>)>,
     auth: Option<Auth>,
+    limits: LimitsFor,
+    chat_filter: Option<ChatFilter>,
+    usage: Arc<dyn UsageStore>,
+    /// When each caller's requests of the last minute arrived.
+    recent_requests: Mutex<HashMap<String, VecDeque<Instant>>>,
+}
+
+impl Shared {
+    /// Counts this request against the caller's per-minute limit. On refusal,
+    /// returns how long until a request will be accepted again.
+    fn admit(&self, caller: &str, per_minute: u32) -> Result<(), Duration> {
+        const WINDOW: Duration = Duration::from_secs(60);
+        let now = Instant::now();
+        let mut recent = self.recent_requests.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Callers who have gone quiet would otherwise stay in the map forever.
+        recent.retain(|_, times| times.back().is_some_and(|last| now.duration_since(*last) < WINDOW));
+        let times = recent.entry(caller.to_owned()).or_default();
+        while times.front().is_some_and(|first| now.duration_since(*first) >= WINDOW) {
+            times.pop_front();
+        }
+        if times.len() >= per_minute as usize {
+            let oldest = times.front().copied().unwrap_or(now);
+            return Err(WINDOW.saturating_sub(now.duration_since(oldest)));
+        }
+        times.push_back(now);
+        Ok(())
+    }
+
+    /// Refuses a model call from a caller who has used up a token limit.
+    fn check_tokens(&self, caller: &Caller, conversation: Option<&str>) -> Result<(), ApiError> {
+        let limits = (self.limits)(caller);
+        let now = usage::now();
+        let used = |since: u64, conversation: Option<&str>| {
+            // If usage cannot be read the limit cannot be checked, and
+            // letting the call through would make the limit meaningless.
+            self.usage.total(&caller.id, since, conversation).map(|total| total.tokens.total_tokens()).map_err(|error| {
+                eprintln!("forge-server: could not read usage for {}: {error:#}", caller.id);
+                ApiError::internal("usage is unavailable, so this request cannot be accepted")
+            })
+        };
+        if let Some(limit) = limits.tokens_per_day
+            && used(now.saturating_sub(DAY), None)? >= limit
+        {
+            return Err(ApiError::too_many_requests("daily token limit reached"));
+        }
+        if let Some(limit) = limits.tokens_per_month
+            && used(now.saturating_sub(30 * DAY), None)? >= limit
+        {
+            return Err(ApiError::too_many_requests("monthly token limit reached"));
+        }
+        if let (Some(limit), Some(conversation)) = (limits.tokens_per_conversation, conversation)
+            && used(0, Some(conversation))? >= limit
+        {
+            return Err(ApiError::too_many_requests("this chat has reached its token limit; start a new one"));
+        }
+        Ok(())
+    }
+}
+
+enum Tls {
+    Files { certificate: PathBuf, key: PathBuf },
+    Pem { certificate: Vec<u8>, key: Vec<u8> },
+}
+
+impl Tls {
+    async fn load(self) -> anyhow::Result<RustlsConfig> {
+        match self {
+            Tls::Files { certificate, key } => RustlsConfig::from_pem_file(&certificate, &key)
+                .await
+                .with_context(|| format!("cannot load the certificate {} and key {}", certificate.display(), key.display())),
+            Tls::Pem { certificate, key } => {
+                RustlsConfig::from_pem(certificate, key).await.context("cannot load the certificate and key")
+            }
+        }
+    }
 }
 
 /// Builds a Forge backend. See the [crate docs](crate).
@@ -66,6 +183,10 @@ pub struct Server {
     public: Router,
     models: Vec<(String, Arc<dyn ChatModel>)>,
     auth: Option<Auth>,
+    limits: LimitsFor,
+    chat_filter: Option<ChatFilter>,
+    usage: Arc<dyn UsageStore>,
+    tls: Option<Tls>,
     max_body_bytes: usize,
 }
 
@@ -82,6 +203,10 @@ impl Server {
             public: Router::new(),
             models: Vec::new(),
             auth: None,
+            limits: Arc::new(|_| Limits::default()),
+            chat_filter: None,
+            usage: Arc::new(MemoryUsage::default()),
+            tls: None,
             max_body_bytes: 8 * 1024 * 1024,
         }
     }
@@ -140,6 +265,51 @@ impl Server {
         self.auth(|_| Ok(Caller { id: "anonymous".into() }))
     }
 
+    /// Applies the same [`Limits`] to every caller.
+    pub fn limits(self, limits: Limits) -> Self {
+        self.limits_for(move |_| limits.clone())
+    }
+
+    /// Chooses [`Limits`] per caller, for example by plan. Called on every
+    /// request, so it should not block.
+    pub fn limits_for(mut self, limits: impl Fn(&Caller) -> Limits + Send + Sync + 'static) -> Self {
+        self.limits = Arc::new(limits);
+        self
+    }
+
+    /// Where model usage is recorded: [`MemoryUsage`] unless set. Use
+    /// [`SqliteUsage`] to keep it across restarts.
+    pub fn usage_store(mut self, store: impl UsageStore) -> Self {
+        self.usage = Arc::new(store);
+        self
+    }
+
+    /// Inspects every model request before it reaches a model. The filter
+    /// can reject it, or change it: drop tools the app should not offer, cap
+    /// the conversation's length, or force a model.
+    pub fn chat_filter(
+        mut self,
+        filter: impl Fn(&Caller, &mut ChatRequest) -> Result<(), ApiError> + Send + Sync + 'static,
+    ) -> Self {
+        self.chat_filter = Some(Arc::new(filter));
+        self
+    }
+
+    /// Serves HTTPS using a PEM certificate chain and private key read from
+    /// these files when the server starts. Without this the server speaks
+    /// plain HTTP and must sit behind something that adds TLS.
+    pub fn tls(mut self, certificate: impl Into<PathBuf>, key: impl Into<PathBuf>) -> Self {
+        self.tls = Some(Tls::Files { certificate: certificate.into(), key: key.into() });
+        self
+    }
+
+    /// Like [`tls`](Self::tls), with the PEM text supplied directly, for
+    /// certificates that come from a secret manager rather than a file.
+    pub fn tls_pem(mut self, certificate: impl Into<Vec<u8>>, key: impl Into<Vec<u8>>) -> Self {
+        self.tls = Some(Tls::Pem { certificate: certificate.into(), key: key.into() });
+        self
+    }
+
     /// Implements endpoint `E`. The handler receives who is calling and the
     /// decoded request.
     pub fn endpoint<E, F, Fut>(mut self, handler: F) -> Self
@@ -147,6 +317,20 @@ impl Server {
         E: Endpoint,
         F: Fn(Caller, E::Request) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<E::Response, ApiError>> + Send + 'static,
+    {
+        self.api = self.api.route(E::PATH, endpoint_route(E::METHOD, handler));
+        self
+    }
+
+    /// Implements stream endpoint `E`. The handler either refuses the
+    /// request or returns the stream of items to send; an `Err` item ends
+    /// the stream and reaches the caller as its last result.
+    pub fn stream_endpoint<E, F, Fut, S>(mut self, handler: F) -> Self
+    where
+        E: StreamEndpoint,
+        F: Fn(Caller, E::Request) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<S, ApiError>> + Send + 'static,
+        S: Stream<Item = Result<E::Item, ApiError>> + Send + 'static,
     {
         let handler = Arc::new(handler);
         let route = post(move |Extension(caller): Extension<Caller>, body: Result<Json<E::Request>, JsonRejection>| {
@@ -156,10 +340,25 @@ impl Server {
                     Ok(body) => body,
                     Err(rejection) => return error_response(&ApiError::new(rejection.status().as_u16(), rejection.body_text())),
                 };
-                match handler(caller, request).await {
-                    Ok(response) => Json(response).into_response(),
-                    Err(error) => error_response(&error),
-                }
+                let items = match handler(caller, request).await {
+                    Ok(items) => items,
+                    Err(error) => return error_response(&error),
+                };
+                let mut failed = false;
+                let frames = items
+                    .map(|item| match item {
+                        Ok(item) => StreamFrame::Item(item),
+                        Err(error) => StreamFrame::Error { status: error.status, message: error.message },
+                    })
+                    .chain(stream::once(ready(StreamFrame::Done)))
+                    // Nothing follows an error, not even the end marker.
+                    .take_while(move |frame| {
+                        let send = !failed;
+                        failed |= matches!(frame, StreamFrame::Error { .. });
+                        ready(send)
+                    })
+                    .map(|frame| Ok::<_, Infallible>(sse_json(&frame)));
+                Sse::new(frames).keep_alive(KeepAlive::default()).into_response()
             }
         });
         self.api = self.api.route(E::PATH, route);
@@ -186,23 +385,48 @@ impl Server {
         self
     }
 
-    /// The finished axum router, for mounting in a larger application.
+    /// The finished axum router, for mounting in a larger application. TLS
+    /// settings do not apply to it: whatever serves the router decides that.
     pub fn into_router(self) -> Router {
-        let shared = Arc::new(Shared { models: self.models, auth: self.auth });
+        self.build().0
+    }
+
+    fn build(self) -> (Router, Option<Tls>) {
+        let usage = self.usage.clone();
+        let report = move |caller: Caller, query: UsageQuery| {
+            let usage = usage.clone();
+            async move { usage_report(usage.as_ref(), &caller, &query) }
+        };
+        let api = self.api.route(GetUsage::PATH, endpoint_route(GetUsage::METHOD, report));
+
+        let shared = Arc::new(Shared {
+            models: self.models,
+            auth: self.auth,
+            limits: self.limits,
+            chat_filter: self.chat_filter,
+            usage: self.usage,
+            recent_requests: Mutex::new(HashMap::new()),
+        });
         let built_in = Router::new().route("/v1/chat", post(chat)).route("/v1/models", get(models)).with_state(shared.clone());
-        self.api
+        let router = api
             .merge(built_in)
             .layer(middleware::from_fn_with_state(shared, authenticate))
             .merge(self.public)
             .route("/health", get(|| async { "ok" }))
-            .layer(DefaultBodyLimit::max(self.max_body_bytes))
+            .layer(DefaultBodyLimit::max(self.max_body_bytes));
+        (router, self.tls)
     }
 
     /// Listens on `address` and serves until the task is cancelled. Call this
     /// from a Tokio runtime, typically `#[tokio::main]`.
     pub async fn serve(self, address: &str) -> anyhow::Result<()> {
+        let (router, tls) = self.build();
         let listener = TcpListener::bind(address).await.with_context(|| format!("cannot listen on {address}"))?;
-        axum::serve(listener, self.into_router()).await.context("server stopped")
+        let tls = match tls {
+            Some(tls) => Some(tls.load().await?),
+            None => None,
+        };
+        run(listener, router, tls).await
     }
 
     /// Starts serving in the background on Forge's shared runtime and returns
@@ -211,27 +435,52 @@ impl Server {
     pub fn spawn(self, address: &str) -> anyhow::Result<ServerHandle> {
         let runtime = forge_ai::runtime();
         let address = address.to_owned();
-        let router = self.into_router();
+        let (router, tls) = self.build();
+        let secure = tls.is_some();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let task = runtime.spawn(async move {
-            let listener = match TcpListener::bind(&address).await.with_context(|| format!("cannot listen on {address}")) {
-                Ok(listener) => listener,
+            let start = async {
+                let listener = TcpListener::bind(&address).await.with_context(|| format!("cannot listen on {address}"))?;
+                let tls = match tls {
+                    Some(tls) => Some(tls.load().await?),
+                    None => None,
+                };
+                let local = listener.local_addr().context("no local address")?;
+                anyhow::Ok((listener, tls, local))
+            };
+            match start.await {
+                Ok((listener, tls, local)) => {
+                    let _ = ready_tx.send(Ok(local));
+                    let _ = run(listener, router, tls).await;
+                }
                 Err(error) => {
                     let _ = ready_tx.send(Err(error));
-                    return;
                 }
-            };
-            let _ = ready_tx.send(listener.local_addr().context("no local address"));
-            let _ = axum::serve(listener, router).await;
+            }
         });
         let address = ready_rx.recv().context("server task ended before it started")??;
-        Ok(ServerHandle { address, task })
+        Ok(ServerHandle { address, secure, task })
+    }
+}
+
+async fn run(listener: TcpListener, router: Router, tls: Option<RustlsConfig>) -> anyhow::Result<()> {
+    match tls {
+        None => axum::serve(listener, router).await.context("server stopped"),
+        Some(tls) => {
+            let listener = listener.into_std().context("cannot hand over the listening socket")?;
+            axum_server::from_tcp_rustls(listener, tls)
+                .context("cannot start TLS")?
+                .serve(router.into_make_service())
+                .await
+                .context("server stopped")
+        }
     }
 }
 
 /// A server started with [`Server::spawn`]. Dropping it stops the server.
 pub struct ServerHandle {
     address: SocketAddr,
+    secure: bool,
     task: JoinHandle<()>,
 }
 
@@ -242,7 +491,7 @@ impl ServerHandle {
 
     /// The base URL to give `RemoteModel::new` or `Client::new`.
     pub fn url(&self) -> String {
-        format!("http://{}", self.address)
+        format!("{}://{}", if self.secure { "https" } else { "http" }, self.address)
     }
 }
 
@@ -261,17 +510,99 @@ fn error_response(error: &ApiError) -> Response {
     (status, Json(error.to_body())).into_response()
 }
 
+fn sse_json(frame: &impl Serialize) -> SseEvent {
+    let data = serde_json::to_string(frame)
+        .unwrap_or_else(|_| r#"{"type":"error","value":{"status":500,"message":"unserializable item"}}"#.into());
+    SseEvent::default().data(data)
+}
+
+/// The route for a typed endpoint: decodes the request from the query string
+/// or the JSON body, as the method calls for, and encodes the result.
+fn endpoint_route<Req, Res, F, Fut>(method: Method, handler: F) -> MethodRouter
+where
+    Req: DeserializeOwned + Send + 'static,
+    Res: Serialize + Send + 'static,
+    F: Fn(Caller, Req) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<Res, ApiError>> + Send + 'static,
+{
+    async fn respond<Res: Serialize, Fut: Future<Output = Result<Res, ApiError>>>(
+        request: Result<Fut, ApiError>,
+    ) -> Response {
+        let result = match request {
+            Ok(running) => running.await,
+            Err(error) => Err(error),
+        };
+        match result {
+            Ok(response) => Json(response).into_response(),
+            Err(error) => error_response(&error),
+        }
+    }
+
+    let handler = Arc::new(handler);
+    let filter = match method {
+        Method::Get => MethodFilter::GET,
+        Method::Post => MethodFilter::POST,
+        Method::Put => MethodFilter::PUT,
+        Method::Patch => MethodFilter::PATCH,
+        Method::Delete => MethodFilter::DELETE,
+    };
+    if method.sends_query() {
+        on(filter, move |Extension(caller): Extension<Caller>, query: Result<Query<Req>, QueryRejection>| {
+            let request = match query {
+                Ok(Query(request)) => Ok(handler(caller, request)),
+                Err(rejection) => Err(ApiError::new(rejection.status().as_u16(), rejection.body_text())),
+            };
+            respond(request)
+        })
+    } else {
+        on(filter, move |Extension(caller): Extension<Caller>, body: Result<Json<Req>, JsonRejection>| {
+            let request = match body {
+                Ok(Json(request)) => Ok(handler(caller, request)),
+                Err(rejection) => Err(ApiError::new(rejection.status().as_u16(), rejection.body_text())),
+            };
+            respond(request)
+        })
+    }
+}
+
 async fn authenticate(State(shared): State<Arc<Shared>>, mut request: Request, next: Next) -> Response {
     let Some(auth) = &shared.auth else {
         return error_response(&ApiError::unauthorized("this server has no authentication configured"));
     };
-    match auth(request.headers()) {
-        Ok(caller) => {
-            request.extensions_mut().insert(caller);
-            next.run(request).await
-        }
-        Err(error) => error_response(&error),
+    let caller = match auth(request.headers()) {
+        Ok(caller) => caller,
+        Err(error) => return error_response(&error),
+    };
+    if let Some(per_minute) = (shared.limits)(&caller).requests_per_minute
+        && let Err(wait) = shared.admit(&caller.id, per_minute)
+    {
+        let mut response = error_response(&ApiError::too_many_requests("too many requests; slow down"));
+        let seconds = wait.as_secs().max(1);
+        response.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from(seconds));
+        return response;
     }
+    request.extensions_mut().insert(caller);
+    next.run(request).await
+}
+
+fn usage_report(usage: &dyn UsageStore, caller: &Caller, query: &UsageQuery) -> Result<UsageReport, ApiError> {
+    let since = query.since.unwrap_or(0);
+    let conversation = query.conversation.as_deref();
+    let report = (|| {
+        let mut conversations = usage.conversations(&caller.id, since)?;
+        if let Some(wanted) = conversation {
+            conversations.retain(|chat| chat.conversation == wanted);
+        }
+        anyhow::Ok(UsageReport {
+            total: usage.total(&caller.id, since, conversation)?,
+            conversations,
+            recent_calls: usage.recent(&caller.id, since, conversation, query.recent.unwrap_or(50).min(500))?,
+        })
+    })();
+    report.map_err(|error| {
+        eprintln!("forge-server: could not read usage for {}: {error:#}", caller.id);
+        ApiError::internal("usage is unavailable")
+    })
 }
 
 async fn models(State(shared): State<Arc<Shared>>) -> Json<serde_json::Value> {
@@ -280,16 +611,28 @@ async fn models(State(shared): State<Arc<Shared>>) -> Json<serde_json::Value> {
 }
 
 /// Relays one model turn as server-sent events, one [`ChatFrame`] each.
-async fn chat(State(shared): State<Arc<Shared>>, body: Result<Json<ChatRequest>, JsonRejection>) -> Response {
-    let Json(body) = match body {
+async fn chat(
+    State(shared): State<Arc<Shared>>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<ChatRequest>, JsonRejection>,
+) -> Response {
+    let Json(mut body) = match body {
         Ok(body) => body,
         Err(rejection) => return error_response(&ApiError::new(rejection.status().as_u16(), rejection.body_text())),
     };
+    if let Some(filter) = &shared.chat_filter
+        && let Err(error) = filter(&caller, &mut body)
+    {
+        return error_response(&error);
+    }
+    if let Err(error) = shared.check_tokens(&caller, body.conversation.as_deref()) {
+        return error_response(&error);
+    }
     let model = match &body.model {
         Some(name) => shared.models.iter().find(|(known, _)| known == name),
         None => shared.models.first(),
     };
-    let Some((_, model)) = model else {
+    let Some((name, model)) = model else {
         return error_response(&ApiError::not_found(match &body.model {
             Some(name) => format!("this server has no model named {name}"),
             None => "this server has no models".to_owned(),
@@ -297,15 +640,17 @@ async fn chat(State(shared): State<Arc<Shared>>, body: Result<Json<ChatRequest>,
     };
 
     // Dropping this stream, which happens when the app disconnects, drops the
-    // model's stream and so cancels the provider request.
-    let events = model.stream(forge_ai::Request { messages: body.messages, tools: body.tools });
+    // model's stream and so cancels the provider request. It also records
+    // the call's usage, however the call ended.
+    let conversation = body.conversation.clone();
+    let events = model.stream(forge_ai::Request { messages: body.messages, tools: body.tools, conversation: body.conversation });
+    let events = usage::Metered::new(events, shared.usage.clone(), caller.id, name.clone(), conversation);
     let frames = events.map(|event| {
         let frame = match event {
             Ok(event) => ChatFrame::Event(event),
             Err(error) => ChatFrame::Error(format!("{error:#}")),
         };
-        let data = serde_json::to_string(&frame).unwrap_or_else(|_| r#"{"type":"error","value":"unserializable event"}"#.into());
-        Ok::<_, Infallible>(SseEvent::default().data(data))
+        Ok::<_, Infallible>(sse_json(&frame))
     });
     Sse::new(frames).keep_alive(KeepAlive::default()).into_response()
 }

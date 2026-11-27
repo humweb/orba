@@ -13,14 +13,14 @@ use crate::{Event, EventStream, runtime};
 /// Works on bytes so a multi-byte character split across network chunks is
 /// only decoded once its line is complete.
 #[derive(Default)]
-pub(crate) struct SseParser {
+pub struct SseParser {
     line: Vec<u8>,
     data: String,
 }
 
 impl SseParser {
     /// Feeds one network chunk, returning the data of every event it completes.
-    pub(crate) fn feed(&mut self, chunk: &[u8]) -> Vec<String> {
+    pub fn feed(&mut self, chunk: &[u8]) -> Vec<String> {
         let mut events = Vec::new();
         for &byte in chunk {
             if byte != b'\n' {
@@ -49,11 +49,13 @@ impl SseParser {
 }
 
 /// Sends `request` on the shared runtime and turns its SSE response into an
-/// [`EventStream`], using `on_event` to interpret each event's data. The
-/// stream ends after the first [`Event::Finished`].
+/// [`EventStream`], using `on_event` to interpret each event's data. When the
+/// server closes the connection `on_event` is called once more with `None`,
+/// its last chance to finish the turn. The stream ends after the first
+/// [`Event::Finished`].
 pub(crate) fn stream_sse(
     request: reqwest::RequestBuilder,
-    mut on_event: impl FnMut(&str) -> anyhow::Result<Vec<Event>> + Send + 'static,
+    mut on_event: impl FnMut(Option<&str>) -> anyhow::Result<Vec<Event>> + Send + 'static,
 ) -> EventStream {
     let (tx, rx) = mpsc::unbounded::<anyhow::Result<Event>>();
     // Held by the returned stream. Dropping the stream completes `cancelled`,
@@ -73,7 +75,7 @@ pub(crate) fn stream_sse(
             while let Some(chunk) = body.next().await {
                 let chunk = chunk.context("connection lost mid-reply")?;
                 for data in parser.feed(&chunk) {
-                    for event in on_event(&data)? {
+                    for event in on_event(Some(&data))? {
                         let finished = matches!(event, Event::Finished(_));
                         // A failed send means the receiver was dropped: the
                         // reply was cancelled.
@@ -81,6 +83,12 @@ pub(crate) fn stream_sse(
                             return Ok(());
                         }
                     }
+                }
+            }
+            for event in on_event(None)? {
+                let finished = matches!(event, Event::Finished(_));
+                if tx.unbounded_send(Ok(event)).is_err() || finished {
+                    return Ok(());
                 }
             }
             bail!("the connection closed before the reply finished")

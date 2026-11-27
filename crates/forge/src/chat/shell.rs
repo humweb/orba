@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use forge_ai::{Agent, AgentEvent, Part, Tool, ToolCall, ToolResult};
+use forge_ai::{Agent, AgentEvent, Part, Tool, ToolCall, ToolResult, Usage};
 use forge_data::{ChatStore, Conversation};
 use futures::channel::{mpsc, oneshot};
 use futures::{StreamExt as _, stream};
@@ -106,6 +106,8 @@ pub struct ChatShell {
     reply_transcript_start: usize,
     /// Whether the in-flight run has already handed back its full transcript.
     transcript_synced: bool,
+    /// Tokens used by replies in this view since it was opened or cleared.
+    usage: Usage,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -164,6 +166,7 @@ impl ChatShell {
             reply_start: 0,
             reply_transcript_start: 0,
             transcript_synced: false,
+            usage: Usage::default(),
             _subscriptions: vec![subscription],
         };
         this.refresh_conversations();
@@ -227,6 +230,7 @@ impl ChatShell {
 
     fn clear(&mut self, cx: &mut Context<Self>) {
         self.conversation = None;
+        self.usage = Usage::default();
         self.rows.clear();
         self.transcript.clear();
         self.scroller.update(cx, |scroller, cx| scroller.reset(0, cx));
@@ -293,6 +297,12 @@ impl ChatShell {
     /// startup. Takes effect from the next message.
     pub fn set_extra_tools(&mut self, tools: Vec<Tool>) {
         self.extra_tools = tools;
+    }
+
+    /// Tokens used by replies since this conversation was opened or started.
+    /// Usage from before it was last opened is not included.
+    pub fn usage(&self) -> Usage {
+        self.usage
     }
 
     pub fn is_streaming(&self) -> bool {
@@ -401,6 +411,10 @@ impl ChatShell {
                     tool.awaiting_approval = false;
                 });
             }
+            Ok(AgentEvent::Usage(usage)) => {
+                self.usage.add(&usage);
+                cx.notify();
+            }
             Ok(AgentEvent::Done { messages }) => {
                 self.transcript = messages;
                 self.transcript_synced = true;
@@ -492,7 +506,13 @@ impl ChatShell {
         // The agent runs off the UI thread, so it asks for approval by sending
         // the call here along with a channel for the answer.
         let (ask, questions) = mpsc::unbounded();
-        let agent = Agent::new(model).tools(self.tools.clone()).tools(self.extra_tools.clone()).approver(move |call: &ToolCall| {
+        let mut agent = Agent::new(model).tools(self.tools.clone()).tools(self.extra_tools.clone());
+        // Lets a Forge server add up this chat's usage.
+        let key = self.conversation.zip(self.store.as_ref()).and_then(|(id, store)| store.conversation_key(id).ok());
+        if let Some(key) = key {
+            agent = agent.conversation(key);
+        }
+        let agent = agent.approver(move |call: &ToolCall| {
             let (answer, decision) = oneshot::channel();
             let _ = ask.unbounded_send((call.clone(), answer));
             // A dropped answer means the reply was stopped: decline.

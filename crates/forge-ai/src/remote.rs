@@ -16,6 +16,9 @@ pub struct ChatRequest {
     pub messages: Vec<ChatMessage>,
     #[serde(default)]
     pub tools: Vec<ToolSpec>,
+    /// The chat this turn belongs to, for per-chat usage.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<String>,
 }
 
 /// One server-sent event of a `POST /v1/chat` response.
@@ -55,6 +58,13 @@ impl RemoteModel {
         self
     }
 
+    /// Uses your own HTTP client, for example one that trusts a private
+    /// certificate authority.
+    pub fn http_client(mut self, client: reqwest::Client) -> Self {
+        self.client = client;
+        self
+    }
+
     /// Picks one of the server's models by name instead of its default.
     pub fn model(mut self, model: impl Into<String>) -> Self {
         self.model = Some(model.into());
@@ -68,14 +78,22 @@ impl ChatModel for RemoteModel {
     }
 
     fn stream(&self, request: Request) -> EventStream {
-        let body = ChatRequest { model: self.model.clone(), messages: request.messages, tools: request.tools };
+        let body = ChatRequest {
+            model: self.model.clone(),
+            messages: request.messages,
+            tools: request.tools,
+            conversation: request.conversation,
+        };
         let mut http = self.client.post(format!("{}/v1/chat", self.base_url)).json(&body);
         if let Some(token) = &self.token {
             http = http.bearer_auth(token);
         }
-        stream_sse(http, |data| match serde_json::from_str::<ChatFrame>(data)? {
-            ChatFrame::Event(event) => Ok(vec![event]),
-            ChatFrame::Error(message) => Err(anyhow!(message)),
+        stream_sse(http, |data| {
+            let Some(data) = data else { return Ok(Vec::new()) };
+            match serde_json::from_str::<ChatFrame>(data)? {
+                ChatFrame::Event(event) => Ok(vec![event]),
+                ChatFrame::Error(message) => Err(anyhow!(message)),
+            }
         })
     }
 }
