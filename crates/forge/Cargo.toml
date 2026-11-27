@@ -23,4 +23,7 @@ jiff = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [dev-dependencies]
+# Used by the code samples in the guides.
+schemars = "1.2.3"
+tokio = { version = "1.54.1", features = ["process"] }
 gpui-kit = { workspace = true, features = ["test-support"] }

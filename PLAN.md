@@ -25,6 +25,8 @@ This file records what is built, what is left, and the known limits of what is b
 | Networking | `forge-net` | Typed calls and streams between app and server |
 | Server | `forge-server` | Model proxy, auth, usage tracking and limits, TLS, Anthropic and OpenAI wire formats |
 
+Guides for people and AI coding agents are in `docs/`, with skills for Claude Code in `.claude/skills/`. `forge new` copies both into every new app, with a `CLAUDE.md`; `forge skills` refreshes them. The code in them is compiled with the tests.
+
 Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone app), `dbclient` (database client), `ops` (cluster console), `stream_bench`.
 
 ## Remaining
@@ -68,6 +70,14 @@ Rules the code follows to stay there:
 ## Known limits
 
 These are gaps in what is already built. Each is a candidate for a later round.
+
+### Guides and skills
+
+- The code samples are compiled, not run. A sample can compile and still describe behaviour wrongly.
+- The guides cover what an app usually needs. The server, plugins written in JavaScript, batch processing, typed network endpoints and custom database drivers are documented only in their crates' own doc comments.
+- The component table names the common components. The rest of the kit's components are not described; the `gallery` example shows some.
+- An app's copy of the guides is as old as the Forge that made it, until `forge skills` is run again.
+- The skills are written for Claude Code's skill format. Other coding agents can read the same files but will not pick them up by themselves.
 
 ### Packaging
 

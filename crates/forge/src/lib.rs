@@ -198,3 +198,32 @@ where
 {
     Forge::new("Forge").run(build)
 }
+
+/// The guides in `docs/`, here so that the code in them is compiled with
+/// the tests and cannot drift from the framework.
+#[cfg(doctest)]
+mod guides {
+    macro_rules! guide {
+        ($name:ident, $path:literal) => {
+            #[doc = include_str!(concat!("../../../docs/", $path))]
+            #[allow(dead_code)]
+            pub struct $name;
+        };
+    }
+    guide!(GettingStarted, "getting-started.md");
+    guide!(Views, "views.md");
+    guide!(AppShellGuide, "app-shell.md");
+    guide!(DataGridGuide, "data-grid.md");
+    guide!(Assistant, "assistant.md");
+    guide!(AgentsAndMcp, "agents-and-mcp.md");
+    guide!(Data, "data.md");
+    guide!(Testing, "testing.md");
+    guide!(Packaging, "packaging.md");
+    // The skills an AI coding agent is given show code too.
+    guide!(SkillApp, "../.claude/skills/forge-app/SKILL.md");
+    guide!(SkillViews, "../.claude/skills/forge-views/SKILL.md");
+    guide!(SkillDataGrid, "../.claude/skills/forge-data-grid/SKILL.md");
+    guide!(SkillAssistant, "../.claude/skills/forge-assistant/SKILL.md");
+    guide!(SkillData, "../.claude/skills/forge-data/SKILL.md");
+    guide!(SkillTesting, "../.claude/skills/forge-testing/SKILL.md");
+}

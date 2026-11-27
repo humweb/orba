@@ -4,6 +4,7 @@
 //! forge new my-app                  # an app with an assistant
 //! forge new my-console --template data
 //! forge templates                   # what there is to choose from
+//! forge skills                      # in an app's folder: add or refresh the guides and AI skills
 //! forge package --dmg               # in an app's folder: make it installable
 //! ```
 //!
@@ -42,6 +43,72 @@ pub const TEMPLATES: &[Template] = &[
         main_rs: include_str!("../../../templates/minimal/src/main.rs"),
     },
 ];
+
+/// The guides, as they are in Forge's `docs/` folder.
+const GUIDES: &[(&str, &str)] = &[
+    ("README.md", include_str!("../../../docs/README.md")),
+    ("getting-started.md", include_str!("../../../docs/getting-started.md")),
+    ("views.md", include_str!("../../../docs/views.md")),
+    ("app-shell.md", include_str!("../../../docs/app-shell.md")),
+    ("data-grid.md", include_str!("../../../docs/data-grid.md")),
+    ("assistant.md", include_str!("../../../docs/assistant.md")),
+    ("agents-and-mcp.md", include_str!("../../../docs/agents-and-mcp.md")),
+    ("data.md", include_str!("../../../docs/data.md")),
+    ("testing.md", include_str!("../../../docs/testing.md")),
+    ("packaging.md", include_str!("../../../docs/packaging.md")),
+];
+
+/// The skills for AI coding agents, as they are in Forge's `.claude/skills`.
+const SKILLS: &[(&str, &str)] = &[
+    ("forge-app", include_str!("../../../.claude/skills/forge-app/SKILL.md")),
+    ("forge-views", include_str!("../../../.claude/skills/forge-views/SKILL.md")),
+    ("forge-data-grid", include_str!("../../../.claude/skills/forge-data-grid/SKILL.md")),
+    ("forge-assistant", include_str!("../../../.claude/skills/forge-assistant/SKILL.md")),
+    ("forge-data", include_str!("../../../.claude/skills/forge-data/SKILL.md")),
+    ("forge-testing", include_str!("../../../.claude/skills/forge-testing/SKILL.md")),
+];
+
+/// Where an app keeps its copy of the guides: apart from its own docs.
+const GUIDES_FOLDER: &str = "docs/forge";
+
+/// Notes for an AI coding agent opened in an app.
+const AGENT_NOTES: &str = include_str!("../assets/CLAUDE.md");
+
+/// What [`install_guides`] did.
+pub struct Installed {
+    pub guides: usize,
+    pub skills: usize,
+    /// Whether `CLAUDE.md` was written. It is left alone if there is one.
+    pub wrote_notes: bool,
+}
+
+/// Writes the guides, the skills and, if there is none, a `CLAUDE.md`
+/// into the app in `folder`, so that an AI coding agent opened there
+/// knows the framework. Guides and skills from an earlier version of
+/// Forge are replaced; nothing else in the folder is touched.
+pub fn install_guides(folder: &Path, title: &str) -> anyhow::Result<Installed> {
+    let write = |path: PathBuf, content: &str| -> anyhow::Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).with_context(|| format!("could not create {}", parent.display()))?;
+        }
+        std::fs::write(&path, content).with_context(|| format!("could not write {}", path.display()))
+    };
+    // In Forge itself the guides are in `docs/`; in an app they sit in a
+    // folder of their own, and what points at them says so.
+    let pointed = |text: &str| text.replace("`docs/", &format!("`{GUIDES_FOLDER}/"));
+    for (name, guide) in GUIDES {
+        write(folder.join(GUIDES_FOLDER).join(name), guide)?;
+    }
+    for (name, skill) in SKILLS {
+        write(folder.join(".claude/skills").join(name).join("SKILL.md"), &pointed(skill))?;
+    }
+    let notes = folder.join("CLAUDE.md");
+    let wrote_notes = !notes.exists();
+    if wrote_notes {
+        write(notes, &pointed(AGENT_NOTES).replace(TEMPLATE_TITLE, title))?;
+    }
+    Ok(Installed { guides: GUIDES.len(), skills: SKILLS.len(), wrote_notes })
+}
 
 /// The names the templates use for themselves, replaced with the new app's.
 const TEMPLATE_TITLE: &str = "Template App";
@@ -131,6 +198,7 @@ pub fn new_project(parent: &Path, name: &str, template: &str, forge: &ForgeSourc
     for (path, content) in files {
         std::fs::write(folder.join(path), content).with_context(|| format!("could not write {path}"))?;
     }
+    install_guides(&folder, &title_of(name))?;
     Ok(folder)
 }
 
@@ -138,9 +206,12 @@ const USAGE: &str = "\
 Usage:
   forge new <name> [--template <template>] [--forge <path or git url>]
   forge templates
+  forge skills
   forge package [--dmg] [--sign <identity>]
 
-`new` starts a Forge app in a folder called <name>.
+`new` starts a Forge app in a folder called <name>, with guides and
+skills that teach an AI coding agent the framework.
+`skills`, run in an app's folder, adds those or brings them up to date.
 `package`, run in an app's folder, builds it for release and makes an
 installable app from it (macOS only so far).";
 
@@ -172,6 +243,21 @@ pub fn run(arguments: &[String], here: &Path) -> anyhow::Result<String> {
             };
             let folder = new_project(here, name, template, &forge)?;
             Ok(format!("Created {} from the `{template}` template.\n\n  cd {name}\n  cargo run", folder.display()))
+        }
+        Some("skills") => {
+            if let Some(extra) = words.next() {
+                bail!("unexpected `{extra}`\n\n{USAGE}");
+            }
+            let manifest = std::fs::read_to_string(here.join("Cargo.toml")).context("there is no Cargo.toml here; run this in an app's folder")?;
+            // The package's name, for the title of the notes.
+            let name = manifest.lines().skip_while(|line| line.trim() != "[package]").find_map(|line| line.trim().strip_prefix("name").and_then(|rest| rest.trim_start().strip_prefix('='))).map(|name| name.trim().trim_matches('"').to_owned()).unwrap_or_else(|| "app".to_owned());
+            let done = install_guides(here, &title_of(&name))?;
+            Ok(format!(
+                "Wrote {} guides to {GUIDES_FOLDER}/ and {} skills to .claude/skills/.\n{}",
+                done.guides,
+                done.skills,
+                if done.wrote_notes { "Wrote CLAUDE.md." } else { "CLAUDE.md is yours and was left as it is." }
+            ))
         }
         Some("package") => {
             let (mut signing, mut dmg) = (package::Signing::AdHoc, false);
@@ -303,5 +389,69 @@ mod tests {
                 .unwrap();
             assert!(status.success(), "the `{}` template did not compile once generated", template.name);
         }
+    }
+
+    #[test]
+    fn a_new_app_comes_with_guides_and_skills_for_an_ai_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        run(&arguments(&["new", "trip-planner"]), dir.path()).unwrap();
+        let app = dir.path().join("trip-planner");
+
+        // Notes that name the app and point at where its guides are.
+        let notes = std::fs::read_to_string(app.join("CLAUDE.md")).unwrap();
+        assert!(notes.starts_with("# Trip Planner"), "{notes}");
+        assert!(notes.contains("`docs/forge/views.md`") && !notes.contains("`docs/views.md`"), "{notes}");
+
+        // Every guide, each linking only to guides that are there.
+        for (name, _) in GUIDES {
+            let guide = std::fs::read_to_string(app.join("docs/forge").join(name)).unwrap();
+            for link in guide.split("](").skip(1).filter_map(|rest| rest.split(')').next()).filter(|link| link.ends_with(".md") && !link.contains("://")) {
+                assert!(app.join("docs/forge").join(link).is_file(), "{name} links to {link}, which is not there");
+            }
+        }
+
+        // Every skill, in the form an agent reads: a name that matches its
+        // folder, a description of when to use it, and guides that exist.
+        for (name, _) in SKILLS {
+            let skill = std::fs::read_to_string(app.join(".claude/skills").join(name).join("SKILL.md")).unwrap();
+            let mut lines = skill.lines();
+            assert_eq!(lines.next(), Some("---"), "{name}");
+            assert_eq!(lines.next(), Some(format!("name: {name}").as_str()));
+            let description = lines.next().unwrap().strip_prefix("description: ").unwrap_or_else(|| panic!("{name} has no description"));
+            assert!(description.len() > 80 && description.len() <= 1024 && description.contains("Use "), "{name}: {description}");
+            assert_eq!(lines.next(), Some("---"), "{name}");
+            for mention in skill.split("`docs/").skip(1).filter_map(|rest| rest.split('`').next()) {
+                assert!(app.join("docs").join(mention).is_file(), "{name} points at docs/{mention}, which is not there");
+            }
+            assert!(skill.contains("`docs/forge/"), "{name} points at no guide");
+        }
+    }
+
+    #[test]
+    fn skills_are_refreshed_in_an_app_without_touching_its_own_notes() {
+        let dir = tempfile::tempdir().unwrap();
+        run(&arguments(&["new", "ledger", "-t", "minimal"]), dir.path()).unwrap();
+        let app = dir.path().join("ledger");
+        // The app's own notes, an out-of-date guide, and a skill of the app's own.
+        std::fs::write(app.join("CLAUDE.md"), "# Ledger\nOur own notes.\n").unwrap();
+        std::fs::write(app.join("docs/forge/views.md"), "old").unwrap();
+        std::fs::remove_dir_all(app.join(".claude/skills/forge-data")).unwrap();
+        std::fs::create_dir_all(app.join(".claude/skills/ours")).unwrap();
+        std::fs::write(app.join(".claude/skills/ours/SKILL.md"), "ours").unwrap();
+
+        let said = run(&arguments(&["skills"]), &app).unwrap();
+        assert!(said.contains("left as it is"), "{said}");
+        assert_eq!(std::fs::read_to_string(app.join("CLAUDE.md")).unwrap(), "# Ledger\nOur own notes.\n");
+        assert!(std::fs::read_to_string(app.join("docs/forge/views.md")).unwrap().starts_with("# Views and state"));
+        assert!(app.join(".claude/skills/forge-data/SKILL.md").is_file());
+        assert_eq!(std::fs::read_to_string(app.join(".claude/skills/ours/SKILL.md")).unwrap(), "ours");
+
+        // With no notes there, they are written, named for the app.
+        std::fs::remove_file(app.join("CLAUDE.md")).unwrap();
+        let said = run(&arguments(&["skills"]), &app).unwrap();
+        assert!(said.contains("Wrote CLAUDE.md"), "{said}");
+        assert!(std::fs::read_to_string(app.join("CLAUDE.md")).unwrap().starts_with("# Ledger"));
+        // Outside an app there is nothing to add them to.
+        assert!(run(&arguments(&["skills"]), dir.path()).unwrap_err().to_string().contains("no Cargo.toml"));
     }
 }

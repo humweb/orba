@@ -1,0 +1,60 @@
+---
+name: forge-data
+description: Store or load data in a Forge app: a local SQLite database with migrations, settings, credentials in the system keychain, documents that sync with a server, and connections to PostgreSQL, MySQL, SQL Server or SQLite with bound parameters and transactions. Use for anything that persists or queries data.
+---
+
+# Data in a Forge app
+
+Read `docs/data.md`. Choose the store by what the data is:
+
+| Data | Store |
+|---|---|
+| The app's own records | `forge::data::Database` (SQLite) with migrations |
+| Preferences | `AppSettings` |
+| Keys, tokens, passwords, database addresses | `AppSecrets` (the system keychain) |
+| Records to use offline and reconcile with a server | `forge::data::SyncStore` |
+| Someone else's database | `forge::db` |
+
+## The app's own tables
+
+```rust
+use forge::data::{Database, Migration, app_data_dir};
+
+pub struct Orders {
+    db: Database,
+}
+
+impl Orders {
+    pub fn open(app_id: &str) -> anyhow::Result<Self> {
+        let db = Database::open(app_data_dir(app_id)?.join("orders.db"))?;
+        db.migrate("orders", &[Migration { version: 1, sql: "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer TEXT NOT NULL, total REAL NOT NULL)" }])?;
+        Ok(Self { db })
+    }
+
+    pub fn add(&self, customer: &str, total: f64) -> anyhow::Result<i64> {
+        self.db.with(|connection| {
+            connection.execute("INSERT INTO orders (customer, total) VALUES (?1, ?2)", forge::data::rusqlite::params![customer, total])?;
+            Ok(connection.last_insert_rowid())
+        })
+    }
+
+    pub fn all(&self) -> anyhow::Result<Vec<(i64, String, f64)>> {
+        self.db.with(|connection| {
+            let mut statement = connection.prepare("SELECT id, customer, total FROM orders ORDER BY id")?;
+            let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?;
+            Ok(rows.collect::<Result<Vec<_>, _>>()?)
+        })
+    }
+}
+```
+
+## What to remember
+
+- Use the same `app_id` everywhere, and never change it once the app has users.
+- Migrations are numbered from 1 with no gaps. Never edit one that has shipped; add the next.
+- Bind every value (`?1` with rusqlite, `?` with `forge::db::Statement::bind`). Never format a value into SQL.
+- `db.with` blocks. From a view, call it inside `cx.background_executor().spawn(...)` if the query may be slow, then update the view.
+- `forge::db` calls are async and need Tokio: await them inside `cx.spawn`.
+- Group writes that must all happen in `db.transaction(vec![...])`; add `.expecting(1)` to a statement that must change exactly one row.
+- Open the store once (in `main`, or a plugin's `activate`) and share it: `Database` is cheap to clone. To reach it from views, put it in a global: `cx.set_global(...)` with a type that implements `forge::kit::Global`.
+- Tests use `Database::open_in_memory()` and `forge::data::MemorySecrets`.

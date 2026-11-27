@@ -2988,8 +2988,10 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff",
+ "schemars",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
