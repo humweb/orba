@@ -49,5 +49,7 @@ Tests marked `#[ignore]` need something outside the repository (database servers
 - Anything that waits on disk or network stays off the UI thread.
 - When a part gains or loses a limit, update `PLAN.md` in the same change.
 - When a public API changes, update the guide and skill that show it; `cargo test -p orba --doc` says which.
+- After changing a guide, a skill or a template, run `ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle`: the command carries its own copies, and a test fails when they fall behind.
+- `scripts/release.sh` checks everything and does a dry run of publishing. `--publish` really publishes, which cannot be undone; do not run that unless asked.
 - Comments and messages are written for someone who was not there: say what a thing is for, in plain words.
 - Commit each verified step on its own. Do not push or open pull requests unless asked.

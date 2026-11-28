@@ -3,6 +3,12 @@ name = "orba-acp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Coding agents such as Claude Code, Codex and Gemini CLI as a chat model for Orba, over the Agent Client Protocol."
 
 [dependencies]
 orba-ai.workspace = true

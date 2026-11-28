@@ -3,6 +3,12 @@ name = "orba-plugin"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Plugins written in JavaScript for Orba apps, with permissions and their own tools."
 
 [dependencies]
 anyhow.workspace = true

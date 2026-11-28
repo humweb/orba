@@ -3,6 +3,12 @@ name = "orba-macros"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The #[tool] macro for Orba, which turns a function into a tool a model can call."
 
 [lib]
 proc-macro = true

@@ -3,6 +3,12 @@ name = "orba-data"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Local data for Orba apps: SQLite with migrations, settings, the system keychain, a vector store and documents that sync."
 
 [dependencies]
 anyhow.workspace = true

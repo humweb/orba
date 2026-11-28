@@ -3,6 +3,12 @@ name = "orba-mcp"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Model Context Protocol servers for Orba: their tools, and the skills they publish, checked before use."
 
 [dependencies]
 anyhow.workspace = true

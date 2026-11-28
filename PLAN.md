@@ -36,7 +36,7 @@ In order.
 1. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
 2. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
 3. **Packaging for Windows and Linux**, and notarization on macOS. `orba package` already makes a signed `.app` and `.dmg` on macOS.
-4. **Publishing.** Orba is not on crates.io, so `orba new` points a new project at a local checkout or a git URL.
+4. **Publishing.** The crates are ready to publish and `scripts/release.sh` does a dry run of all thirteen, but nothing has been published to crates.io. Until it is, `orba new` points a new project at a local checkout or a git URL.
 
 Done since this plan was first written: the `#[tool]` macro; the `orba` command with its `app`, `data` and `minimal` templates; and `orba package` for macOS.
 
@@ -70,6 +70,13 @@ Rules the code follows to stay there:
 ## Known limits
 
 These are gaps in what is already built. Each is a candidate for a later round.
+
+### Releasing
+
+- Nothing has been published. `scripts/release.sh` has only been run as far as its dry run.
+- The crates are released together at one version. The script publishes them one at a time and can be run again after a failure, but that path has not been exercised.
+- There is no CI: no tests on push, no builds on Windows or Linux, and no release from a tag. The first release of each crate has to be made by hand before tokenless publishing from GitHub can be set up.
+- `orba-cli` carries its own copies of the templates, guides and skills (`crates/orba-cli/bundle`), since a published crate holds only its own folder. A test fails when they fall behind; `ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle` updates them.
 
 ### Guides and skills
 

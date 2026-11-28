@@ -3,6 +3,12 @@ name = "orba"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Orba: Rust Blocks for Apps. A framework for desktop apps with AI built in: an app shell, chat, data grids, settings, themes and local data."
 
 [dependencies]
 gpui-kit.workspace = true

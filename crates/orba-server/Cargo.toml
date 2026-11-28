@@ -3,6 +3,12 @@ name = "orba-server"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The optional server for Orba apps: a model proxy with auth, usage tracking and limits, TLS, and Anthropic- and OpenAI-compatible endpoints."
 
 [dependencies]
 orba-ai.workspace = true

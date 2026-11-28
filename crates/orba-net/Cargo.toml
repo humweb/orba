@@ -3,6 +3,12 @@ name = "orba-net"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Typed calls and streams between an Orba app and an Orba server."
 
 [dependencies]
 orba-ai.workspace = true

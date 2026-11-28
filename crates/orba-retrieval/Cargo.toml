@@ -3,6 +3,12 @@ name = "orba-retrieval"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Index documents and let a model search them, for Orba apps."
 
 [dependencies]
 orba-ai.workspace = true

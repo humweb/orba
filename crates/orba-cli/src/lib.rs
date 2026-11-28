@@ -30,49 +30,49 @@ pub const TEMPLATES: &[Template] = &[
     Template {
         name: "app",
         summary: "An app with pages, an assistant, a tool it can call, and settings. Needs no server.",
-        main_rs: include_str!("../../../templates/app/src/main.rs"),
+        main_rs: include_str!("../bundle/templates/app.rs"),
     },
     Template {
         name: "data",
         summary: "A table of records with search, sort and a detail panel, plus a live log. No AI.",
-        main_rs: include_str!("../../../templates/data/src/main.rs"),
+        main_rs: include_str!("../bundle/templates/data.rs"),
     },
     Template {
         name: "minimal",
         summary: "One window and one view with a little state. The least there can be.",
-        main_rs: include_str!("../../../templates/minimal/src/main.rs"),
+        main_rs: include_str!("../bundle/templates/minimal.rs"),
     },
 ];
 
 /// The guides, as they are in Orba's `docs/` folder.
 const GUIDES: &[(&str, &str)] = &[
-    ("README.md", include_str!("../../../docs/README.md")),
-    ("getting-started.md", include_str!("../../../docs/getting-started.md")),
-    ("views.md", include_str!("../../../docs/views.md")),
-    ("app-shell.md", include_str!("../../../docs/app-shell.md")),
-    ("data-grid.md", include_str!("../../../docs/data-grid.md")),
-    ("assistant.md", include_str!("../../../docs/assistant.md")),
-    ("agents-and-mcp.md", include_str!("../../../docs/agents-and-mcp.md")),
-    ("data.md", include_str!("../../../docs/data.md")),
-    ("testing.md", include_str!("../../../docs/testing.md")),
-    ("packaging.md", include_str!("../../../docs/packaging.md")),
+    ("README.md", include_str!("../bundle/docs/README.md")),
+    ("getting-started.md", include_str!("../bundle/docs/getting-started.md")),
+    ("views.md", include_str!("../bundle/docs/views.md")),
+    ("app-shell.md", include_str!("../bundle/docs/app-shell.md")),
+    ("data-grid.md", include_str!("../bundle/docs/data-grid.md")),
+    ("assistant.md", include_str!("../bundle/docs/assistant.md")),
+    ("agents-and-mcp.md", include_str!("../bundle/docs/agents-and-mcp.md")),
+    ("data.md", include_str!("../bundle/docs/data.md")),
+    ("testing.md", include_str!("../bundle/docs/testing.md")),
+    ("packaging.md", include_str!("../bundle/docs/packaging.md")),
 ];
 
 /// The skills for AI coding agents, as they are in Orba's `.claude/skills`.
 const SKILLS: &[(&str, &str)] = &[
-    ("orba-app", include_str!("../../../.claude/skills/orba-app/SKILL.md")),
-    ("orba-views", include_str!("../../../.claude/skills/orba-views/SKILL.md")),
-    ("orba-data-grid", include_str!("../../../.claude/skills/orba-data-grid/SKILL.md")),
-    ("orba-assistant", include_str!("../../../.claude/skills/orba-assistant/SKILL.md")),
-    ("orba-data", include_str!("../../../.claude/skills/orba-data/SKILL.md")),
-    ("orba-testing", include_str!("../../../.claude/skills/orba-testing/SKILL.md")),
+    ("orba-app", include_str!("../bundle/skills/orba-app.md")),
+    ("orba-views", include_str!("../bundle/skills/orba-views.md")),
+    ("orba-data-grid", include_str!("../bundle/skills/orba-data-grid.md")),
+    ("orba-assistant", include_str!("../bundle/skills/orba-assistant.md")),
+    ("orba-data", include_str!("../bundle/skills/orba-data.md")),
+    ("orba-testing", include_str!("../bundle/skills/orba-testing.md")),
 ];
 
 /// Where an app keeps its copy of the guides: apart from its own docs.
 const GUIDES_FOLDER: &str = "docs/orba";
 
 /// Notes for an AI coding agent opened in an app.
-const AGENT_NOTES: &str = include_str!("../assets/CLAUDE.md");
+const AGENT_NOTES: &str = include_str!("../bundle/CLAUDE.md");
 
 /// What [`install_guides`] did.
 pub struct Installed {
@@ -120,6 +120,8 @@ pub enum OrbaSource {
     Path(PathBuf),
     /// A git repository.
     Git(String),
+    /// The release on crates.io with this version.
+    Published(String),
 }
 
 impl OrbaSource {
@@ -129,11 +131,19 @@ impl OrbaSource {
         orba.join("Cargo.toml").is_file().then(|| OrbaSource::Path(orba))
     }
 
+    /// Where a new app should get Orba from when it is not told: the
+    /// checkout this command was built from, if there is one, and
+    /// otherwise the release this command is part of.
+    pub fn default_source() -> Self {
+        Self::this_checkout().unwrap_or_else(|| OrbaSource::Published(env!("CARGO_PKG_VERSION").to_owned()))
+    }
+
     fn dependency(&self) -> String {
         match self {
             // Forward slashes work on every platform, and need no escaping.
             OrbaSource::Path(path) => format!("{{ path = \"{}\" }}", path.display().to_string().replace('\\', "/")),
             OrbaSource::Git(url) => format!("{{ git = \"{url}\" }}"),
+            OrbaSource::Published(version) => format!("\"{version}\""),
         }
     }
 }
@@ -163,14 +173,10 @@ pub fn check_name(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The version of the UI toolkit this Orba was built with, read from
-/// Orba's own manifest when this command was compiled.
+/// The version of the UI toolkit this Orba was built with, kept beside
+/// the templates.
 fn kit_version() -> &'static str {
-    include_str!("../../../Cargo.toml")
-        .lines()
-        .find_map(|line| line.strip_prefix("gpui-kit = \""))
-        .and_then(|rest| rest.split('"').next())
-        .unwrap_or("0.11.0")
+    include_str!("../bundle/kit-version.txt").trim()
 }
 
 /// Creates the project `name` in a new folder of that name inside `parent`.
@@ -189,7 +195,6 @@ pub fn new_project(parent: &Path, name: &str, template: &str, orba: &OrbaSource)
 
     let manifest = format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n\
-         # Orba is not published yet, so this points at where it was found.\n\
          orba = {}\nanyhow = \"1\"\n\n\
          # For tests that drive a window. Keep it at the version Orba uses.\n\
          [dev-dependencies]\ngpui-kit = {{ version = \"{}\", features = [\"test-support\"] }}\n\n\
@@ -250,10 +255,7 @@ pub fn run(arguments: &[String], here: &Path) -> anyhow::Result<String> {
                 }
             }
             let name = name.with_context(|| format!("say what to call the app\n\n{USAGE}"))?;
-            let orba = match orba.or_else(OrbaSource::this_checkout) {
-                Some(orba) => orba,
-                None => bail!("could not find Orba on this machine; say where it is with --orba <path or git url>"),
-            };
+            let orba = orba.unwrap_or_else(OrbaSource::default_source);
             let folder = new_project(here, name, template, &orba)?;
             Ok(format!("Created {} from the `{template}` template.\n\n  cd {name}\n  cargo run", folder.display()))
         }
@@ -471,5 +473,60 @@ mod tests {
         assert!(std::fs::read_to_string(app.join("CLAUDE.md")).unwrap().starts_with("# Ledger"));
         // Outside an app there is nothing to add them to.
         assert!(run(&arguments(&["skills"]), dir.path()).unwrap_err().to_string().contains("no Cargo.toml"));
+    }
+
+    #[test]
+    fn an_installed_command_points_new_apps_at_the_published_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = new_project(dir.path(), "from-release", "minimal", &OrbaSource::Published("1.2.3".into())).unwrap();
+        let manifest = std::fs::read_to_string(app.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("\norba = \"1.2.3\"\n"), "{manifest}");
+        // Built from a checkout, as here, it points at the checkout.
+        assert!(matches!(OrbaSource::default_source(), OrbaSource::Path(_)));
+    }
+
+    /// What the command writes into new apps is kept inside its own folder,
+    /// because a published crate holds nothing from outside it. This checks
+    /// those copies against the templates, guides and skills they are
+    /// copies of. Run with `ORBA_UPDATE_BUNDLE=1` to bring them up to date.
+    #[test]
+    fn the_bundle_matches_the_templates_guides_and_skills() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        // A published copy of this crate has no repository around it.
+        if !root.join("docs").is_dir() {
+            return;
+        }
+        let bundle = Path::new(env!("CARGO_MANIFEST_DIR")).join("bundle");
+        let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for template in TEMPLATES {
+            pairs.push((root.join("templates").join(template.name).join("src/main.rs"), bundle.join("templates").join(format!("{}.rs", template.name))));
+        }
+        for (name, _) in GUIDES {
+            pairs.push((root.join("docs").join(name), bundle.join("docs").join(name)));
+        }
+        for (name, _) in SKILLS {
+            pairs.push((root.join(".claude/skills").join(name).join("SKILL.md"), bundle.join("skills").join(format!("{name}.md"))));
+        }
+        let update = std::env::var_os("ORBA_UPDATE_BUNDLE").is_some();
+        let mut stale = Vec::new();
+        for (source, copy) in &pairs {
+            let wanted = std::fs::read_to_string(source).unwrap_or_else(|error| panic!("{}: {error}", source.display()));
+            if std::fs::read_to_string(copy).ok().as_deref() != Some(wanted.as_str()) {
+                if update {
+                    std::fs::write(copy, &wanted).unwrap();
+                } else {
+                    stale.push(copy.strip_prefix(&bundle).unwrap().display().to_string());
+                }
+            }
+        }
+        // Every guide and skill in the repository is one the command knows of.
+        let guides = std::fs::read_dir(root.join("docs")).unwrap().count();
+        let skills = std::fs::read_dir(root.join(".claude/skills")).unwrap().count();
+        assert_eq!((guides, skills), (GUIDES.len(), SKILLS.len()), "a guide or skill was added without adding it to orba-cli");
+        // And the toolkit's version is the workspace's.
+        let manifest = std::fs::read_to_string(root.join("Cargo.toml")).unwrap();
+        let kit = manifest.lines().find_map(|line| line.strip_prefix("gpui-kit = \"")).and_then(|rest| rest.split('"').next()).unwrap();
+        assert_eq!(kit_version(), kit, "bundle/kit-version.txt is not the workspace's gpui-kit version");
+        assert!(stale.is_empty(), "out of date in crates/orba-cli/bundle: {stale:?}\nRun: ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle");
     }
 }

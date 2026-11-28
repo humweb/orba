@@ -3,6 +3,12 @@ name = "orba-sync"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "Offline changes reconciled with a server, for Orba apps."
 
 [dependencies]
 orba-data.workspace = true

@@ -25,7 +25,7 @@ An Orba app is a native program that runs on the user's own machine. It has a re
 Orba needs Rust 1.100 or later.
 
 ```sh
-git clone <this repository> orba && cd orba
+git clone https://github.com/humweb/orba.git && cd orba
 cargo run -p orba-cli -- new my-app       # run this in the folder to create the app in
 cd my-app && cargo run
 ```

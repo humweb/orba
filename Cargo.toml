@@ -3,23 +3,29 @@ resolver = "3"
 members = ["crates/*", "examples/*", "templates/*"]
 
 [workspace.package]
+# Every crate is released together at this version. The versions beside the
+# paths below must say the same; `scripts/release.sh` checks.
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.100"
 license = "Apache-2.0"
+repository = "https://github.com/humweb/orba"
+keywords = ["gui", "desktop", "ai", "framework", "gpui"]
+categories = ["gui"]
 
 [workspace.dependencies]
-orba = { path = "crates/orba" }
-orba-acp = { path = "crates/orba-acp" }
-orba-ai = { path = "crates/orba-ai" }
-orba-data = { path = "crates/orba-data" }
-orba-db = { path = "crates/orba-db" }
-orba-macros = { path = "crates/orba-macros" }
-orba-mcp = { path = "crates/orba-mcp" }
-orba-net = { path = "crates/orba-net" }
-orba-plugin = { path = "crates/orba-plugin" }
-orba-retrieval = { path = "crates/orba-retrieval" }
-orba-server = { path = "crates/orba-server" }
-orba-sync = { path = "crates/orba-sync" }
+orba = { path = "crates/orba", version = "0.0.1" }
+orba-acp = { path = "crates/orba-acp", version = "0.0.1" }
+orba-ai = { path = "crates/orba-ai", version = "0.0.1" }
+orba-data = { path = "crates/orba-data", version = "0.0.1" }
+orba-db = { path = "crates/orba-db", version = "0.0.1" }
+orba-macros = { path = "crates/orba-macros", version = "0.0.1" }
+orba-mcp = { path = "crates/orba-mcp", version = "0.0.1" }
+orba-net = { path = "crates/orba-net", version = "0.0.1" }
+orba-plugin = { path = "crates/orba-plugin", version = "0.0.1" }
+orba-retrieval = { path = "crates/orba-retrieval", version = "0.0.1" }
+orba-server = { path = "crates/orba-server", version = "0.0.1" }
+orba-sync = { path = "crates/orba-sync", version = "0.0.1" }
 gpui-kit = "0.11.0"
 anyhow = "1"
 futures = "0.3"

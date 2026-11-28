@@ -3,6 +3,12 @@ name = "orba-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "The orba command: start an Orba desktop app from a template, add guides and skills for AI coding agents, and package it."
 
 [[bin]]
 name = "orba"

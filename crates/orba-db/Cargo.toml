@@ -3,6 +3,12 @@ name = "orba-db"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "One interface to SQLite, PostgreSQL, MySQL and SQL Server for Orba apps, with bound parameters and transactions."
 
 [dependencies]
 orba-ai.workspace = true
