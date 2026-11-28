@@ -8,15 +8,21 @@ readme = "README.md"
 repository.workspace = true
 keywords.workspace = true
 categories.workspace = true
-description = "Local data for Orba apps: SQLite with migrations, settings, the system keychain, a vector store and documents that sync."
+description = "Local data for Orba apps: settings and chat history as JSON files, the system keychain, and optionally SQLite with migrations, a vector store and documents that sync."
 
 [dependencies]
 anyhow.workspace = true
 dirs = "7.0.0"
-rusqlite = { version = "0.43.0", features = ["bundled"] }
+# Only with the `sqlite` feature: a database, documents that sync, vectors.
+rusqlite = { version = "0.43.0", features = ["bundled"], optional = true }
 keyring = "4.2.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
+
+[features]
+# A SQLite database with migrations, and what is built on it: documents that
+# sync and a vector store. Without it, settings and chat history are JSON files.
+sqlite = ["dep:rusqlite"]
 
 [dev-dependencies]
 tempfile = "3.27.0"
