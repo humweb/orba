@@ -210,6 +210,8 @@ mod guides {
             pub struct $name;
         };
     }
+    // The repository's front page shows an app too.
+    guide!(Readme, "../README.md");
     guide!(GettingStarted, "getting-started.md");
     guide!(Views, "views.md");
     guide!(AppShellGuide, "app-shell.md");
