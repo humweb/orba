@@ -23,6 +23,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
+#[cfg(feature = "agents")]
 use orba_acp::AcpAgent;
 use orba_ai::{Anthropic, ChatModel, MockModel, OpenAiCompatible, RemoteModel};
 use orba_data::{SecretStore, Settings};
@@ -182,6 +183,7 @@ impl ProviderSpec {
         self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty() && self.address_label == "Address"
     }
 
+    #[cfg(feature = "agents")]
     /// A coding agent that runs as its own program on this computer and
     /// speaks the Agent Client Protocol. It brings its own tools and
     /// sign-in. The folder it works in can be chosen, and its model where
@@ -205,26 +207,31 @@ impl ProviderSpec {
         spec
     }
 
+    #[cfg(feature = "agents")]
     /// Claude Code, as installed and signed in on this computer.
     pub fn claude_code() -> Self {
         Self::agent("claude-code", AcpAgent::claude_code())
     }
 
+    #[cfg(feature = "agents")]
     /// OpenAI's Codex agent, as signed in on this computer.
     pub fn codex() -> Self {
         Self::agent("codex", AcpAgent::codex())
     }
 
+    #[cfg(feature = "agents")]
     /// Google's Gemini CLI, as installed and signed in on this computer.
     pub fn gemini_cli() -> Self {
         Self::agent("gemini-cli", AcpAgent::gemini())
     }
 
+    #[cfg(feature = "agents")]
     /// OpenCode, as installed on this computer.
     pub fn opencode() -> Self {
         Self::agent("opencode", AcpAgent::opencode())
     }
 
+    #[cfg(feature = "agents")]
     /// Any other agent that speaks the Agent Client Protocol, started by
     /// a command the user gives.
     pub fn other_agent() -> Self {
@@ -317,7 +324,10 @@ impl ProviderSpec {
     pub fn built_in() -> Vec<Self> {
         let mut all = vec![Self::anthropic(), Self::openai()];
         all.extend(Self::hosted());
-        all.extend([Self::ollama(), Self::claude_code(), Self::codex(), Self::gemini_cli(), Self::opencode(), Self::other_agent(), Self::orba_server(), Self::offline()]);
+        all.push(Self::ollama());
+        #[cfg(feature = "agents")]
+        all.extend([Self::claude_code(), Self::codex(), Self::gemini_cli(), Self::opencode(), Self::other_agent()]);
+        all.extend([Self::orba_server(), Self::offline()]);
         all
     }
 }

@@ -63,6 +63,6 @@ fn main() -> anyhow::Result<()> {
 - Tools return text. Keep it short: it is sent to the model again on every later turn.
 - Tool bodies run off the UI thread and may be async. They cannot touch views. A tool reaches the app's store through a `static OnceLock` set in `main`, and a page that shows data a tool may change checks a write counter on a timer: both patterns are in `docs/assistant.md` under "A tool that uses the app's data".
 - Default model for Claude is `claude-opus-5-5`. Let the user choose in Settings rather than fixing a model in code.
-- For Claude Code, Codex, Gemini CLI or OpenCode as the model, use `orba::acp::AcpAgent` (already offered in Settings). Such an agent uses its own tools, not the app's.
-- For an MCP server, `registry.mcp_server(McpServer::spawn_blocking(name, command)?)`. Its tools ask for approval per call.
+- For Claude Code, Codex, Gemini CLI or OpenCode as the model, use `orba::acp::AcpAgent` (feature `agents`; then offered in Settings). Such an agent uses its own tools, not the app's.
+- For an MCP server (feature `mcp`), `registry.mcp_server(McpServer::spawn_blocking(name, command)?)`. Its tools ask for approval per call.
 - For tests use `orba::ai::MockModel::default()`; never call a real model from a test.

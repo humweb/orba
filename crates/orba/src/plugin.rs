@@ -3,6 +3,7 @@ use std::{rc::Rc, sync::Arc};
 use gpui_kit::{App, Global, SharedString, Window};
 
 use orba_ai::Tool;
+#[cfg(feature = "mcp")]
 use orba_mcp::McpServer;
 
 use crate::chat::ChatModel;
@@ -36,6 +37,7 @@ pub struct Registry {
     current: &'static str,
     models: Vec<Arc<dyn ChatModel>>,
     tools: Vec<Tool>,
+    #[cfg(feature = "mcp")]
     mcp_servers: Vec<McpServer>,
     commands: Vec<Command>,
     providers: Vec<crate::models::ProviderSpec>,
@@ -71,6 +73,7 @@ impl Registry {
         self
     }
 
+    #[cfg(feature = "mcp")]
     /// Adds every tool of a connected MCP server, each requiring the user's
     /// approval per call. The app shuts the server down when it quits.
     pub fn mcp_server(&mut self, server: McpServer) -> &mut Self {
@@ -102,6 +105,7 @@ impl Registry {
         &self.tools
     }
 
+    #[cfg(feature = "mcp")]
     pub fn mcp_servers(&self) -> &[McpServer] {
         &self.mcp_servers
     }

@@ -27,7 +27,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # Everything, including the tests that drive a window without
       # showing it and the code samples in the guides and skills.
-      - run: cargo test --workspace
+      - run: cargo test --workspace --all-features
 
   # Orba is developed and run on macOS. It must also compile and pass
   # its tests on Linux, and compile on Windows. One test fails on Windows
@@ -60,7 +60,7 @@ jobs:
       - run: cargo check --workspace
       - name: Tests
         continue-on-error: ${{ matrix.tests-may-fail }}
-        run: cargo test --workspace --no-fail-fast
+        run: cargo test --workspace --all-features --no-fail-fast
 
   site:
     name: The guides build as a site

@@ -31,4 +31,25 @@ Where things are:
 | `orba-retrieval` | `orba::retrieval::` | Indexing documents for a model to search |
 | `orba-sync` | `orba::sync::` | Reconciling offline changes with a server |
 
+## Features
+
+An app turns on the parts it uses in its `Cargo.toml`; the rest are not compiled into it, which keeps it smaller and quicker to build:
+
+```toml
+orba = { version = "…", features = ["sqlite", "postgres"] }
+```
+
+| Feature | Turns on |
+|---|---|
+| (none) | The shell, chat, grid, logs, themes, the assistant with its model providers. Settings and chat history are kept in JSON files. |
+| `sqlite` | `orba::data::Database`, `SyncStore`, the vector store, and SQLite in `orba::db`. Settings and chat history move into one SQLite file. |
+| `postgres`, `mysql`, `sqlserver` | That database in `orba::db` |
+| `agents` | Coding agents over ACP (`orba::acp`), and their entries on the settings page |
+| `mcp` | MCP servers and their skills (`orba::mcp`) |
+| `retrieval` | `orba::retrieval` (also turns on `sqlite`) |
+| `sync` | `orba::sync` (also turns on `sqlite`) |
+| `full` | All of them |
+
+A guide section that needs a feature says so.
+
 Some guides mention examples such as `examples/dbclient`. Those are in the Orba repository, not in an app made with `orba new`. So is `PLAN.md`, which lists what is built and the known limits of each part.

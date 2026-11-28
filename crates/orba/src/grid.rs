@@ -1383,6 +1383,7 @@ impl TableDelegate for Rows {
     }
 }
 
+#[cfg(feature = "sqlite")]
 /// Runs a SQL query against a local database and returns its result ready
 /// for [`DataGrid::set_data`]: a column per result column and a row per
 /// result row. Binary values are shown as their size.

@@ -5,15 +5,15 @@ description: Store or load data in an Orba app: a local SQLite database with mig
 
 # Data in an Orba app
 
-Read `docs/data.md`. Choose the store by what the data is:
+Read `docs/data.md`. Choose the store by what the data is, and turn on the Orba feature it needs in `Cargo.toml`:
 
 | Data | Store |
 |---|---|
-| The app's own records | `orba::data::Database` (SQLite) with migrations |
+| The app's own records | `orba::data::Database` (SQLite) with migrations: feature `sqlite` |
 | Preferences | `AppSettings` |
 | Keys, tokens, passwords, database addresses | `AppSecrets` (the system keychain) |
-| Records to use offline and reconcile with a server | `orba::data::SyncStore` |
-| Someone else's database | `orba::db` |
+| Records to use offline and reconcile with a server | `orba::data::SyncStore`: features `sqlite`, `sync` |
+| Someone else's database | `orba::db`: a feature per database (`sqlite`, `postgres`, `mysql`, `sqlserver`) |
 
 ## The app's own tables
 

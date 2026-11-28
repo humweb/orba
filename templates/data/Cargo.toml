@@ -5,5 +5,5 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-orba.workspace = true
+orba = { workspace = true, features = ["sqlite"] }
 anyhow.workspace = true

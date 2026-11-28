@@ -11,7 +11,7 @@ Read `docs/testing.md`. It has the set-up, the calls for clicking, typing and re
 
 - Logic (parsing, totals, what a tool returns, what a store saves): plain `#[test]` functions. Most tests should be these.
 - A view's behaviour (a click changes what is shown, Enter submits): a window test.
-- Never a real model, network or the user's real data: use `orba::ai::MockModel`, `Database::open_in_memory()`, `orba::data::MemorySecrets`, a temporary folder.
+- Never a real model, network or the user's real data: use `orba::ai::MockModel`, `Settings::in_memory()`, `Database::open_in_memory()` (with `sqlite`), `orba::data::MemorySecrets`, a temporary folder.
 
 ## A window test
 

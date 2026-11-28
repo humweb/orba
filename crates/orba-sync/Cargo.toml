@@ -11,7 +11,7 @@ categories.workspace = true
 description = "Offline changes reconciled with a server, for Orba apps."
 
 [dependencies]
-orba-data.workspace = true
+orba-data = { workspace = true, features = ["sqlite"] }
 orba-net.workspace = true
 anyhow.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }

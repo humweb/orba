@@ -11,7 +11,7 @@ cargo run -p orba-cli -- new my-app --template data
 
 The new app has its own `CLAUDE.md`, the guides and the skills. Open the agent there to build the app. To work on an app inside this repository instead, add it under `examples/`.
 
-Guides are in `docs/` (start with `docs/README.md`); skills are in `.claude/skills/`. The Rust in both is compiled by `cargo test -p orba --doc`, so a guide that stops matching the framework fails the tests.
+Guides are in `docs/` (start with `docs/README.md`); skills are in `.claude/skills/`. The Rust in both is compiled by `cargo test -p orba --doc --all-features`, so a guide that stops matching the framework fails the tests.
 
 ## Layout
 
@@ -36,9 +36,9 @@ Guides are in `docs/` (start with `docs/README.md`); skills are in `.claude/skil
 
 ```sh
 cargo check --workspace
-cargo test --workspace                    # a few minutes the first time
+cargo test --workspace --all-features     # a few minutes the first time; every feature, as CI does
 cargo test -p orba --test data_views     # one test file
-cargo test -p orba --doc                 # the guides' and skills' code samples
+cargo test -p orba --doc --all-features  # the guides' and skills' code samples
 cargo test -p orba --release --test perf -- --ignored --nocapture --test-threads 1   # performance numbers
 cargo run -p dbclient                     # an example
 ```
@@ -51,7 +51,7 @@ Tests marked `#[ignore]` need something outside the repository (database servers
 - Tests use real things where they can: a real window that is not shown, real child processes, real local servers on port 0. Stand-ins are hand-written against the published protocol, not the library under test.
 - Anything that waits on disk or network stays off the UI thread.
 - When a part gains or loses a limit, update `PLAN.md` in the same change.
-- When a public API changes, update the guide and skill that show it; `cargo test -p orba --doc` says which.
+- When a public API changes, update the guide and skill that show it; `cargo test -p orba --doc --all-features` says which.
 - After changing a guide, a skill or a template, run `ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle`: the command carries its own copies, and a test fails when they fall behind.
 - `scripts/release.sh` checks everything and does a dry run of publishing. `--publish` really publishes, which cannot be undone; do not run that unless asked.
 - Comments and messages are written for someone who was not there: say what a thing is for, in plain words.

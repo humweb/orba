@@ -12,7 +12,7 @@ description = "Index documents and let a model search them, for Orba apps."
 
 [dependencies]
 orba-ai.workspace = true
-orba-data.workspace = true
+orba-data = { workspace = true, features = ["sqlite"] }
 anyhow.workspace = true
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }

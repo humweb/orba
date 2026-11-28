@@ -23,6 +23,8 @@ pub struct Template {
     pub name: &'static str,
     pub summary: &'static str,
     main_rs: &'static str,
+    /// Orba's features the template uses; nothing else is built.
+    pub features: &'static [&'static str],
 }
 
 /// Every template, the default first.
@@ -31,16 +33,20 @@ pub const TEMPLATES: &[Template] = &[
         name: "app",
         summary: "An app with pages, an assistant, a tool it can call, and settings. Needs no server.",
         main_rs: include_str!("../bundle/templates/app.rs"),
+        features: &[],
     },
     Template {
         name: "data",
         summary: "A table of records with search, sort and a detail panel, plus a live log. No AI.",
         main_rs: include_str!("../bundle/templates/data.rs"),
+        // Its records live in the app's own SQLite database.
+        features: &["sqlite"],
     },
     Template {
         name: "minimal",
         summary: "One window and one view with a little state. The least there can be.",
         main_rs: include_str!("../bundle/templates/minimal.rs"),
+        features: &[],
     },
 ];
 
@@ -138,13 +144,23 @@ impl OrbaSource {
         Self::this_checkout().unwrap_or_else(|| OrbaSource::Published(env!("CARGO_PKG_VERSION").to_owned()))
     }
 
-    fn dependency(&self) -> String {
-        match self {
+    /// The `orba = ...` value for a manifest, with Orba's `features` on.
+    fn dependency(&self, features: &[&str]) -> String {
+        let source = match self {
             // Forward slashes work on every platform, and need no escaping.
-            OrbaSource::Path(path) => format!("{{ path = \"{}\" }}", path.display().to_string().replace('\\', "/")),
-            OrbaSource::Git(url) => format!("{{ git = \"{url}\" }}"),
-            OrbaSource::Published(version) => format!("\"{version}\""),
+            OrbaSource::Path(path) => format!("path = \"{}\"", path.display().to_string().replace('\\', "/")),
+            OrbaSource::Git(url) => format!("git = \"{url}\""),
+            OrbaSource::Published(version) => format!("version = \"{version}\""),
+        };
+        if features.is_empty() {
+            // A plain version reads best on its own.
+            if let OrbaSource::Published(version) = self {
+                return format!("\"{version}\"");
+            }
+            return format!("{{ {source} }}");
         }
+        let features: Vec<String> = features.iter().map(|feature| format!("\"{feature}\"")).collect();
+        format!("{{ {source}, features = [{}] }}", features.join(", "))
     }
 }
 
@@ -195,6 +211,8 @@ pub fn new_project(parent: &Path, name: &str, template: &str, orba: &OrbaSource)
 
     let manifest = format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n\
+         # Turn on more of Orba with `features = [...]`: sqlite, postgres, mysql,\n\
+         # sqlserver, mcp, agents, retrieval, sync. Only what is on is built.\n\
          orba = {}\nanyhow = \"1\"\n\
          # The UI toolkit, which Orba already builds on, named so that macros\n\
          # such as `orba::kit::actions!` work in the app. Keep it at Orba's version.\n\
@@ -205,7 +223,7 @@ pub fn new_project(parent: &Path, name: &str, template: &str, orba: &OrbaSource)
          [profile.dev.package.\"*\"]\ndebug = false\n\n\
          # For the build you ship: `cargo build --profile dist`.\n\
          [profile.dist]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\nstrip = true\n",
-        orba.dependency(),
+        orba.dependency(template.features),
         kit = kit_version()
     );
     let main_rs = template.main_rs.replace(TEMPLATE_TITLE, &title_of(name)).replace(TEMPLATE_ID, name);
@@ -424,7 +442,7 @@ mod tests {
         // and the toolkit is named among the app's own dependencies too, so
         // its macros (`actions!`) work in the app.
         let manifest = std::fs::read_to_string(app.join("Cargo.toml")).unwrap();
-        assert!(manifest.contains(&format!("[dependencies]\norba = ")) && manifest.contains(&format!("\ngpui-kit = \"{}\"\n", kit_version())), "{manifest}");
+        assert!(manifest.contains("\norba = ") && manifest.contains(&format!("\ngpui-kit = \"{}\"\n", kit_version())), "{manifest}");
         assert!(manifest.contains(&format!("gpui-kit = {{ version = \"{}\", features = [\"test-support\"] }}", kit_version())), "{manifest}");
         assert!(kit_version().starts_with(|first: char| first.is_ascii_digit()));
 
@@ -492,6 +510,10 @@ mod tests {
         let app = new_project(dir.path(), "from-release", "minimal", &OrbaSource::Published("1.2.3".into())).unwrap();
         let manifest = std::fs::read_to_string(app.join("Cargo.toml")).unwrap();
         assert!(manifest.contains("\norba = \"1.2.3\"\n"), "{manifest}");
+        // A template that needs more of Orba turns it on, and only that.
+        let data = new_project(dir.path(), "records", "data", &OrbaSource::Published("1.2.3".into())).unwrap();
+        let manifest = std::fs::read_to_string(data.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains("\norba = { version = \"1.2.3\", features = [\"sqlite\"] }\n"), "{manifest}");
         // Built from a checkout, as here, it points at the checkout.
         assert!(matches!(OrbaSource::default_source(), OrbaSource::Path(_)));
     }

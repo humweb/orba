@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use orba::Registry;
 use orba::ai::{Attachment, ChatModel, EventStream, MockModel, NoArgs, Part, Request, Role, Tool, Usage};
 use orba::chat::{ChatHistory, ChatShell};
-use orba::data::{ChatStore, Database};
+use orba::data::ChatStore;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Bounds, Entity, Point, TestAppContext, Window,
@@ -48,7 +48,7 @@ impl ChatModel for Recording {
 /// Opens a chat shell backed by the offline model, an approval-gated tool
 /// and an in-memory history store.
 fn open(cx: &mut TestAppContext) -> Fixture {
-    let store = ChatStore::new(Database::open_in_memory().unwrap()).unwrap();
+    let store = ChatStore::in_memory();
     open_with(cx, store)
 }
 

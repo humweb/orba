@@ -54,7 +54,7 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
 fi
 
 echo "== Running the tests"
-cargo test --workspace --quiet
+cargo test --workspace --all-features --quiet
 
 echo "== Dry run: packaging and building every crate as crates.io would receive it"
 cargo publish --workspace --dry-run --allow-dirty

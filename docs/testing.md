@@ -185,9 +185,9 @@ For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, 
 - **Typing adds to what was in the field.** Select all first: `window.press(&orba::app::shortcut("a"), cx)`.
 - **A test passes on macOS and fails on Windows or Linux.** It presses `"cmd-..."`. Use `orba::app::shortcut(...)`.
 - **Keys do nothing.** Bindings are registered by `orba::app::init(cx)` and `orba::grid::init(cx)`, which `Orba::run` calls and a test must call itself.
-- **Globals are missing.** A test of something that reads settings or uses the assistant sets what `Orba::run` would: `cx.set_global(orba::models::AppSettings(Settings::new(Database::open_in_memory()?)?))`, `AppSecrets(Arc::new(MemorySecrets::default()))`, `ActiveModel::default()`, `orba::Registry::default()`.
+- **Globals are missing.** A test of something that reads settings or uses the assistant sets what `Orba::run` would: `cx.set_global(orba::models::AppSettings(Settings::in_memory()))`, `AppSecrets(Arc::new(MemorySecrets::default()))`, `ActiveModel::default()`, `orba::Registry::default()`.
 - **Notifications** (`orba::notify::*`) are safe to call in a test window that has no `AppShell`.
 
-Never call a real model, a real network service or the user's real data from a test. Use `orba::ai::MockModel::default()` (it needs no network, and calls a tool when the prompt names one), `Database::open_in_memory()`, `orba::data::MemorySecrets`, and a temporary folder.
+Never call a real model, a real network service or the user's real data from a test. Use `orba::ai::MockModel::default()` (it needs no network, and calls a tool when the prompt names one), `Settings::in_memory()`, `ChatStore::in_memory()`, `Database::open_in_memory()` (with `sqlite`), `orba::data::MemorySecrets`, and a temporary folder.
 
 Make each test prove something: break the behaviour once and see the test fail.

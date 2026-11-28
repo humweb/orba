@@ -5,6 +5,6 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-orba.workspace = true
+orba = { workspace = true, features = ["sqlite", "postgres", "mysql", "sqlserver"] }
 anyhow.workspace = true
 futures.workspace = true

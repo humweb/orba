@@ -2,7 +2,9 @@
 
 ## The app's own database
 
-`Orba::local_data("my-app")` opens one SQLite database in the user's app-data folder and uses it for settings and chat history. To keep the app's own tables in a database too:
+`Orba::local_data("my-app")` keeps settings and chat history in the user's app-data folder: as JSON files (`settings.json`, `chats/`), or, with Orba's `sqlite` feature, in one SQLite file (`app.db`).
+
+The app's own tables need the `sqlite` feature:
 
 ```rust
 use orba::data::{Database, Migration, app_data_dir};
@@ -76,7 +78,7 @@ Both exist once the app has called `Orba::local_data(...)`.
 
 ## Documents that sync
 
-For data that should be usable offline and reconciled with a server later, keep it as documents in a `SyncStore`:
+For data that should be usable offline and reconciled with a server later, keep it as documents in a `SyncStore` (the `sqlite` feature; `orba::sync` needs `sync`):
 
 ```rust
 use orba::data::{Database, SyncStore};
@@ -101,7 +103,7 @@ Reads and writes are local and immediate. `orba::sync::Syncer::new(store, client
 
 ## Other people's databases
 
-`orba::db` reaches SQLite, PostgreSQL, MySQL and SQL Server through one interface.
+`orba::db` reaches SQLite, PostgreSQL, MySQL and SQL Server through one interface. Each is a feature of its own (`sqlite`, `postgres`, `mysql`, `sqlserver`); connecting to one the app was built without is an error that names the feature.
 
 ```rust
 use orba::db::{Drivers, Statement};

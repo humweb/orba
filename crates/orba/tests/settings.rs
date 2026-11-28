@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 
 use orba::ai::{ChatMessage, Event, Request};
 use orba::chat::ChatShell;
-use orba::data::{Database, MemorySecrets, SecretStore, Settings};
+use orba::data::{MemorySecrets, SecretStore, Settings};
 use orba::models::{ActiveModel, AppSecrets, AppSettings, MODEL_SETTING, ModelChoice, ProviderSpec};
 use orba::{Plugin, Registry};
 use orba::settings::{SettingsPage, THEME_SETTING};
@@ -198,7 +198,7 @@ impl Fixture {
 }
 
 fn fresh(cx: &mut TestAppContext) -> Fixture {
-    let settings = Settings::new(Database::open_in_memory().unwrap()).unwrap();
+    let settings = Settings::in_memory();
     open(cx, settings, Arc::new(MemorySecrets::default()))
 }
 

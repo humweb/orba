@@ -5,7 +5,7 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-orba.workspace = true
+orba = { workspace = true, features = ["sync"] }
 anyhow.workspace = true
 serde = { version = "1", features = ["derive"] }
 

@@ -270,6 +270,7 @@ fn typing_in_the_log_search_filters_and_follow_can_be_switched_off(cx: &mut Test
     assert!(!logs.read_with(cx, |logs, _| logs.is_following()));
 }
 
+#[cfg(feature = "sqlite")]
 #[test]
 fn a_sql_query_comes_back_ready_for_the_grid() {
     use orba::data::Database;

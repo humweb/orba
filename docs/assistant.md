@@ -200,6 +200,8 @@ async fn contact_in(model: &dyn ChatModel, text: &str) -> anyhow::Result<Contact
 
 ## Letting the model search your documents
 
+This needs Orba's `retrieval` feature.
+
 ```rust
 use std::sync::Arc;
 

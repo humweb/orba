@@ -18,12 +18,14 @@ This file records what is built, what is left, and the known limits of what is b
 | Models | `orba-ai` | Claude, OpenAI-compatible servers, Ollama, an Orba server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
 | Coding agents | `orba-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
 | Tools | `orba-mcp`, `orba-plugin` | MCP servers, including the skills they publish, checked before use; JavaScript plugins with approval and their own tools |
-| Local data | `orba-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
+| Local data | `orba-data` | Settings and chat history in JSON files, or in SQLite with the `sqlite` feature; SQLite with migrations; OS keychain; vector store; synced documents |
 | Databases | `orba-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
 | Retrieval | `orba-retrieval` | Index documents and let a model search them |
 | Sync | `orba-sync` | Work offline, reconcile with a server later |
 | Networking | `orba-net` | Typed calls and streams between app and server |
 | Server | `orba-server` | Model proxy, auth, usage tracking and limits, TLS, Anthropic and OpenAI wire formats |
+
+An app turns on what it uses with Orba's features: `sqlite`, `postgres`, `mysql`, `sqlserver`, `agents`, `mcp`, `retrieval`, `sync`, or `full` for all. With none, it has the shell, chat, grid, logs, themes and the assistant, and keeps its settings and chat history in JSON files. HTTPS everywhere uses the system's TLS (`native-tls`); only the SQL Server driver brings a second TLS library.
 
 Guides for people and AI coding agents are in `docs/`, with skills for Claude Code in `.claude/skills/`. `orba new` copies both into every new app, with a `CLAUDE.md`; `orba skills` refreshes them. The code in them is compiled with the tests.
 
@@ -57,7 +59,7 @@ Measured in an optimized build with `cargo test -p orba --release --test perf --
 | Log view: draw a frame | 50,000 held | 0.1 ms |
 | Vector search | 50,000 passages of 512 numbers | 20 ms |
 
-A shipping build (`cargo build --profile dist`, macOS on Apple silicon) of the `ops` and `studio` examples is about 25 MB each, with every Lucide icon and SQLite included, and takes about a minute and a half to compile from scratch.
+A shipping build (`cargo build --profile dist`, macOS on Apple silicon) of the `ops` and `studio` examples is about 25 MB each, with every Lucide icon and SQLite included, and takes about a minute and a half to compile from scratch. The `hello` example, with no features, is 16.8 MB (21.8 MB before the parts became features) and depends on 579 crates instead of 685.
 
 Rules the code follows to stay there:
 
@@ -138,6 +140,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - The keychain is verified on macOS only. Windows Credential Manager and the Linux Secret Service are untested.
 - Sync resolves conflicts by "later edit wins" for the whole document. Edits are not merged, and "later" depends on each machine's clock.
 - Chat history is not synced. Only documents an app puts in a `SyncStore` are.
+- Without the `sqlite` feature, settings and each conversation are JSON files written whole on every change. That suits preferences and chats of ordinary length; a conversation of thousands of messages is rewritten each time one is added.
+- Settings and chat history kept in JSON files are not moved into SQLite when an app later turns on `sqlite`, or back: the app starts with empty ones.
 - Sync is pull-based. The server does not push changes.
 - Deletion markers are only dropped when an app or server calls `forget_deletions`; nothing does it on a schedule. A copy that syncs after a marker is dropped keeps the deleted document.
 

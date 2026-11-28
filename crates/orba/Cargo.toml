@@ -12,14 +12,14 @@ description = "Orba: Rust Blocks for Apps. A framework for desktop apps with AI 
 
 [dependencies]
 gpui-kit.workspace = true
-orba-acp.workspace = true
+orba-acp = { workspace = true, optional = true }
 orba-ai.workspace = true
 orba-data.workspace = true
 orba-db.workspace = true
-orba-mcp.workspace = true
+orba-mcp = { workspace = true, optional = true }
 orba-net.workspace = true
-orba-retrieval.workspace = true
-orba-sync.workspace = true
+orba-retrieval = { workspace = true, optional = true }
+orba-sync = { workspace = true, optional = true }
 futures.workspace = true
 anyhow.workspace = true
 serde_json = "1"
@@ -27,6 +27,38 @@ serde = { version = "1", features = ["derive"] }
 # The same dates the kit's calendar and time field speak.
 jiff = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+
+[features]
+# Everything is off by default: an app turns on what it uses, and builds
+# and ships only that. Without `sqlite`, settings and chat history are JSON
+# files in the app's data folder.
+default = []
+# A SQLite database (`orba::data::Database`), its migrations, and the SQLite
+# driver in `orba::db`. Settings and chat history then live in it.
+sqlite = ["orba-data/sqlite", "orba-db/sqlite"]
+# Drivers for other people's databases, in `orba::db`.
+postgres = ["orba-db/postgres"]
+mysql = ["orba-db/mysql"]
+sqlserver = ["orba-db/sqlserver"]
+# MCP servers and their skills (`orba::mcp`).
+mcp = ["dep:orba-mcp"]
+# Coding agents such as Claude Code over the Agent Client Protocol
+# (`orba::acp`), also offered as model providers on the settings page.
+agents = ["dep:orba-acp"]
+# Letting the model search documents (`orba::retrieval`).
+retrieval = ["dep:orba-retrieval", "sqlite"]
+# Documents that sync with a server (`orba::sync`).
+sync = ["dep:orba-sync", "sqlite"]
+# Everything, as the guides and Orba's own tests use it.
+full = ["sqlite", "postgres", "mysql", "sqlserver", "mcp", "agents", "retrieval", "sync"]
+
+[[test]]
+name = "agent_chat"
+required-features = ["agents"]
+
+[[test]]
+name = "perf"
+required-features = ["sqlite"]
 
 [dev-dependencies]
 # Used by the code samples in the guides.

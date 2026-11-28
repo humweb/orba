@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use orba::Registry;
 use orba::ai::MockModel;
-use orba::data::{Database, MemorySecrets, Settings};
+use orba::data::{MemorySecrets, Settings};
 use orba::models::{ActiveModel, AppSecrets, AppSettings};
 use orba::shell::AppShell;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
@@ -52,7 +52,7 @@ fn open(cx: &mut TestAppContext) -> Fixture {
     let ran = Rc::new(Cell::new(0));
     let (window, shell) = cx.update(|cx| {
         gpui_kit::init(cx);
-        cx.set_global(AppSettings(Settings::new(Database::open_in_memory().unwrap()).unwrap()));
+        cx.set_global(AppSettings(Settings::in_memory()));
         cx.set_global(AppSecrets(Arc::new(MemorySecrets::default())));
         cx.set_global(ActiveModel::default());
         let mut registry = Registry::default();

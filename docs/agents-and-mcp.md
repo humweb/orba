@@ -1,5 +1,7 @@
 # Agents and MCP
 
+Coding agents need Orba's `agents` feature; MCP servers need `mcp`.
+
 ## Coding agents
 
 Claude Code, Codex, Gemini CLI, OpenCode and other agents that speak the [Agent Client Protocol](https://agentclientprotocol.com) can be used as the model behind a chat. The agent runs as its own program with its own tools and sign-in. The chat shows what it says and does, and asks the user when it wants permission.

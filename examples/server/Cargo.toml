@@ -6,7 +6,7 @@ publish = false
 
 [dependencies]
 orba-ai.workspace = true
-orba-data.workspace = true
+orba-data = { workspace = true, features = ["sqlite"] }
 orba-server.workspace = true
 orba-sync.workspace = true
 anyhow.workspace = true

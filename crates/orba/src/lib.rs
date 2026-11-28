@@ -18,13 +18,17 @@ pub mod theme;
 pub mod ui;
 mod plugin;
 
+#[cfg(feature = "agents")]
 pub use orba_acp as acp;
 pub use orba_ai as ai;
 pub use orba_data as data;
 pub use orba_db as db;
+#[cfg(feature = "mcp")]
 pub use orba_mcp as mcp;
 pub use orba_net as net;
+#[cfg(feature = "retrieval")]
 pub use orba_retrieval as retrieval;
+#[cfg(feature = "sync")]
 pub use orba_sync as sync;
 pub use gpui_kit as kit;
 pub use plugin::{Command, Plugin, Registry};
@@ -137,11 +141,19 @@ impl Orba {
     /// and chat history, and the system keychain for credentials.
     /// `app_name` names both the folder and the keychain entries.
     pub fn local_data(self, app_name: &str) -> anyhow::Result<Self> {
-        let db = orba_data::Database::open(orba_data::app_data_dir(app_name)?.join("app.db"))?;
-        Ok(self
-            .settings(orba_data::Settings::new(db.clone())?)
-            .secrets(orba_data::Keychain::new(app_name))
-            .chat_history(orba_data::ChatStore::new(db)?))
+let folder = orba_data::app_data_dir(app_name)?;
+        let with_keychain = self.secrets(orba_data::Keychain::new(app_name));
+        // With SQLite, one database holds both, as it always has, so apps
+        // that turn it on keep what their users saved.
+        #[cfg(feature = "sqlite")]
+        {
+            let db = orba_data::Database::open(folder.join("app.db"))?;
+            Ok(with_keychain.settings(orba_data::Settings::new(db.clone())?).chat_history(orba_data::ChatStore::new(db)?))
+        }
+        #[cfg(not(feature = "sqlite"))]
+        {
+            Ok(with_keychain.settings(orba_data::Settings::open(folder.join("settings.json"))?).chat_history(orba_data::ChatStore::open(folder.join("chats"))?))
+        }
     }
 
     /// Starts the app and opens one window showing the view `build` returns.
@@ -175,16 +187,19 @@ impl Orba {
                 }
                 // Child MCP servers must be stopped explicitly: nothing is
                 // dropped when the process exits.
-                let servers = registry.mcp_servers().to_vec();
-                cx.on_app_quit(move |_| {
-                    let servers = servers.clone();
-                    async move {
-                        for server in &servers {
-                            server.shutdown().await;
+                #[cfg(feature = "mcp")]
+                {
+                    let servers = registry.mcp_servers().to_vec();
+                    cx.on_app_quit(move |_| {
+                        let servers = servers.clone();
+                        async move {
+                            for server in &servers {
+                                server.shutdown().await;
+                            }
                         }
-                    }
-                })
-                .detach();
+                    })
+                    .detach();
+                }
                 app::init(cx);
                 grid::init(cx);
                 cx.set_global(app::AppInfo { name: title.clone(), version: version.clone() });
@@ -237,8 +252,10 @@ where
 }
 
 /// The guides in `docs/`, here so that the code in them is compiled with
-/// the tests and cannot drift from the framework.
-#[cfg(doctest)]
+/// the tests and cannot drift from the framework. They use every part of
+/// Orba, so they are compiled with `--all-features`, as CI and the release
+/// script do.
+#[cfg(all(doctest, feature = "full"))]
 mod guides {
     macro_rules! guide {
         ($name:ident, $path:literal) => {
