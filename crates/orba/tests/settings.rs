@@ -411,3 +411,17 @@ fn an_apps_own_themes_can_be_chosen_one_for_light_and_one_for_dark(cx: &mut Test
     });
     assert!(cx.update(|cx| theme::select("No Such Theme", cx)).is_err());
 }
+
+#[gpui_kit::test]
+fn an_apps_default_theme_is_used_without_becoming_the_users_choice(cx: &mut TestAppContext) {
+    use orba::theme::{self, Appearance};
+    let fixture = fresh(cx);
+    cx.update(|cx| theme::register(BRAND_THEMES, cx)).unwrap();
+    cx.update(|cx| theme::use_default("Acme Dark", cx)).unwrap();
+    cx.update(|cx| theme::set_appearance(Appearance::Dark, None, cx));
+    cx.run_until_parked();
+    fixture.page.read_with(cx, |_, cx| assert_eq!(theme::selected(true, cx), "Acme Dark"));
+    // Nothing is saved, so a choice the user makes later is the only one kept.
+    assert_eq!(fixture.settings.get::<String>(theme::DARK_THEME_SETTING).unwrap(), None);
+    assert!(cx.update(|cx| theme::use_default("No Such Theme", cx)).is_err());
+}

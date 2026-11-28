@@ -38,6 +38,7 @@ pub struct Orba {
     settings: Option<orba_data::Settings>,
     secrets: Option<std::sync::Arc<dyn orba_data::SecretStore>>,
     themes: Vec<String>,
+    default_themes: Vec<String>,
     icons: icons::IconSet,
     menus: Option<Vec<gpui_kit::Menu>>,
     keep_running: bool,
@@ -45,7 +46,7 @@ pub struct Orba {
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), icons: icons::IconSet::new(), menus: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -65,6 +66,14 @@ impl Orba {
     /// They appear in the settings page for the user to choose from.
     pub fn themes(mut self, json: impl Into<String>) -> Self {
         self.themes.push(json.into());
+        self
+    }
+
+    /// The themes the app starts in, by name: one for light mode and one
+    /// for dark, from those added with [`Self::themes`]. The user can still
+    /// choose others in the settings page, and their choice is kept.
+    pub fn default_themes(mut self, light: &str, dark: &str) -> Self {
+        self.default_themes = vec![light.to_owned(), dark.to_owned()];
         self
     }
 
@@ -124,7 +133,7 @@ impl Orba {
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, icons, menus, keep_running } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
@@ -132,6 +141,13 @@ impl Orba {
                 for json in &themes {
                     if let Err(error) = theme::register(json, cx) {
                         eprintln!("orba: a theme was not loaded: {error:#}");
+                    }
+                }
+                // The app's own look, until the user's saved choice (applied
+                // below) says otherwise.
+                for name in &default_themes {
+                    if let Err(error) = theme::use_default(name, cx) {
+                        eprintln!("orba: the default theme was not used: {error:#}");
                     }
                 }
 

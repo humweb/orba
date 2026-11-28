@@ -15,7 +15,8 @@
 //!     "colors": { "background": "#0b1020", "primary.background": "#7c3aed", "primary.foreground": "white" }
 //!   }]
 //! }"##;
-//! let app = orba::Orba::new("Acme").themes(BRAND);
+//! // Start in it; the user can still choose another in the settings page.
+//! let app = orba::Orba::new("Acme").themes(BRAND).default_themes("Default Light", "Acme Dark");
 //! ```
 //!
 //! Colours are `#RRGGBB`, `#RRGGBBAA`, or a Tailwind name such as
@@ -128,6 +129,12 @@ pub fn select(name: &str, cx: &mut App) -> anyhow::Result<()> {
         settings.0.set(if dark { DARK_THEME_SETTING } else { LIGHT_THEME_SETTING }, &name)?;
     }
     Ok(())
+}
+
+/// Uses a theme for its mode without saving it as the user's choice: how
+/// an app's [default themes](crate::Orba::default_themes) are applied.
+pub fn use_default(name: &str, cx: &mut App) -> anyhow::Result<()> {
+    use_theme(name, cx)
 }
 
 fn use_theme(name: &str, cx: &mut App) -> anyhow::Result<()> {

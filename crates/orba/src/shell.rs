@@ -31,6 +31,7 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 use crate::Registry;
+use crate::icons::{Icon, Lucide};
 use crate::app::{CommandPalette, Route};
 use crate::models::ActiveModel;
 use crate::settings::SettingsPage;
@@ -254,7 +255,8 @@ impl AppShell {
         let selected = index == self.active;
         let id = page.id.clone();
         // Collapsed, a page is its icon, or its initial if it has none.
-        let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).small());
+        let icon_color = if selected { cx.theme().primary } else { cx.theme().muted_foreground };
+        let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).small().text_color(icon_color));
         let label: Option<SharedString> = match (self.collapsed, icon.is_some()) {
             (false, _) => Some(page.title.clone()),
             (true, true) => None,
@@ -266,6 +268,7 @@ impl AppShell {
             .role(gpui_kit::Role::Button)
             .aria_label(page.title.clone())
             .aria_selected(selected)
+            .relative()
             .h_flex()
             .items_center()
             .gap_2()
@@ -274,9 +277,12 @@ impl AppShell {
             .rounded(cx.theme().radius)
             .text_sm()
             .cursor_pointer()
+            .text_color(if selected { cx.theme().sidebar_foreground } else { cx.theme().muted_foreground })
             .when(self.collapsed, |this| this.justify_center())
             .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
-            .hover(|this| this.bg(cx.theme().sidebar_accent))
+            .hover(|this| this.bg(cx.theme().sidebar_accent).text_color(cx.theme().sidebar_foreground))
+            // The page in front is marked by a short rail at its edge.
+            .when(selected, |this| this.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(2.)).rounded_full().bg(cx.theme().primary)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_page(&id, window, cx);
             }))
@@ -297,7 +303,7 @@ impl Render for AppShell {
             if page.group != heading {
                 heading = page.group.clone();
                 if let (Some(group), false) = (&heading, self.collapsed) {
-                    nav = nav.child(div().px_2().pt_3().pb_1().text_xs().font_semibold().text_color(muted).child(group.clone()));
+                    nav = nav.child(div().px_2().pt_3().pb_1().text_xs().font_semibold().text_color(muted).child(group.to_uppercase()));
                 }
             }
             nav = nav.child(self.nav_item(index, page, cx));
@@ -323,14 +329,27 @@ impl Render for AppShell {
                     .h_flex()
                     .items_center()
                     .justify_between()
-                    .px_2()
+                    .gap_2()
+                    .px_1()
                     .py_1()
-                    .when(!self.collapsed, |this| this.child(div().font_semibold().truncate().child(self.title.clone())))
+                    .when(!self.collapsed, |this| {
+                        // The app's mark: its initial on its accent colour.
+                        let initial: String = self.title.chars().next().map(|initial| initial.to_uppercase().collect()).unwrap_or_default();
+                        this.child(
+                            div()
+                                .h_flex()
+                                .min_w_0()
+                                .gap_2()
+                                .items_center()
+                                .child(div().flex_none().size(px(22.)).rounded(px(6.)).bg(cx.theme().primary).text_color(cx.theme().primary_foreground).text_xs().font_bold().flex().items_center().justify_center().child(initial))
+                                .child(div().text_sm().font_semibold().truncate().child(self.title.clone())),
+                        )
+                    })
                     .child(
                         Button::new("orba-shell-collapse")
                             .ghost()
                             .xsmall()
-                            .label(if self.collapsed { "\u{203a}" } else { "\u{2039}" })
+                            .icon(if self.collapsed { Lucide::PanelLeftOpen } else { Lucide::PanelLeftClose })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.collapsed = !this.collapsed;
                                 cx.notify();
@@ -338,11 +357,31 @@ impl Render for AppShell {
                     ),
             )
             .when(!self.collapsed, |this| {
+                // Looks like a search field, as that is what it opens.
+                let shortcut = if cfg!(target_os = "macos") { "\u{2318}K" } else { "Ctrl K" };
                 this.child(
-                    Button::new("orba-shell-palette")
-                        .small()
-                        .label("Search commands")
-                        .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+                    div()
+                        .id("orba-shell-palette")
+                        .test_support()
+                        .role(gpui_kit::Role::Button)
+                        .aria_label("Search commands")
+                        .h_flex()
+                        .items_center()
+                        .gap_2()
+                        .px_2()
+                        .py_1()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().input)
+                        .bg(cx.theme().background)
+                        .text_sm()
+                        .text_color(muted)
+                        .cursor_pointer()
+                        .hover(|this| this.border_color(cx.theme().ring))
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
+                        .child(Icon::new(Lucide::Search).xsmall())
+                        .child(div().flex_1().child("Search"))
+                        .child(div().px_1().rounded(px(4.)).border_1().border_color(cx.theme().border).text_xs().child(shortcut)),
                 )
             })
             .child(nav)
@@ -358,11 +397,13 @@ impl Render for AppShell {
         };
         let status_bar = div()
             .h_flex()
+            .items_center()
             .justify_between()
+            .h(px(26.))
             .px_3()
-            .py_1()
             .border_t_1()
-            .border_color(cx.theme().border)
+            .border_color(cx.theme().status_bar_border)
+            .bg(cx.theme().status_bar)
             .text_xs()
             .text_color(muted)
             .child(
@@ -370,6 +411,10 @@ impl Render for AppShell {
                     .id("orba-shell-model")
                     .test_support()
                     .aria_label(model.clone().unwrap_or_default())
+                    .h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .when(!model_line.is_empty(), |this| this.child(Icon::new(Lucide::Sparkles).xsmall().text_color(if model.is_some() { cx.theme().primary } else { muted })))
                     .child(model_line),
             )
             .children(self.status.clone().map(|status| div().id("orba-shell-status").test_support().aria_label(status.clone()).child(status)));

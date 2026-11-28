@@ -129,7 +129,7 @@ fn go_dark(window: &mut Window, cx: &mut App) {
 }
 ```
 
-`Orba::themes(json)` registers custom themes (the kit's theme JSON format); `theme::available(cx)` lists them and `theme::select(name, cx)` chooses one. Colours in views always come from `cx.theme()`, so every view follows the theme.
+`Orba::themes(json)` registers custom themes (the kit's theme JSON format); `Orba::default_themes(light, dark)` makes the app start in two of them, until the user picks others on the settings page. `theme::available(cx)` lists them and `theme::select(name, cx)` chooses one. Colours in views always come from `cx.theme()`, so every view follows the theme.
 
 ## Menus, more windows, running in the background
 
