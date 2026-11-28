@@ -3,6 +3,7 @@
 #
 #   scripts/release.sh             check everything and do a dry run; publishes nothing
 #   scripts/release.sh --publish   the same, then publish to crates.io
+#   scripts/release.sh --publish --yes   without asking; for the release workflow
 #
 # Publishing cannot be undone: a version can be yanked but never removed or
 # used again. Run the dry run first and read what it says.
@@ -14,11 +15,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 publish=false
-case "${1:-}" in
-  "") ;;
-  --publish) publish=true ;;
-  *) echo "usage: scripts/release.sh [--publish]" >&2; exit 2 ;;
-esac
+confirmed=false
+for word in "$@"; do
+  case "$word" in
+    --publish) publish=true ;;
+    --yes) confirmed=true ;;
+    *) echo "usage: scripts/release.sh [--publish [--yes]]" >&2; exit 2 ;;
+  esac
+done
 
 # Each crate after the ones it depends on.
 crates=(orba-macros orba-ai orba-data orba-net orba-acp orba-mcp orba-db orba-retrieval orba-sync orba-plugin orba-server orba orba-cli)
@@ -64,8 +68,10 @@ fi
 
 echo
 echo "This publishes ${#crates[@]} crates at version $version to crates.io. It cannot be undone."
-read -r -p "Type the version to go ahead: " typed
-[[ "$typed" == "$version" ]] || { echo "Not published."; exit 1; }
+if ! $confirmed; then
+  read -r -p "Type the version to go ahead: " typed
+  [[ "$typed" == "$version" ]] || { echo "Not published."; exit 1; }
+fi
 
 for name in "${crates[@]}"; do
   # Already there at this version, from an earlier run that stopped partway.

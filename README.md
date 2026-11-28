@@ -96,6 +96,8 @@ The code in the guides and skills is compiled with Orba's tests, so they cannot 
 
 ## Guides
 
+Also as a website: <https://humweb.github.io/orba/>.
+
 | Guide | Covers |
 |---|---|
 | [Getting started](docs/getting-started.md) | A new app, and finding your way around one |

@@ -75,7 +75,9 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 - Nothing has been published. `scripts/release.sh` has only been run as far as its dry run.
 - The crates are released together at one version. The script publishes them one at a time and can be run again after a failure, but that path has not been exercised.
-- There is no CI: no tests on push, no builds on Windows or Linux, and no release from a tag. The first release of each crate has to be made by hand before tokenless publishing from GitHub can be set up.
+- GitHub Actions run the tests on macOS on every push, try to compile on Windows and Linux without failing the run if they cannot, and publish the guides as a website. Whether Orba compiles on Windows and Linux is whatever those jobs last showed; it has still never been run there.
+- A release from a version tag is written (`.github/workflows/release.yml`) but has never run. It needs each crate published once by hand first, and this repository named as a trusted publisher in each crate's settings on crates.io.
+- The website is the guides only. API documentation is not on it; that will be on docs.rs once the crates are published.
 - `orba-cli` carries its own copies of the templates, guides and skills (`crates/orba-cli/bundle`), since a published crate holds only its own folder. A test fails when they fall behind; `ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle` updates them.
 
 ### Guides and skills

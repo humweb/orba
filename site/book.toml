@@ -1,0 +1,11 @@
+# The guides in docs/, as a website. Built by scripts/site.sh.
+[book]
+title = "Orba"
+description = "Orba: Rust Blocks for Apps. A framework for desktop apps in Rust, with AI built in."
+language = "en"
+src = "src"
+
+[output.html]
+git-repository-url = "https://github.com/humweb/orba"
+edit-url-template = "https://github.com/humweb/orba/edit/main/docs/{path}"
+site-url = "/orba/"
