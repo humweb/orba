@@ -18,11 +18,14 @@
 //!     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 //!         let spacing = orba::density::spacing(cx);
 //!         div().v_flex().gap(spacing.gap).children(self.names.iter().map(|name| {
-//!             div().h(spacing.row).px(spacing.pad_x).flex().items_center().text_size(spacing.text).child(name.clone())
+//!             div().flex_none().h(spacing.row).px(spacing.pad_x).flex().items_center().text_size(spacing.text).child(name.clone())
 //!         }))
 //!     }
 //! }
 //! ```
+//!
+//! A row with a fixed height needs `flex_none()`: in a column with more
+//! rows than fit, rows otherwise shrink to their text's height.
 //!
 //! A part that should always be dense, or always roomy, whatever the app's
 //! setting, uses a [`Density`]'s own [`Density::spacing`] instead.

@@ -148,11 +148,13 @@ impl Render for Tags {
         // Row height, padding, gap, text and icon size, tree indent.
         let spacing = orba::density::spacing(cx);
         div().v_flex().gap(spacing.gap).children(self.names.iter().map(|name| {
-            div().h(spacing.row).px(spacing.pad_x).flex().items_center().text_size(spacing.text).child(name.clone())
+            div().flex_none().h(spacing.row).px(spacing.pad_x).flex().items_center().text_size(spacing.text).child(name.clone())
         }))
     }
 }
 ```
+
+Give a fixed-height row `flex_none()`: in a column with more rows than fit, rows otherwise shrink to their text's height.
 
 A part that should keep one density whatever the setting uses `Density::Compact.spacing()` (or another) instead.
 

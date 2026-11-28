@@ -274,6 +274,7 @@ impl AppShell {
             .items_center()
             .gap_2()
             .px(spacing.pad_x)
+            .flex_none()
             .h(spacing.row + px(4.))
             .rounded(cx.theme().radius)
             .text_size(spacing.text)
