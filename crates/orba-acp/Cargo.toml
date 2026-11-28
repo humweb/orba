@@ -1,0 +1,12 @@
+[package]
+name = "orba-acp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+orba-ai.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+serde_json = "1"
+tokio = { version = "1.54.1", features = ["process", "io-util", "sync", "rt", "macros", "time"] }

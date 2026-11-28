@@ -1,0 +1,462 @@
+//! The frame of an app: a sidebar to move between pages, the page itself,
+//! a command palette, and a status line.
+//!
+//! An app is a list of pages. Each page is any view: a chat, a table, an
+//! editor, a dashboard. Pages are built the first time they are opened and
+//! kept, so switching away and back loses nothing.
+//!
+//! ```no_run
+//! use orba::chat::ChatShell;
+//! use orba::kit::AppContext as _;
+//! use orba::shell::AppShell;
+//!
+//! # fn main() -> anyhow::Result<()> {
+//! orba::Orba::new("Studio").local_data("studio")?.run(|window, cx| {
+//!     AppShell::new("Studio", window, cx)
+//!         .page("chat", "Chat", |window, cx| cx.new(|cx| ChatShell::new(window, cx)).into())
+//!         .with_settings()
+//! });
+//! # Ok(())
+//! # }
+//! ```
+
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::*;
+
+use crate::Registry;
+use crate::app::{CommandPalette, Route};
+use crate::models::ActiveModel;
+use crate::settings::SettingsPage;
+
+type BuildPage = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
+
+struct Page {
+    id: SharedString,
+    title: SharedString,
+    /// A heading the page is listed under, if any.
+    group: Option<SharedString>,
+    /// Listed at the foot of the sidebar, apart from the app's own pages.
+    pinned: bool,
+    /// The asset path of the icon shown beside the title, if any.
+    icon: Option<SharedString>,
+    build: BuildPage,
+}
+
+/// Something the command palette can do.
+#[derive(Clone)]
+struct PaletteItem {
+    title: SharedString,
+    run: Rc<dyn Fn(&mut AppShell, &mut Window, &mut Context<AppShell>)>,
+}
+
+struct Palette {
+    query: Entity<InputState>,
+    _subscription: Subscription,
+}
+
+/// The root view of an app with more than one screen.
+pub struct AppShell {
+    title: SharedString,
+    pages: Vec<Page>,
+    /// Pages already built, by index.
+    views: HashMap<usize, AnyView>,
+    active: usize,
+    collapsed: bool,
+    palette: Option<Palette>,
+    status: Option<SharedString>,
+    focus: FocusHandle,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl AppShell {
+    pub fn new(title: impl Into<SharedString>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        // The status line names the model in use, which can change.
+        let model_changes = cx.observe_global::<ActiveModel>(|_, cx| cx.notify());
+        // Anything in the app can send the user to a page by setting the route.
+        let route_changes = cx.observe_global::<Route>(|this, cx| {
+            let wanted = cx.global::<Route>().page.clone();
+            if let Some(index) = this.pages.iter().position(|page| page.id == wanted) {
+                this.active = index;
+                cx.notify();
+            }
+        });
+        Self {
+            title: title.into(),
+            pages: Vec::new(),
+            views: HashMap::new(),
+            active: 0,
+            collapsed: false,
+            palette: None,
+            status: None,
+            focus: cx.focus_handle(),
+            _subscriptions: vec![model_changes, route_changes],
+        }
+    }
+
+    /// Adds a page. `build` runs the first time the page is opened.
+    pub fn page(
+        mut self,
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        self.pages.push(Page { id: id.into(), title: title.into(), group: None, pinned: false, icon: None, build: Rc::new(build) });
+        self
+    }
+
+    /// Gives the page just added an icon, such as `Lucide::Database`. With
+    /// icons, a collapsed sidebar shows them instead of initials.
+    pub fn icon(mut self, icon: impl crate::icons::IconNamed) -> Self {
+        if let Some(page) = self.pages.last_mut() {
+            page.icon = Some(icon.path());
+        }
+        self
+    }
+
+    /// Gives the page just added an icon from one of the app's own
+    /// [`IconSet`](crate::icons::IconSet)s.
+    pub fn custom_icon(mut self, name: &str) -> Self {
+        if let Some(page) = self.pages.last_mut() {
+            page.icon = Some(format!("icons/{name}.svg").into());
+        }
+        self
+    }
+
+    /// Adds a page listed under a heading. Pages sharing a heading are
+    /// shown together.
+    pub fn page_in(
+        mut self,
+        group: impl Into<SharedString>,
+        id: impl Into<SharedString>,
+        title: impl Into<SharedString>,
+        build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
+    ) -> Self {
+        self.pages.push(Page { id: id.into(), title: title.into(), group: Some(group.into()), pinned: false, icon: None, build: Rc::new(build) });
+        self
+    }
+
+    /// Adds Orba's settings page at the foot of the sidebar, where the
+    /// user picks a model provider and enters its key.
+    pub fn with_settings(mut self) -> Self {
+        let build: BuildPage = Rc::new(|window, cx| cx.new(|cx| SettingsPage::new(window, cx)).into());
+        self.pages.push(Page { id: "settings".into(), title: "Settings".into(), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
+        self
+    }
+
+    /// The id of the page on screen.
+    pub fn active_page(&self) -> Option<SharedString> {
+        self.pages.get(self.active).map(|page| page.id.clone())
+    }
+
+    /// Shows the page with this id. Returns whether there is one.
+    pub fn open_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(index) = self.pages.iter().position(|page| page.id.as_ref() == id) else { return false };
+        self.active = index;
+        self.view(index, window, cx);
+        // Arriving by the sidebar or the palette carries nothing for the
+        // page to show. A route already pointing here is left alone, so a
+        // parameter set by `navigate` survives the shell following it.
+        if crate::app::route(cx).page.as_ref() != id {
+            crate::app::navigate(id.to_owned(), None, cx);
+        }
+        cx.notify();
+        true
+    }
+
+    /// Sets the text at the right of the status line, such as "Synced" or
+    /// "Offline". `None` clears it.
+    pub fn set_status(&mut self, status: Option<SharedString>, cx: &mut Context<Self>) {
+        self.status = status;
+        cx.notify();
+    }
+
+    fn view(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyView> {
+        if !self.views.contains_key(&index) {
+            let build = self.pages.get(index)?.build.clone();
+            let view = build(window, cx);
+            self.views.insert(index, view);
+        }
+        self.views.get(&index).cloned()
+    }
+
+    /// Everything the palette offers: every page, then every command
+    /// plugins registered.
+    fn palette_items(&self, cx: &App) -> Vec<PaletteItem> {
+        let mut items: Vec<PaletteItem> = self
+            .pages
+            .iter()
+            .map(|page| {
+                let id = page.id.clone();
+                PaletteItem {
+                    title: format!("Go to {}", page.title).into(),
+                    run: Rc::new(move |shell, window, cx| {
+                        shell.open_page(&id, window, cx);
+                    }),
+                }
+            })
+            .collect();
+        if let Some(registry) = cx.try_global::<Registry>() {
+            for command in registry.commands() {
+                let run = command.run.clone();
+                items.push(PaletteItem { title: command.title.clone(), run: Rc::new(move |_, window, cx| run(window, cx)) });
+            }
+        }
+        items
+    }
+
+    /// The palette's items that match what has been typed, best first.
+    fn palette_matches(&self, cx: &App) -> Vec<PaletteItem> {
+        let query = self.palette.as_ref().map(|palette| palette.query.read(cx).value().trim().to_lowercase()).unwrap_or_default();
+        let words: Vec<&str> = query.split_whitespace().collect();
+        self.palette_items(cx)
+            .into_iter()
+            .filter(|item| {
+                let title = item.title.to_lowercase();
+                words.iter().all(|word| title.contains(word))
+            })
+            .collect()
+    }
+
+    /// Opens the command palette, or closes it if it is open.
+    pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.palette.take().is_some() {
+            window.focus(&self.focus, cx);
+            cx.notify();
+            return;
+        }
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or a page\u{2026}"));
+        query.update(cx, |query, cx| query.focus(window, cx));
+        let subscription = cx.subscribe_in(&query, window, |this, _, event: &InputEvent, window, cx| match event {
+            InputEvent::PressEnter { .. } => this.run_palette_item(0, window, cx),
+            InputEvent::Change => cx.notify(),
+            _ => {}
+        });
+        self.palette = Some(Palette { query, _subscription: subscription });
+        cx.notify();
+    }
+
+    fn run_palette_item(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.palette_matches(cx).into_iter().nth(index) else { return };
+        self.palette = None;
+        window.focus(&self.focus, cx);
+        (item.run)(self, window, cx);
+        cx.notify();
+    }
+
+    fn nav_item(&self, index: usize, page: &Page, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let selected = index == self.active;
+        let id = page.id.clone();
+        // Collapsed, a page is its icon, or its initial if it has none.
+        let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).small());
+        let label: Option<SharedString> = match (self.collapsed, icon.is_some()) {
+            (false, _) => Some(page.title.clone()),
+            (true, true) => None,
+            (true, false) => Some(page.title.chars().next().map(|initial| initial.to_string()).unwrap_or_default().into()),
+        };
+        div()
+            .id(SharedString::from(format!("orba-nav-{id}")))
+            .test_support()
+            .role(gpui_kit::Role::Button)
+            .aria_label(page.title.clone())
+            .aria_selected(selected)
+            .h_flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1p5()
+            .rounded(cx.theme().radius)
+            .text_sm()
+            .cursor_pointer()
+            .when(self.collapsed, |this| this.justify_center())
+            .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
+            .hover(|this| this.bg(cx.theme().sidebar_accent))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_page(&id, window, cx);
+            }))
+            .children(icon)
+            .children(label.map(|label| div().truncate().child(label)))
+    }
+}
+
+impl Render for AppShell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = self.view(self.active, window, cx);
+        let muted = cx.theme().muted_foreground;
+
+        // Pages in the order added, each heading shown once.
+        let mut nav = div().v_flex().flex_1().min_h_0().gap_1();
+        let mut heading: Option<SharedString> = None;
+        for (index, page) in self.pages.iter().enumerate().filter(|(_, page)| !page.pinned) {
+            if page.group != heading {
+                heading = page.group.clone();
+                if let (Some(group), false) = (&heading, self.collapsed) {
+                    nav = nav.child(div().px_2().pt_3().pb_1().text_xs().font_semibold().text_color(muted).child(group.clone()));
+                }
+            }
+            nav = nav.child(self.nav_item(index, page, cx));
+        }
+        let pinned = div()
+            .v_flex()
+            .gap_1()
+            .children(self.pages.iter().enumerate().filter(|(_, page)| page.pinned).map(|(index, page)| self.nav_item(index, page, cx)));
+
+        let sidebar = div()
+            .id("orba-shell-sidebar")
+            .v_flex()
+            .flex_none()
+            .w(if self.collapsed { px(52.) } else { px(210.) })
+            .h_full()
+            .gap_2()
+            .p_2()
+            .border_r_1()
+            .border_color(cx.theme().border)
+            .bg(cx.theme().sidebar)
+            .child(
+                div()
+                    .h_flex()
+                    .items_center()
+                    .justify_between()
+                    .px_2()
+                    .py_1()
+                    .when(!self.collapsed, |this| this.child(div().font_semibold().truncate().child(self.title.clone())))
+                    .child(
+                        Button::new("orba-shell-collapse")
+                            .ghost()
+                            .xsmall()
+                            .label(if self.collapsed { "\u{203a}" } else { "\u{2039}" })
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.collapsed = !this.collapsed;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .when(!self.collapsed, |this| {
+                this.child(
+                    Button::new("orba-shell-palette")
+                        .small()
+                        .label("Search commands")
+                        .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx))),
+                )
+            })
+            .child(nav)
+            .child(pinned);
+
+        let model = cx.try_global::<ActiveModel>().and_then(|active| active.0.as_ref().map(|model| model.name()));
+        // Only an app where a model can be chosen says that none has been.
+        let offers_models = self.pages.iter().any(|page| page.pinned && page.id.as_ref() == "settings");
+        let model_line = match &model {
+            Some(model) => format!("Model: {model}"),
+            None if offers_models => "No model chosen".to_owned(),
+            None => String::new(),
+        };
+        let status_bar = div()
+            .h_flex()
+            .justify_between()
+            .px_3()
+            .py_1()
+            .border_t_1()
+            .border_color(cx.theme().border)
+            .text_xs()
+            .text_color(muted)
+            .child(
+                div()
+                    .id("orba-shell-model")
+                    .test_support()
+                    .aria_label(model.clone().unwrap_or_default())
+                    .child(model_line),
+            )
+            .children(self.status.clone().map(|status| div().id("orba-shell-status").test_support().aria_label(status.clone()).child(status)));
+
+        let palette = self.palette.as_ref().map(|palette| {
+            let matches = self.palette_matches(cx);
+            div()
+                .id("orba-palette-backdrop")
+                .absolute()
+                .inset_0()
+                .flex()
+                .justify_center()
+                .pt(px(96.))
+                .bg(cx.theme().background.opacity(0.6))
+                // A click outside the palette closes it.
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
+                .child(
+                    div()
+                        .id("orba-palette")
+                        .test_support()
+                        .v_flex()
+                        .gap_1()
+                        .w(px(520.))
+                        .max_h(px(420.))
+                        .p_2()
+                        .rounded(cx.theme().radius)
+                        .border_1()
+                        .border_color(cx.theme().border)
+                        .bg(cx.theme().popover)
+                        .shadow_lg()
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .child(Input::new(&palette.query).id("orba-palette-input"))
+                        .child(div().id("orba-palette-list").v_flex().overflow_y_scroll().children(matches.iter().enumerate().map(
+                            |(index, item)| {
+                                div()
+                                    .id(("orba-palette-item", index as u64))
+                                    .test_support()
+                                    .role(gpui_kit::Role::Button)
+                                    .aria_label(item.title.clone())
+                                    .px_2()
+                                    .py_1p5()
+                                    .rounded(cx.theme().radius)
+                                    .text_sm()
+                                    .cursor_pointer()
+                                    // Enter runs the first match.
+                                    .when(index == 0, |this| this.bg(cx.theme().accent))
+                                    .hover(|this| this.bg(cx.theme().accent))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.run_palette_item(index, window, cx);
+                                    }))
+                                    .child(item.title.clone())
+                            },
+                        )))
+                        .when(matches.is_empty(), |this| {
+                            this.child(div().id("orba-palette-empty").test_support().px_2().py_1p5().text_sm().text_color(muted).child("Nothing matches."))
+                        }),
+                )
+        });
+
+        div()
+            .id("orba-shell")
+            .track_focus(&self.focus)
+            .relative()
+            .h_flex()
+            .size_full()
+            .bg(cx.theme().background)
+            .text_color(cx.theme().foreground)
+            // From the menu bar or its shortcut, Cmd-K or Ctrl-K.
+            .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "escape" && this.palette.is_some() {
+                    this.toggle_palette(window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .child(sidebar)
+            .child(
+                div()
+                    .v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .child(div().id("orba-shell-content").flex_1().min_h_0().children(content))
+                    .child(status_bar),
+            )
+            .children(palette)
+    }
+}

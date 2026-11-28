@@ -1,13 +1,13 @@
-//! A small sample of `forge::ui`: the added shadcn components next to kit ones.
+//! A small sample of `orba::ui`: the added shadcn components next to kit ones.
 
-use forge::kit::*;
-use forge::ui::badge::Badge;
-use forge::ui::button::{Button, ButtonVariants as _};
-use forge::ui::input::{Input, InputState};
-use forge::ui::progress::Progress;
-use forge::ui::switch::Switch;
-use forge::ui::typography::{h2, lead, muted};
-use forge::ui::{
+use orba::kit::*;
+use orba::ui::badge::Badge;
+use orba::ui::button::{Button, ButtonVariants as _};
+use orba::ui::input::{Input, InputState};
+use orba::ui::progress::Progress;
+use orba::ui::switch::Switch;
+use orba::ui::typography::{h2, lead, muted};
+use orba::ui::{
     ActiveTheme as _, AspectRatio, Card, CardContent, CardDescription, CardFooter, CardHeader,
     CardTitle, StyledExt as _,
 };
@@ -84,11 +84,11 @@ impl Render for Gallery {
             .p_8()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(div().v_flex().gap_1().child(h2("Forge UI")).child(lead("shadcn-style components for GPUI.", cx)))
+            .child(div().v_flex().gap_1().child(h2("Orba UI")).child(lead("shadcn-style components for GPUI.", cx)))
             .child(div().h_flex().items_start().gap_6().child(form).child(media))
     }
 }
 
 fn main() {
-    forge::Forge::new("Forge Gallery").run(Gallery::new);
+    orba::Orba::new("Orba Gallery").run(Gallery::new);
 }

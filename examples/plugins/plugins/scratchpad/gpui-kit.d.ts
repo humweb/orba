@@ -28174,7 +28174,7 @@ interface ImportMeta {
   readonly url: string;
 }
 
-declare module "forge" {
+declare module "orba" {
   import { NativeElement, HostValue } from "gpui-kit";
 
   export function app_name(...args: HostValue[]): HostValue;

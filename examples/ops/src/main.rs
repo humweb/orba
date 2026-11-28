@@ -11,16 +11,16 @@
 
 use std::time::Duration;
 
-use forge::grid::{Cell, DataGrid, GridColumn, GridEvent};
-use forge::icons::Lucide;
-use forge::kit::component::description_list::DescriptionList;
-use forge::kit::component::input::{Input, InputEvent, InputState};
-use forge::kit::component::tab::{Tab, TabBar};
-use forge::kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, resizable_panel, v_resizable};
-use forge::kit::*;
-use forge::logs::LogView;
-use forge::shell::AppShell;
-use forge::{Forge, notify};
+use orba::grid::{Cell, DataGrid, GridColumn, GridEvent};
+use orba::icons::Lucide;
+use orba::kit::component::description_list::DescriptionList;
+use orba::kit::component::input::{Input, InputEvent, InputState};
+use orba::kit::component::tab::{Tab, TabBar};
+use orba::kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _, resizable_panel, v_resizable};
+use orba::kit::*;
+use orba::logs::LogView;
+use orba::shell::AppShell;
+use orba::{Orba, notify};
 
 #[derive(Clone)]
 struct Pod {
@@ -256,8 +256,8 @@ fn deployments(window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 fn main() {
-    Forge::new("Forge Ops").run(|window, cx| {
-        AppShell::new("Forge Ops", window, cx)
+    Orba::new("Orba Ops").run(|window, cx| {
+        AppShell::new("Orba Ops", window, cx)
             .page_in("Workloads", "pods", "Pods", |window, cx| cx.new(|cx| Pods::new(window, cx)).into())
             .icon(Lucide::Box)
             .page_in("Workloads", "deployments", "Deployments", deployments)

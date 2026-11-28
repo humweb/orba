@@ -3,23 +3,23 @@
 ## A new app
 
 ```sh
-forge new my-app                    # pages, an assistant, a tool, settings
-forge new my-console --template data   # a table of records and a log
-forge new tiny --template minimal      # one window, one view
+orba new my-app                    # pages, an assistant, a tool, settings
+orba new my-console --template data   # a table of records and a log
+orba new tiny --template minimal      # one window, one view
 cd my-app && cargo run
 ```
 
-`forge new` also writes a `CLAUDE.md`, these guides under `docs/forge/`, and skills under `.claude/skills/`, so an AI coding agent opened in the project knows the framework. `forge skills` refreshes them in an existing project.
+`orba new` also writes a `CLAUDE.md`, these guides under `docs/orba/`, and skills under `.claude/skills/`, so an AI coding agent opened in the project knows the framework. `orba skills` refreshes them in an existing project.
 
-Forge needs Rust 1.100 or later; the project pins it in `rust-toolchain.toml`.
+Orba needs Rust 1.100 or later; the project pins it in `rust-toolchain.toml`.
 
 ## The smallest app
 
 ```rust,no_run
-use forge::Forge;
-use forge::kit::*;
-use forge::ui::button::{Button, ButtonVariants as _};
-use forge::ui::{ActiveTheme as _, StyledExt as _};
+use orba::Orba;
+use orba::kit::*;
+use orba::ui::button::{Button, ButtonVariants as _};
+use orba::ui::{ActiveTheme as _, StyledExt as _};
 
 struct Home {
     clicks: usize,
@@ -44,23 +44,23 @@ impl Render for Home {
 }
 
 fn main() {
-    Forge::new("My App").run(|_, _| Home { clicks: 0 });
+    Orba::new("My App").run(|_, _| Home { clicks: 0 });
 }
 ```
 
-`Forge::new(title)` is the app. `.run(build)` opens a window showing the view `build` returns. A view is a struct that implements `Render`. See [Views and state](views.md).
+`Orba::new(title)` is the app. `.run(build)` opens a window showing the view `build` returns. A view is a struct that implements `Render`. See [Views and state](views.md).
 
 ## A real app
 
 Most apps want pages, a place to keep data, and an assistant:
 
 ```rust,no_run
-use forge::chat::ChatShell;
-use forge::icons::Lucide;
-use forge::kit::*;
-use forge::shell::AppShell;
-use forge::ui::StyledExt as _;
-use forge::Forge;
+use orba::chat::ChatShell;
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::shell::AppShell;
+use orba::ui::StyledExt as _;
+use orba::Orba;
 
 struct Home;
 
@@ -71,7 +71,7 @@ impl Render for Home {
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new("My App")
+    Orba::new("My App")
         // One database in the user's app-data folder for settings and chat
         // history, and the system keychain for credentials. The name is
         // the folder and the keychain entry: do not change it once shipped.
@@ -95,10 +95,10 @@ The user picks a model provider and enters its key on the settings page. Nothing
 
 ```text
 my-app/
-  Cargo.toml          depends on forge and anyhow
+  Cargo.toml          depends on orba and anyhow
   src/main.rs         the app; split into modules as it grows
   CLAUDE.md           notes for AI coding agents
-  docs/forge/         these guides
+  docs/orba/         these guides
   .claude/skills/     skills for Claude Code
 ```
 
@@ -110,7 +110,7 @@ Suggested modules once `main.rs` gets long: one file per page (`src/pages/orders
 cargo run                      # run the app
 cargo check                    # fast feedback on whether it compiles
 cargo test                     # run tests, including ones that drive a window
-forge package --dmg            # build what you ship (macOS)
+orba package --dmg            # build what you ship (macOS)
 ```
 
 The first build compiles the UI toolkit and takes a few minutes. Later builds take seconds.

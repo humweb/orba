@@ -5,8 +5,8 @@
 `DataGrid` shows rows in columns. It draws only what is on screen, so two hundred thousand rows are as quick as twenty. Clicking a heading sorts; columns can be resized and reordered.
 
 ```rust
-use forge::grid::{Cell, DataGrid, GridColumn, GridEvent};
-use forge::kit::*;
+use orba::grid::{Cell, DataGrid, GridColumn, GridEvent};
+use orba::kit::*;
 
 struct People {
     grid: Entity<DataGrid>,
@@ -63,7 +63,7 @@ Rows are numbered as they were given, whatever the sort or search on screen. `gr
 A cell is one of five things. This is every case:
 
 ```rust
-use forge::grid::Cell;
+use orba::grid::Cell;
 
 fn describe(cell: &Cell) -> String {
     match cell {
@@ -79,13 +79,13 @@ fn describe(cell: &Cell) -> String {
 
 `cell.text()` gives any cell as the text the user sees (`NULL` for no value).
 
-From a local SQLite database: `let (columns, rows) = forge::grid::query(&db, "SELECT ...")?;`. From any database: `forge::grid::from_result(result)`.
+From a local SQLite database: `let (columns, rows) = orba::grid::query(&db, "SELECT ...")?;`. From any database: `orba::grid::from_result(result)`.
 
 ## Editing
 
 ```rust
-use forge::grid::{CellKind, DataGrid, GridColumn};
-use forge::kit::*;
+use orba::grid::{CellKind, DataGrid, GridColumn};
+use orba::kit::*;
 
 fn make_editable(grid: &Entity<DataGrid>, cx: &mut App) {
     grid.update(cx, |grid, cx| {
@@ -132,8 +132,8 @@ There are two ways to handle edits.
 **Keeping changes** (`track_changes(true)`): edits show at once and are marked; rows can be added, duplicated and removed; everything can be undone. The app saves when it chooses:
 
 ```rust
-use forge::grid::{DataGrid, GridEvent, RowChange};
-use forge::kit::*;
+use orba::grid::{DataGrid, GridEvent, RowChange};
+use orba::kit::*;
 
 fn save(grid: &Entity<DataGrid>, cx: &mut App) {
     for change in grid.read(cx).changes(cx) {
@@ -190,9 +190,9 @@ They come out in an order that is safe to save: removals, then edits, then addit
 The usual case: a grid over a table in the app's SQLite database. One transaction, so that either every change is saved or none is.
 
 ```rust
-use forge::data::Database;
-use forge::data::rusqlite::{self, types::Value};
-use forge::grid::{Cell, RowChange};
+use orba::data::Database;
+use orba::data::rusqlite::{self, types::Value};
+use orba::grid::{Cell, RowChange};
 
 /// A cell as a value SQLite can store.
 fn sql(cell: &Cell) -> Value {
@@ -237,7 +237,7 @@ fn save(db: &Database, changes: &[RowChange]) -> anyhow::Result<()> {
 
 After a successful save, load the rows again and `set_data` them (so new rows show the ids they were given), or call `accept_changes(cx)`. If the save fails, leave the changes pending and show the error.
 
-For a table in someone else's database (PostgreSQL, MySQL, SQL Server), build the statements with `db.insert_row`, `update_row` and `delete_row` from `forge::db`, add `.expecting(1)` to each, and run them in one `db.transaction(...)`; `forge::grid::describe(&mut columns, &details)` sets every column's kind from what the database says about it. See [Data](data.md).
+For a table in someone else's database (PostgreSQL, MySQL, SQL Server), build the statements with `db.insert_row`, `update_row` and `delete_row` from `orba::db`, add `.expecting(1)` to each, and run them in one `db.transaction(...)`; `orba::grid::describe(&mut columns, &details)` sets every column's kind from what the database says about it. See [Data](data.md).
 
 ## Keys
 
@@ -262,8 +262,8 @@ Cmd is Ctrl on Windows and Linux. A grid that is not editable copies the chosen 
 ## A log
 
 ```rust
-use forge::kit::*;
-use forge::logs::LogView;
+use orba::kit::*;
+use orba::logs::LogView;
 
 fn logs(window: &mut Window, cx: &mut App) -> Entity<LogView> {
     // Holds the last 50,000 lines and drops the oldest.

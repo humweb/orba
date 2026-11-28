@@ -8,18 +8,18 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-forge = { path = "crates/forge" }
-forge-acp = { path = "crates/forge-acp" }
-forge-ai = { path = "crates/forge-ai" }
-forge-data = { path = "crates/forge-data" }
-forge-db = { path = "crates/forge-db" }
-forge-macros = { path = "crates/forge-macros" }
-forge-mcp = { path = "crates/forge-mcp" }
-forge-net = { path = "crates/forge-net" }
-forge-plugin = { path = "crates/forge-plugin" }
-forge-retrieval = { path = "crates/forge-retrieval" }
-forge-server = { path = "crates/forge-server" }
-forge-sync = { path = "crates/forge-sync" }
+orba = { path = "crates/orba" }
+orba-acp = { path = "crates/orba-acp" }
+orba-ai = { path = "crates/orba-ai" }
+orba-data = { path = "crates/orba-data" }
+orba-db = { path = "crates/orba-db" }
+orba-macros = { path = "crates/orba-macros" }
+orba-mcp = { path = "crates/orba-mcp" }
+orba-net = { path = "crates/orba-net" }
+orba-plugin = { path = "crates/orba-plugin" }
+orba-retrieval = { path = "crates/orba-retrieval" }
+orba-server = { path = "crates/orba-server" }
+orba-sync = { path = "crates/orba-sync" }
 gpui-kit = "0.11.0"
 anyhow = "1"
 futures = "0.3"

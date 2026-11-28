@@ -4,20 +4,20 @@
 //!
 //! Where to go from here:
 //! - Load real rows in `Records::new`, from a database with
-//!   `forge::grid::query` or from an API.
+//!   `orba::grid::query` or from an API.
 //! - Refresh on a timer with `grid.set_rows(...)`, which keeps the user's
 //!   sort, search and place.
 //! - Feed the log from a process or a stream with `logs.push(...)`.
 
-use forge::Forge;
-use forge::grid::{Cell, DataGrid, GridColumn, GridEvent};
-use forge::icons::Lucide;
-use forge::kit::*;
-use forge::logs::LogView;
-use forge::shell::AppShell;
-use forge::ui::description_list::DescriptionList;
-use forge::ui::input::{Input, InputEvent, InputState};
-use forge::ui::{ActiveTheme as _, Sizable as _, StyledExt as _, resizable_panel, v_resizable};
+use orba::Orba;
+use orba::grid::{Cell, DataGrid, GridColumn, GridEvent};
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::logs::LogView;
+use orba::shell::AppShell;
+use orba::ui::description_list::DescriptionList;
+use orba::ui::input::{Input, InputEvent, InputState};
+use orba::ui::{ActiveTheme as _, Sizable as _, StyledExt as _, resizable_panel, v_resizable};
 
 const APP_NAME: &str = "Template App";
 
@@ -101,7 +101,7 @@ fn activity(window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 fn main() {
-    Forge::new(APP_NAME).run(|window, cx| {
+    Orba::new(APP_NAME).run(|window, cx| {
         AppShell::new(APP_NAME, window, cx)
             .page("records", "Records", |window, cx| cx.new(|cx| Records::new(window, cx)).into())
             .icon(Lucide::Table)

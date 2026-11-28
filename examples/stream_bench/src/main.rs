@@ -6,9 +6,9 @@
 
 use std::time::{Duration, Instant};
 
-use forge::kit::component::message_scroller::{MessageScroller, MessageScrollerState};
-use forge::kit::component::text::{TextView, TextViewState};
-use forge::kit::*;
+use orba::kit::component::message_scroller::{MessageScroller, MessageScrollerState};
+use orba::kit::component::text::{TextView, TextViewState};
+use orba::kit::*;
 
 const SAMPLE: &str = r#"## Plan for the migration
 
@@ -130,5 +130,5 @@ impl Render for Bench {
 }
 
 fn main() {
-    forge::run(Bench::new);
+    orba::run(Bench::new);
 }

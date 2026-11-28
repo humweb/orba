@@ -1,10 +1,10 @@
 # Views and state
 
-Forge's UI is GPUI Kit, re-exported as `forge::kit` (the toolkit) and `forge::ui` (the components). This guide is the part of it an app needs every day.
+Orba's UI is GPUI Kit, re-exported as `orba::kit` (the toolkit) and `orba::ui` (the components). This guide is the part of it an app needs every day.
 
 ```rust
-use forge::kit::*;                                   // div, px, Render, Entity, Context, Window, App ...
-use forge::ui::{ActiveTheme as _, StyledExt as _};   // cx.theme(), .v_flex() / .h_flex()
+use orba::kit::*;                                   // div, px, Render, Entity, Context, Window, App ...
+use orba::ui::{ActiveTheme as _, StyledExt as _};   // cx.theme(), .v_flex() / .h_flex()
 ```
 
 ## A view
@@ -12,9 +12,9 @@ use forge::ui::{ActiveTheme as _, StyledExt as _};   // cx.theme(), .v_flex() / 
 A view is a struct holding its state, with a `render` that describes what to draw. `render` runs again whenever the view says it changed.
 
 ```rust
-use forge::kit::*;
-use forge::ui::button::{Button, ButtonVariants as _};
-use forge::ui::{ActiveTheme as _, StyledExt as _};
+use orba::kit::*;
+use orba::ui::button::{Button, ButtonVariants as _};
+use orba::ui::{ActiveTheme as _, StyledExt as _};
 
 struct Counter {
     count: i64,
@@ -67,7 +67,7 @@ Elements are `div()`s styled with methods named after Tailwind's classes.
 | Text | `.text_sm()`, `.text_xl()`, `.font_semibold()`, `.truncate()` |
 | Colours | `.bg(cx.theme().background)`, `.text_color(cx.theme().muted_foreground)`, `.border_1().border_color(cx.theme().border)` |
 | Rounded corners | `.rounded(cx.theme().radius)` |
-| Only sometimes | `.when(condition, |this| this.child(...))` (needs `use forge::kit::prelude::FluentBuilder as _;`) |
+| Only sometimes | `.when(condition, |this| this.child(...))` (needs `use orba::kit::prelude::FluentBuilder as _;`) |
 
 Always take colours from `cx.theme()`, never literals: the app has light and dark themes. Useful ones: `background`, `foreground`, `muted`, `muted_foreground`, `border`, `primary`, `accent`, `danger`, `success`, `warning`, `sidebar`, `popover`.
 
@@ -76,9 +76,9 @@ Always take colours from `cx.theme()`, never literals: the app has light and dar
 An input's state is its own entity. Keep it in the view, and subscribe to hear about it.
 
 ```rust
-use forge::kit::*;
-use forge::ui::input::{Input, InputEvent, InputState};
-use forge::ui::{Sizable as _, StyledExt as _};
+use orba::kit::*;
+use orba::ui::input::{Input, InputEvent, InputState};
+use orba::ui::{Sizable as _, StyledExt as _};
 
 struct Search {
     query: Entity<InputState>,
@@ -118,7 +118,7 @@ A password field is `InputState::new(window, cx).masked(true)`.
 Never wait on the network or disk inside `render` or an event handler. Start the work, and update the view when it finishes.
 
 ```rust
-use forge::kit::*;
+use orba::kit::*;
 
 struct Report {
     text: Option<String>,
@@ -147,37 +147,37 @@ impl Report {
 
 - `cx.spawn(async move |this, cx| ...)` runs on the UI thread between frames; `this` is a weak handle to the view.
 - `cx.background_executor().spawn(...)` runs blocking or heavy work on another thread.
-- Anything built on Tokio (HTTP, the database drivers) goes through `forge::ai::on_runtime(future)`.
+- Anything built on Tokio (HTTP, the database drivers) goes through `orba::ai::on_runtime(future)`.
 - When the handler needs the window afterwards (to show a notification, say), use `cx.spawn_in(window, async move |this, cx| ...)` and `this.update_in(cx, |this, window, cx| ...)`.
 
 ## Components
 
-`forge::ui` has the components. Each is a builder: `Button::new("id").primary().label("Save")`. The ones used most:
+`orba::ui` has the components. Each is a builder: `Button::new("id").primary().label("Save")`. The ones used most:
 
 | Component | Path | Notes |
 |---|---|---|
-| `Button` | `forge::ui::button::{Button, ButtonVariants as _}` | `.primary()`, `.ghost()`, `.danger()`, `.icon(Lucide::Plus)`, `.small()`, `.disabled(bool)`, `.loading(bool)` |
-| `Input` | `forge::ui::input::{Input, InputState, InputEvent}` | See above |
-| `Checkbox`, `Switch` | `forge::ui::checkbox::Checkbox`, `forge::ui::switch::Switch` | `.checked(bool).on_click(|checked: &bool, window, cx| ...)`; you store the value |
-| `Card` | `forge::ui::{Card, CardHeader, CardTitle, CardContent, CardFooter}` | A bordered panel |
-| Headings | `forge::ui::typography::{h1, h2, h3, p, muted}` | `muted("text", cx)` |
-| `TabBar`, `Tab` | `forge::ui::tab::{Tab, TabBar}` | `.selected_index(n).on_click(cx.listener(|this, index: &usize, _, cx| ...))` |
-| `DescriptionList` | `forge::ui::description_list::DescriptionList` | Label and value pairs |
-| Split panes | `forge::ui::{h_resizable, v_resizable, resizable_panel}` | `h_resizable("id").child(resizable_panel().size(px(240.)).child(a)).child(resizable_panel().child(b))` |
-| `Badge`, `Progress`, `Tag`, `Tooltip`, `Dialog`, `Sheet`, `Select`, `Slider`, `Accordion` | `forge::ui::<name>::...` | Each is under `forge::ui::<name>`. If you need one and no guide shows its use, say so rather than guess its methods |
+| `Button` | `orba::ui::button::{Button, ButtonVariants as _}` | `.primary()`, `.ghost()`, `.danger()`, `.icon(Lucide::Plus)`, `.small()`, `.disabled(bool)`, `.loading(bool)` |
+| `Input` | `orba::ui::input::{Input, InputState, InputEvent}` | See above |
+| `Checkbox`, `Switch` | `orba::ui::checkbox::Checkbox`, `orba::ui::switch::Switch` | `.checked(bool).on_click(|checked: &bool, window, cx| ...)`; you store the value |
+| `Card` | `orba::ui::{Card, CardHeader, CardTitle, CardContent, CardFooter}` | A bordered panel |
+| Headings | `orba::ui::typography::{h1, h2, h3, p, muted}` | `muted("text", cx)` |
+| `TabBar`, `Tab` | `orba::ui::tab::{Tab, TabBar}` | `.selected_index(n).on_click(cx.listener(|this, index: &usize, _, cx| ...))` |
+| `DescriptionList` | `orba::ui::description_list::DescriptionList` | Label and value pairs |
+| Split panes | `orba::ui::{h_resizable, v_resizable, resizable_panel}` | `h_resizable("id").child(resizable_panel().size(px(240.)).child(a)).child(resizable_panel().child(b))` |
+| `Badge`, `Progress`, `Tag`, `Tooltip`, `Dialog`, `Sheet`, `Select`, `Slider`, `Accordion` | `orba::ui::<name>::...` | Each is under `orba::ui::<name>`. If you need one and no guide shows its use, say so rather than guess its methods |
 
 A screen that uses several of them:
 
 ```rust
-use forge::icons::Lucide;
-use forge::kit::*;
-use forge::ui::button::{Button, ButtonVariants as _};
-use forge::ui::checkbox::Checkbox;
-use forge::ui::description_list::DescriptionList;
-use forge::ui::switch::Switch;
-use forge::ui::tab::{Tab, TabBar};
-use forge::ui::typography::{h2, muted};
-use forge::ui::{Card, CardContent, CardFooter, CardHeader, CardTitle, Disableable as _, Sizable as _, StyledExt as _, h_resizable, resizable_panel};
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::ui::button::{Button, ButtonVariants as _};
+use orba::ui::checkbox::Checkbox;
+use orba::ui::description_list::DescriptionList;
+use orba::ui::switch::Switch;
+use orba::ui::tab::{Tab, TabBar};
+use orba::ui::typography::{h2, muted};
+use orba::ui::{Card, CardContent, CardFooter, CardHeader, CardTitle, Disableable as _, Sizable as _, StyledExt as _, h_resizable, resizable_panel};
 
 struct Profile {
     tab: usize,
@@ -222,7 +222,7 @@ impl Render for Profile {
 }
 ```
 
-`.small()` and friends come from `forge::ui::Sizable`, `.disabled()` from `forge::ui::Disableable`. Import the trait or the method is "not found".
+`.small()` and friends come from `orba::ui::Sizable`, `.disabled()` from `orba::ui::Disableable`. Import the trait or the method is "not found".
 
 ## Mistakes that cost time
 
@@ -232,5 +232,5 @@ impl Render for Profile {
 - **A column's child will not scroll or pushes the window taller.** The child needs `.flex_1().min_h_0()`.
 - **A subscription stops working.** Its `Subscription` was dropped. Store it in the view, or call `.detach()`.
 - **Creating entities inside `render`.** Create them once, in the view's constructor, and keep them in the struct.
-- **Keyboard shortcuts.** Write `cmd-s` on macOS and `ctrl-s` elsewhere (`forge::app::shortcut("s")` gives the right one). `secondary-s` is not understood.
+- **Keyboard shortcuts.** Write `cmd-s` on macOS and `ctrl-s` elsewhere (`orba::app::shortcut("s")` gives the right one). `secondary-s` is not understood.
 - **Blocking the UI.** A database query or HTTP call directly in a handler freezes the window. Spawn it.

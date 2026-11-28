@@ -21,26 +21,26 @@
 //! if any one of them fails, none; until then anything can be undone.
 //! All of it works from the keyboard: arrows and Tab move between cells,
 //! Enter or simply typing edits one, and the usual keys copy, paste,
-//! undo and save (see `forge::grid::init` for the full list).
+//! undo and save (see `orba::grid::init` for the full list).
 //! Rows are found by the table's primary key, so tables without one, and
 //! views, are read-only. Every value is sent apart from its statement,
 //! never pasted into it.
 
 use std::sync::Arc;
 
-use forge::data::Database;
+use orba::data::Database;
 use anyhow::Context as _;
-use forge::db::{Connection, Drivers, SqliteConnection, Statement, TableInfo, Value};
-use forge::grid::{self, Cell, DataGrid, GridEvent, RowChange};
-use forge::icons::{Icon, Lucide};
-use forge::kit::component::button::{Button, ButtonVariants as _};
-use forge::kit::component::description_list::DescriptionList;
-use forge::kit::component::input::{Input, InputEvent, InputState};
-use forge::kit::component::tab::{Tab, TabBar};
-use forge::kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_resizable, resizable_panel, v_resizable};
-use forge::kit::prelude::FluentBuilder as _;
-use forge::kit::*;
-use forge::{Forge, notify};
+use orba::db::{Connection, Drivers, SqliteConnection, Statement, TableInfo, Value};
+use orba::grid::{self, Cell, DataGrid, GridEvent, RowChange};
+use orba::icons::{Icon, Lucide};
+use orba::kit::component::button::{Button, ButtonVariants as _};
+use orba::kit::component::description_list::DescriptionList;
+use orba::kit::component::input::{Input, InputEvent, InputState};
+use orba::kit::component::tab::{Tab, TabBar};
+use orba::kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_resizable, resizable_panel, v_resizable};
+use orba::kit::prelude::FluentBuilder as _;
+use orba::kit::*;
+use orba::{Orba, notify};
 
 /// How many rows of a table are read at a time.
 const PAGE: u64 = 1000;
@@ -521,6 +521,6 @@ fn main() -> anyhow::Result<()> {
         Some(address) => futures::executor::block_on(Drivers::built_in().connect(&address))?,
         None => sample()?,
     };
-    Forge::new("Forge Database Client").run(move |window, cx| Client::new(db, window, cx));
+    Orba::new("Orba Database Client").run(move |window, cx| Client::new(db, window, cx));
     Ok(())
 }

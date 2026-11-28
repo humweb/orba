@@ -6,5 +6,5 @@ publish = false
 
 [dependencies]
 anyhow.workspace = true
-forge.workspace = true
-forge-plugin.workspace = true
+orba.workspace = true
+orba-plugin.workspace = true

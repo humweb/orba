@@ -4,32 +4,32 @@ Logic that does not touch the screen is tested as in any Rust project, and most 
 
 ## Setting up
 
-`forge new` puts this in `Cargo.toml` already:
+`orba new` puts this in `Cargo.toml` already:
 
 ```toml
 [dev-dependencies]
 gpui-kit = { version = "0.11.0", features = ["test-support"] }
 ```
 
-The version must be the one Forge uses; it is in the project's `Cargo.lock` under `gpui-kit`.
+The version must be the one Orba uses; it is in the project's `Cargo.lock` under `gpui-kit`.
 
 A test file in `tests/` can only reach what the app's library exports. Keep views and stores in `src/lib.rs` (or modules it declares as `pub mod`), and have `src/main.rs` only call them.
 
 ## A whole test file
 
-This file is compiled and run with Forge's own tests. Copy its shape.
+This file is compiled and run with Orba's own tests. Copy its shape.
 
 ```rust,ignore
 // The test macro expands to paths rooted at `gpui`.
 extern crate gpui_kit as gpui;
 
-use forge::grid::{CellKind, DataGrid, GridColumn, RowChange};
-// Name what is used. A glob import of `forge::kit` in a test file brings
+use orba::grid::{CellKind, DataGrid, GridColumn, RowChange};
+// Name what is used. A glob import of `orba::kit` in a test file brings
 // in a `test` that clashes with `#[test]`, and nothing compiles.
-use forge::kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, StatefulInteractiveElement as _, ParentElement as _, Render, Window, div};
-use forge::ui::StyledExt as _;
-use forge::ui::button::Button;
-use forge::ui::input::{Input, InputEvent, InputState};
+use orba::kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, StatefulInteractiveElement as _, ParentElement as _, Render, Window, div};
+use orba::ui::StyledExt as _;
+use orba::ui::button::Button;
+use orba::ui::input::{Input, InputEvent, InputState};
 use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{Subscription, TestAppContext, TestSupportExt as _, WindowOptions};
 
@@ -73,10 +73,10 @@ impl Render for Counter {
 /// Opens a window that is never shown, with `build` making its view.
 fn open<V: Render>(cx: &mut TestAppContext, build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static) -> (AnyWindowHandle, Entity<V>) {
     cx.update(|cx| {
-        // What `Forge::run` does for an app, a test does for itself.
+        // What `Orba::run` does for an app, a test does for itself.
         gpui_kit::init(cx);
-        forge::app::init(cx);
-        forge::grid::init(cx);
+        orba::app::init(cx);
+        orba::grid::init(cx);
         let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| build(window, cx))).unwrap();
         (window, view)
     })
@@ -177,14 +177,14 @@ For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, 
 
 ## Things that go wrong
 
-- **`recursion limit reached while expanding #[test]`.** The file glob-imports `forge::kit::*` (or `gpui_kit::*`). Name the items instead, as the sample does.
-- **A test passes or fails at random.** Something was still running. `cx.run_until_parked()` after acting covers work started with `cx.spawn` and `cx.background_executor()`. Work on real threads (the assistant's agent loop, `forge::db`, anything on Tokio) is not covered: call `cx.executor().allow_parking()` at the start of the test and poll the view until it shows the result, with a deadline.
+- **`recursion limit reached while expanding #[test]`.** The file glob-imports `orba::kit::*` (or `gpui_kit::*`). Name the items instead, as the sample does.
+- **A test passes or fails at random.** Something was still running. `cx.run_until_parked()` after acting covers work started with `cx.spawn` and `cx.background_executor()`. Work on real threads (the assistant's agent loop, `orba::db`, anything on Tokio) is not covered: call `cx.executor().allow_parking()` at the start of the test and poll the view until it shows the result, with a deadline.
 - **"missing ElementId".** The frame was not drawn (`window.render_frame(cx)`), or the element has no id, or it is a `div` without `.test_support()`.
 - **Typing adds to what was in the field.** Press `cmd-a` first.
-- **Keys do nothing.** Bindings are registered by `forge::app::init(cx)` and `forge::grid::init(cx)`, which `Forge::run` calls and a test must call itself.
-- **Globals are missing.** A test of something that reads settings or uses the assistant sets what `Forge::run` would: `cx.set_global(forge::models::AppSettings(Settings::new(Database::open_in_memory()?)?))`, `AppSecrets(Arc::new(MemorySecrets::default()))`, `ActiveModel::default()`, `forge::Registry::default()`.
-- **Notifications** (`forge::notify::*`) are safe to call in a test window that has no `AppShell`.
+- **Keys do nothing.** Bindings are registered by `orba::app::init(cx)` and `orba::grid::init(cx)`, which `Orba::run` calls and a test must call itself.
+- **Globals are missing.** A test of something that reads settings or uses the assistant sets what `Orba::run` would: `cx.set_global(orba::models::AppSettings(Settings::new(Database::open_in_memory()?)?))`, `AppSecrets(Arc::new(MemorySecrets::default()))`, `ActiveModel::default()`, `orba::Registry::default()`.
+- **Notifications** (`orba::notify::*`) are safe to call in a test window that has no `AppShell`.
 
-Never call a real model, a real network service or the user's real data from a test. Use `forge::ai::MockModel::default()` (it needs no network, and calls a tool when the prompt names one), `Database::open_in_memory()`, `forge::data::MemorySecrets`, and a temporary folder.
+Never call a real model, a real network service or the user's real data from a test. Use `orba::ai::MockModel::default()` (it needs no network, and calls a tool when the prompt names one), `Database::open_in_memory()`, `orba::data::MemorySecrets`, and a temporary folder.
 
 Make each test prove something: break the behaviour once and see the test fail.

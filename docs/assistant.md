@@ -5,23 +5,23 @@
 `ChatShell` is a complete chat view: streaming replies, cards for the tools the model uses with Allow and Decline, attachments, the model's reasoning, usage, and saved conversations.
 
 ```rust
-use forge::chat::ChatShell;
-use forge::kit::*;
+use orba::chat::ChatShell;
+use orba::kit::*;
 
 fn assistant(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| ChatShell::new(window, cx)).into()
 }
 ```
 
-It talks to whichever model the user chose on the settings page, so the app needs `Forge::local_data(...)` (where the choice and the key are kept) and `AppShell::with_settings()` (where the user makes it). See [Getting started](getting-started.md).
+It talks to whichever model the user chose on the settings page, so the app needs `Orba::local_data(...)` (where the choice and the key are kept) and `AppShell::with_settings()` (where the user makes it). See [Getting started](getting-started.md).
 
 ## Tools the model can call
 
 A tool is a function. Its doc comment is what the model reads to decide when to call it, so write it for the model. Its arguments are checked before the function runs.
 
 ```rust
-use forge::ai::tool;
-use forge::{Plugin, Registry};
+use orba::ai::tool;
+use orba::{Plugin, Registry};
 
 /// Look up an order by its number. Call this whenever the user asks
 /// about a specific order.
@@ -54,7 +54,7 @@ impl Plugin for ShopTools {
 }
 ```
 
-Register the plugin with `Forge::new(...).plugin(ShopTools)`. Every chat page then has the tools.
+Register the plugin with `Orba::new(...).plugin(ShopTools)`. Every chat page then has the tools.
 
 ### A tool that uses the app's data
 
@@ -63,8 +63,8 @@ A `#[tool]` function is a plain function, so it reaches the app's store through 
 ```rust
 use std::sync::OnceLock;
 
-use forge::ai::tool;
-use forge::data::Database;
+use orba::ai::tool;
+use orba::data::Database;
 
 /// The app's database, set in `main` before the app runs.
 static STORE: OnceLock<Database> = OnceLock::new();
@@ -82,7 +82,7 @@ fn stock_of(
 ) -> anyhow::Result<String> {
     let db = STORE.get().ok_or_else(|| anyhow::anyhow!("the store is not open"))?;
     let quantity: Option<i64> = db.with(|connection| {
-        use forge::data::rusqlite::OptionalExtension as _;
+        use orba::data::rusqlite::OptionalExtension as _;
         Ok(connection.query_row("SELECT qty FROM items WHERE name = ?1", [&name], |row| row.get(0)).optional()?)
     })?;
     Ok(match quantity {
@@ -99,7 +99,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use forge::kit::*;
+use orba::kit::*;
 
 struct Stock {
     /// Bumped by every write to the store, from anywhere.
@@ -139,24 +139,24 @@ impl Stock {
 - Return text the model can use. An `Err` is shown to the model as a failure, and it can try something else.
 - `#[tool(requires_approval)]` makes the chat ask the user before each call. Use it for anything that changes or sends something.
 - Keep what a tool returns short: it is paid for again on every later turn.
-- Without the macro: `forge::ai::Tool::new("name", "description", |args: MyArgs| async move { Ok(String::new()) })`, where `MyArgs` derives `serde::Deserialize` and `schemars::JsonSchema`. That form can capture a store in its closure, but the app must then add `serde` (with the `derive` feature) and `schemars` to its `Cargo.toml`. `#[tool]` needs neither.
+- Without the macro: `orba::ai::Tool::new("name", "description", |args: MyArgs| async move { Ok(String::new()) })`, where `MyArgs` derives `serde::Deserialize` and `schemars::JsonSchema`. That form can capture a store in its closure, but the app must then add `serde` (with the `derive` feature) and `schemars` to its `Cargo.toml`. `#[tool]` needs neither.
 
 ## Model providers
 
-The settings page offers Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama (local), coding agents (see [Agents and MCP](agents-and-mcp.md)), a Forge server, and an offline stand-in. Keys are kept in the system keychain.
+The settings page offers Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama (local), coding agents (see [Agents and MCP](agents-and-mcp.md)), an Orba server, and an offline stand-in. Keys are kept in the system keychain.
 
 Adding one that speaks the OpenAI protocol is a line in a plugin:
 
 ```rust
-use forge::models::ProviderSpec;
-use forge::Registry;
+use orba::models::ProviderSpec;
+use orba::Registry;
 
 fn register(registry: &mut Registry) {
     registry.provider(ProviderSpec::openai_compatible("acme", "Acme AI", "https://api.acme.example/v1"));
 }
 ```
 
-To fix the model in code rather than let the user choose, register it: `registry.model(forge::ai::Anthropic::new(key).model("claude-opus-5-5"))`.
+To fix the model in code rather than let the user choose, register it: `registry.model(orba::ai::Anthropic::new(key).model("claude-opus-5-5"))`.
 
 ## Using a model directly
 
@@ -165,7 +165,7 @@ Outside a chat page, run the agent loop yourself:
 ```rust
 use std::sync::Arc;
 
-use forge::ai::{Agent, AgentEvent, ChatMessage, ChatModel};
+use orba::ai::{Agent, AgentEvent, ChatMessage, ChatModel};
 use futures::StreamExt as _;
 
 async fn ask(model: Arc<dyn ChatModel>, question: &str) -> anyhow::Result<String> {
@@ -180,12 +180,12 @@ async fn ask(model: Arc<dyn ChatModel>, question: &str) -> anyhow::Result<String
 }
 ```
 
-The model the user chose is `cx.global::<forge::models::ActiveModel>().0.clone()`.
+The model the user chose is `cx.global::<orba::models::ActiveModel>().0.clone()`.
 
 For an answer in a fixed shape, describe the shape as a type:
 
 ```rust
-use forge::ai::{ChatMessage, ChatModel, Request};
+use orba::ai::{ChatMessage, ChatModel, Request};
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
 struct Contact {
@@ -194,7 +194,7 @@ struct Contact {
 }
 
 async fn contact_in(model: &dyn ChatModel, text: &str) -> anyhow::Result<Contact> {
-    forge::ai::extract(model, Request { messages: vec![ChatMessage::user(text)], ..Request::default() }).await
+    orba::ai::extract(model, Request { messages: vec![ChatMessage::user(text)], ..Request::default() }).await
 }
 ```
 
@@ -203,13 +203,13 @@ async fn contact_in(model: &dyn ChatModel, text: &str) -> anyhow::Result<Contact
 ```rust
 use std::sync::Arc;
 
-use forge::ai::WordEmbedder;
-use forge::data::Database;
-use forge::retrieval::Index;
+use orba::ai::WordEmbedder;
+use orba::data::Database;
+use orba::retrieval::Index;
 
-async fn index(db: Database) -> anyhow::Result<forge::ai::Tool> {
+async fn index(db: Database) -> anyhow::Result<orba::ai::Tool> {
     // WordEmbedder works offline and matches on shared words. For matching
-    // on meaning, use forge::ai::OpenAiEmbeddings.
+    // on meaning, use orba::ai::OpenAiEmbeddings.
     let index = Index::new(db, Arc::new(WordEmbedder::default()), "handbook")?;
     index.add_text("returns-policy", "Items can be returned within 30 days.").await?;
     // A tool the model calls to search the index.

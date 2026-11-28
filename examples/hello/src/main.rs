@@ -1,7 +1,7 @@
-use forge::kit::component::button::*;
-use forge::kit::component::label::Label;
-use forge::kit::component::*;
-use forge::kit::*;
+use orba::kit::component::button::*;
+use orba::kit::component::label::Label;
+use orba::kit::component::*;
+use orba::kit::*;
 
 struct Hello;
 
@@ -13,7 +13,7 @@ impl Render for Hello {
             .size_full()
             .items_center()
             .justify_center()
-            .child(Label::new("Hello from Forge"))
+            .child(Label::new("Hello from Orba"))
             .child(
                 Button::new("ok")
                     .primary()
@@ -24,5 +24,5 @@ impl Render for Hello {
 }
 
 fn main() {
-    forge::run(|_, _| Hello);
+    orba::run(|_, _| Hello);
 }

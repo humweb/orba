@@ -1,9 +1,9 @@
-//! The smallest Forge app: one window, one view with a little state.
+//! The smallest Orba app: one window, one view with a little state.
 
-use forge::Forge;
-use forge::kit::*;
-use forge::ui::button::{Button, ButtonVariants as _};
-use forge::ui::{ActiveTheme as _, StyledExt as _};
+use orba::Orba;
+use orba::kit::*;
+use orba::ui::button::{Button, ButtonVariants as _};
+use orba::ui::{ActiveTheme as _, StyledExt as _};
 
 const APP_NAME: &str = "Template App";
 
@@ -32,5 +32,5 @@ impl Render for Home {
 }
 
 fn main() {
-    Forge::new(APP_NAME).run(|_, _| Home { clicks: 0 });
+    Orba::new(APP_NAME).run(|_, _| Home { clicks: 0 });
 }

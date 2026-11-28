@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use forge::ai::{Anthropic, Embedder, MockModel, NoArgs, OpenAiCompatible, OpenAiEmbeddings, RemoteModel, Tool, WordEmbedder, tool};
-use forge::chat::ChatShell;
-use forge::data::{ChatStore, Database, app_data_dir};
-use forge::mcp::McpServer;
-use forge::retrieval::Index;
-use forge::{Forge, Plugin, Registry};
+use orba::ai::{Anthropic, Embedder, MockModel, NoArgs, OpenAiCompatible, OpenAiEmbeddings, RemoteModel, Tool, WordEmbedder, tool};
+use orba::chat::ChatShell;
+use orba::data::{ChatStore, Database, app_data_dir};
+use orba::mcp::McpServer;
+use orba::retrieval::Index;
+use orba::{Orba, Plugin, Registry};
 
 /// Contributes the chat model, chosen from the environment:
-/// `FORGE_SERVER_URL` (with `FORGE_SERVER_TOKEN`) selects a Forge server,
+/// `ORBA_SERVER_URL` (with `ORBA_SERVER_TOKEN`) selects an Orba server,
 /// `ANTHROPIC_API_KEY` Claude, `OLLAMA_MODEL` a local Ollama model, and with
 /// none set an offline mock replies.
 struct Models;
@@ -19,9 +19,9 @@ impl Plugin for Models {
     }
 
     fn register(&self, registry: &mut Registry) {
-        if let Ok(url) = std::env::var("FORGE_SERVER_URL") {
+        if let Ok(url) = std::env::var("ORBA_SERVER_URL") {
             let mut server = RemoteModel::new(url);
-            if let Ok(token) = std::env::var("FORGE_SERVER_TOKEN") {
+            if let Ok(token) = std::env::var("ORBA_SERVER_TOKEN") {
                 server = server.token(token);
             }
             registry.model(server);
@@ -77,7 +77,7 @@ impl Plugin for Bell {
     }
 }
 
-/// Connects the MCP server named by `FORGE_MCP_SERVER`, a command line such
+/// Connects the MCP server named by `ORBA_MCP_SERVER`, a command line such
 /// as `npx -y @modelcontextprotocol/server-filesystem /tmp`, if it is set.
 struct Mcp;
 
@@ -87,7 +87,7 @@ impl Plugin for Mcp {
     }
 
     fn register(&self, registry: &mut Registry) {
-        let Ok(command_line) = std::env::var("FORGE_MCP_SERVER") else { return };
+        let Ok(command_line) = std::env::var("ORBA_MCP_SERVER") else { return };
         let mut words = command_line.split_whitespace();
         let Some(program) = words.next() else { return };
         let mut command = tokio::process::Command::new(program);
@@ -102,7 +102,7 @@ impl Plugin for Mcp {
 }
 
 /// Lets the model search the text files in the folder named by
-/// `FORGE_DOCS_DIR`, if it is set. Passages are matched with a local word
+/// `ORBA_DOCS_DIR`, if it is set. Passages are matched with a local word
 /// count, or by meaning with the Ollama embedding model named by
 /// `OLLAMA_EMBED_MODEL`.
 struct Documents;
@@ -113,7 +113,7 @@ impl Plugin for Documents {
     }
 
     fn register(&self, registry: &mut Registry) {
-        let Ok(folder) = std::env::var("FORGE_DOCS_DIR") else { return };
+        let Ok(folder) = std::env::var("ORBA_DOCS_DIR") else { return };
         let indexed = (|| {
             let embedder: Arc<dyn Embedder> = match std::env::var("OLLAMA_EMBED_MODEL") {
                 Ok(model) => Arc::new(OpenAiEmbeddings::ollama(model)),
@@ -141,16 +141,16 @@ impl Plugin for Documents {
     }
 }
 
-/// Opens the history database: `FORGE_CHAT_DB` if set, otherwise the user's app data folder.
+/// Opens the history database: `ORBA_CHAT_DB` if set, otherwise the user's app data folder.
 fn open_history() -> anyhow::Result<ChatStore> {
-    let path = match std::env::var_os("FORGE_CHAT_DB") {
+    let path = match std::env::var_os("ORBA_CHAT_DB") {
         Some(path) => path.into(),
-        None => app_data_dir("forge-chat")?.join("chat.db"),
+        None => app_data_dir("orba-chat")?.join("chat.db"),
     };
     ChatStore::new(Database::open(path)?)
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new("Forge Chat").plugin(Models).plugin(Clock).plugin(Bell).plugin(Mcp).plugin(Documents).chat_history(open_history()?).run(ChatShell::new);
+    Orba::new("Orba Chat").plugin(Models).plugin(Clock).plugin(Bell).plugin(Mcp).plugin(Documents).chat_history(open_history()?).run(ChatShell::new);
     Ok(())
 }

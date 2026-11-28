@@ -1320,8 +1320,8 @@ name = "chat"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
  "futures",
+ "orba",
  "tokio",
 ]
 
@@ -2177,8 +2177,8 @@ name = "dbclient"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
  "futures",
+ "orba",
 ]
 
 [[package]]
@@ -2972,195 +2972,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
-name = "forge"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "forge-acp",
- "forge-ai",
- "forge-data",
- "forge-db",
- "forge-mcp",
- "forge-net",
- "forge-retrieval",
- "forge-sync",
- "futures",
- "gpui-kit",
- "image",
- "jiff",
- "schemars",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "forge-acp"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "forge-ai",
- "futures",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "forge-ai"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "forge-macros",
- "futures",
- "reqwest",
- "schemars",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
-name = "forge-cli"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "forge-data"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "dirs 7.0.0",
- "keyring",
- "rusqlite",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "forge-db"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "chrono",
- "forge-ai",
- "forge-data",
- "futures",
- "mysql_async",
- "native-tls",
- "postgres-native-tls",
- "tiberius",
- "tokio",
- "tokio-postgres",
- "tokio-util",
- "url",
-]
-
-[[package]]
-name = "forge-macros"
-version = "0.0.1"
-dependencies = [
- "proc-macro-crate 3.5.0",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "forge-mcp"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "forge-ai",
- "futures",
- "rmcp",
- "serde_json",
- "sha2 0.11.2",
- "tokio",
- "yaml_serde",
-]
-
-[[package]]
-name = "forge-net"
-version = "0.0.1"
-dependencies = [
- "forge-ai",
- "futures",
- "reqwest",
- "serde",
- "serde_json",
- "serde_urlencoded",
-]
-
-[[package]]
-name = "forge-plugin"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "forge-ai",
- "futures",
- "gpui-kit",
- "gpui-shell",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "forge-retrieval"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "forge-ai",
- "forge-data",
- "futures",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
-name = "forge-server"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "axum",
- "axum-server",
- "forge-ai",
- "forge-data",
- "forge-net",
- "futures",
- "rcgen",
- "reqwest",
- "schemars",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
-]
-
-[[package]]
-name = "forge-sync"
-version = "0.0.1"
-dependencies = [
- "anyhow",
- "forge-data",
- "forge-net",
- "forge-server",
- "futures",
- "serde",
- "serde_json",
- "tempfile",
-]
-
-[[package]]
 name = "form_urlencoded"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3360,7 +3171,7 @@ dependencies = [
 name = "gallery"
 version = "0.0.1"
 dependencies = [
- "forge",
+ "orba",
 ]
 
 [[package]]
@@ -5027,7 +4838,7 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 name = "hello"
 version = "0.0.1"
 dependencies = [
- "forge",
+ "orba",
 ]
 
 [[package]]
@@ -7416,7 +7227,7 @@ name = "ops"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
+ "orba",
 ]
 
 [[package]]
@@ -7424,6 +7235,195 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "orba"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "gpui-kit",
+ "image",
+ "jiff",
+ "orba-acp",
+ "orba-ai",
+ "orba-data",
+ "orba-db",
+ "orba-mcp",
+ "orba-net",
+ "orba-retrieval",
+ "orba-sync",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "orba-acp"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "orba-ai",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "orba-ai"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures",
+ "orba-macros",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "orba-cli"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "orba-data"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "dirs 7.0.0",
+ "keyring",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "orba-db"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "futures",
+ "mysql_async",
+ "native-tls",
+ "orba-ai",
+ "orba-data",
+ "postgres-native-tls",
+ "tiberius",
+ "tokio",
+ "tokio-postgres",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
+name = "orba-macros"
+version = "0.0.1"
+dependencies = [
+ "proc-macro-crate 3.5.0",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "orba-mcp"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "futures",
+ "orba-ai",
+ "rmcp",
+ "serde_json",
+ "sha2 0.11.2",
+ "tokio",
+ "yaml_serde",
+]
+
+[[package]]
+name = "orba-net"
+version = "0.0.1"
+dependencies = [
+ "futures",
+ "orba-ai",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "serde_urlencoded",
+]
+
+[[package]]
+name = "orba-plugin"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "gpui-kit",
+ "gpui-shell",
+ "orba-ai",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "orba-retrieval"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "orba-ai",
+ "orba-data",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "orba-server"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "axum",
+ "axum-server",
+ "futures",
+ "orba-ai",
+ "orba-data",
+ "orba-net",
+ "rcgen",
+ "reqwest",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "orba-sync"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "futures",
+ "orba-data",
+ "orba-net",
+ "orba-server",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
 
 [[package]]
 name = "ordered-float"
@@ -7982,8 +7982,8 @@ name = "plugins"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
- "forge-plugin",
+ "orba",
+ "orba-plugin",
 ]
 
 [[package]]
@@ -9825,10 +9825,10 @@ name = "server"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge-ai",
- "forge-data",
- "forge-server",
- "forge-sync",
+ "orba-ai",
+ "orba-data",
+ "orba-server",
+ "orba-sync",
  "tokio",
 ]
 
@@ -10201,8 +10201,8 @@ checksum = "d08889ec5408683408db66ad89e0e1f93dff55c73a4ccc71c427d5b277ee47e6"
 name = "stream_bench"
 version = "0.0.1"
 dependencies = [
- "forge",
  "gpui-kit",
+ "orba",
 ]
 
 [[package]]
@@ -10282,7 +10282,7 @@ name = "studio"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
+ "orba",
  "serde",
 ]
 
@@ -10584,7 +10584,7 @@ name = "template-app"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
+ "orba",
 ]
 
 [[package]]
@@ -10592,7 +10592,7 @@ name = "template-data"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
+ "orba",
 ]
 
 [[package]]
@@ -10600,7 +10600,7 @@ name = "template-minimal"
 version = "0.0.1"
 dependencies = [
  "anyhow",
- "forge",
+ "orba",
 ]
 
 [[package]]

@@ -28174,14 +28174,14 @@ interface ImportMeta {
   readonly url: string;
 }
 
-declare module "forge" {
+declare module "orba" {
   import { NativeElement, HostValue } from "gpui-kit";
 
   export function app_name(...args: HostValue[]): HostValue;
   export function log(...args: HostValue[]): HostValue;
 }
 
-declare module "forge-tools" {
+declare module "orba-tools" {
   export function register(tool: { name: string, description: string, input_schema: object }): void;
   export function next_call(): Promise<{ id: number, tool: string, input: any }>;
   export function finish(id: number, output: string, is_error: boolean): void;

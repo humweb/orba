@@ -9,9 +9,9 @@ They are on the settings page already. In code:
 ```rust
 use std::sync::Arc;
 
-use forge::acp::AcpAgent;
-use forge::chat::ChatShell;
-use forge::kit::*;
+use orba::acp::AcpAgent;
+use orba::chat::ChatShell;
+use orba::kit::*;
 
 fn coding_chat(window: &mut Window, cx: &mut App) -> Entity<ChatShell> {
     let agent = AcpAgent::claude_code()
@@ -38,8 +38,8 @@ The app's own tools are not passed to such an agent: it uses its own.
 An MCP server's tools become tools the assistant can call.
 
 ```rust,no_run
-use forge::mcp::McpServer;
-use forge::{Plugin, Registry};
+use orba::mcp::McpServer;
+use orba::{Plugin, Registry};
 use tokio::process::Command;
 
 struct Files;
@@ -70,8 +70,8 @@ impl Plugin for Files {
 A server can publish skills: written procedures for a kind of task, with supporting files. The model sees only their names and descriptions until it loads one.
 
 ```rust
-use forge::ai::Tool;
-use forge::mcp::McpServer;
+use orba::ai::Tool;
+use orba::mcp::McpServer;
 
 async fn skills_for_the_model(server: &McpServer) -> anyhow::Result<Vec<Tool>> {
     // One tool that loads a skill, described with the list of skills, and

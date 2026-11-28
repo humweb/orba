@@ -1,0 +1,24 @@
+[package]
+name = "orba-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+orba-ai.workspace = true
+orba-data.workspace = true
+orba-net.workspace = true
+anyhow.workspace = true
+futures.workspace = true
+axum = "0.8.9"
+axum-server = { version = "0.9.2", features = ["tls-rustls"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tokio = { version = "1.54.1", features = ["net", "rt"] }
+
+[dev-dependencies]
+reqwest = { version = "0.13.5", features = ["json"] }
+orba-data.workspace = true
+schemars = "1.2.3"
+rcgen = "0.14.10"
+tempfile = "3.27.0"

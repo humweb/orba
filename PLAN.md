@@ -1,31 +1,31 @@
-# Forge plan
+# Orba plan
 
-Forge is a Rust framework for building desktop apps quickly, with AI built in. An app made with it can run entirely on the user's machine; a server is optional.
+Orba is a Rust framework for building desktop apps quickly, with AI built in. An app made with it can run entirely on the user's machine; a server is optional.
 
-This file records what is built, what is left, and the known limits of what is built. "Forge" is a working name.
+This file records what is built, what is left, and the known limits of what is built. The name reads as "Orba: Rust Blocks for Apps".
 
 ## Built
 
 | Area | Crate | What it gives an app |
 |---|---|---|
-| UI | `forge` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
-| App shell | `forge::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
-| Chat | `forge::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
-| Data views | `forge::grid`, `forge::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
-| Look | `forge::theme`, `forge::icons` | Light, dark and follow-system; custom themes; every Lucide icon; custom icon sets |
-| Notifications | `forge::notify` | Toasts and operating-system notifications |
-| Settings | `forge::settings`, `forge::models` | A settings page; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, a Forge server |
-| Models | `forge-ai` | Claude, OpenAI-compatible servers, Ollama, a Forge server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
-| Coding agents | `forge-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
-| Tools | `forge-mcp`, `forge-plugin` | MCP servers, including the skills they publish, checked before use; JavaScript plugins with approval and their own tools |
-| Local data | `forge-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
-| Databases | `forge-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
-| Retrieval | `forge-retrieval` | Index documents and let a model search them |
-| Sync | `forge-sync` | Work offline, reconcile with a server later |
-| Networking | `forge-net` | Typed calls and streams between app and server |
-| Server | `forge-server` | Model proxy, auth, usage tracking and limits, TLS, Anthropic and OpenAI wire formats |
+| UI | `orba` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
+| App shell | `orba::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
+| Chat | `orba::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
+| Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
+| Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes; every Lucide icon; custom icon sets |
+| Notifications | `orba::notify` | Toasts and operating-system notifications |
+| Settings | `orba::settings`, `orba::models` | A settings page; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, an Orba server |
+| Models | `orba-ai` | Claude, OpenAI-compatible servers, Ollama, an Orba server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
+| Coding agents | `orba-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
+| Tools | `orba-mcp`, `orba-plugin` | MCP servers, including the skills they publish, checked before use; JavaScript plugins with approval and their own tools |
+| Local data | `orba-data` | SQLite with migrations; chat history; settings; OS keychain; vector store; synced documents |
+| Databases | `orba-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
+| Retrieval | `orba-retrieval` | Index documents and let a model search them |
+| Sync | `orba-sync` | Work offline, reconcile with a server later |
+| Networking | `orba-net` | Typed calls and streams between app and server |
+| Server | `orba-server` | Model proxy, auth, usage tracking and limits, TLS, Anthropic and OpenAI wire formats |
 
-Guides for people and AI coding agents are in `docs/`, with skills for Claude Code in `.claude/skills/`. `forge new` copies both into every new app, with a `CLAUDE.md`; `forge skills` refreshes them. The code in them is compiled with the tests.
+Guides for people and AI coding agents are in `docs/`, with skills for Claude Code in `.claude/skills/`. `orba new` copies both into every new app, with a `CLAUDE.md`; `orba skills` refreshes them. The code in them is compiled with the tests.
 
 Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone app), `dbclient` (database client), `ops` (cluster console), `stream_bench`.
 
@@ -35,14 +35,14 @@ In order.
 
 1. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
 2. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
-3. **Packaging for Windows and Linux**, and notarization on macOS. `forge package` already makes a signed `.app` and `.dmg` on macOS.
-4. **Publishing.** Forge is not on crates.io, so `forge new` points a new project at a local checkout or a git URL.
+3. **Packaging for Windows and Linux**, and notarization on macOS. `orba package` already makes a signed `.app` and `.dmg` on macOS.
+4. **Publishing.** Orba is not on crates.io, so `orba new` points a new project at a local checkout or a git URL.
 
-Done since this plan was first written: the `#[tool]` macro; the `forge` command with its `app`, `data` and `minimal` templates; and `forge package` for macOS.
+Done since this plan was first written: the `#[tool]` macro; the `orba` command with its `app`, `data` and `minimal` templates; and `orba package` for macOS.
 
 ## Performance
 
-Measured in an optimized build with `cargo test -p forge --release --test perf -- --ignored --nocapture --test-threads 1`. Run it again after changing anything on these paths.
+Measured in an optimized build with `cargo test -p orba --release --test perf -- --ignored --nocapture --test-threads 1`. Run it again after changing anything on these paths.
 
 | What | Size | Time |
 |---|---|---|
@@ -77,7 +77,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - They were tried once: an agent with no other knowledge built an inventory app (an editable grid over SQLite, two assistant tools, a command, sixteen tests) from a generated project in about five compile-fix cycles. What it reported wrong or missing was fixed; the fixed guides have not been tried again.
 - The guides cover what an app usually needs. The server, plugins written in JavaScript, batch processing, typed network endpoints and custom database drivers are documented only in their crates' own doc comments.
 - The component table names the common components. The rest of the kit's components are not described; the `gallery` example shows some.
-- An app's copy of the guides is as old as the Forge that made it, until `forge skills` is run again.
+- An app's copy of the guides is as old as the Orba that made it, until `orba skills` is run again.
 - The skills are written for Claude Code's skill format. Other coding agents can read the same files but will not pick them up by themselves.
 
 ### Packaging
@@ -107,19 +107,19 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - System notifications are tested only as far as handing them to the operating system. None has been confirmed appearing in the macOS notification centre.
 - The grid's keyboard works on one cell at a time: there is no selecting a block of cells, so copy, cut, paste and emptying act on the current cell (or copy the chosen row when the grid is not editable). Pasting several rows or columns at once is not supported.
 - In the time editor Tab walks hours, minutes and seconds and then leaves the cell without moving to the next one; a digit typed onto a time cell opens the editor but is not entered.
-- The grid's shortcuts are fixed. An app cannot rebind them except by binding its own keys in the `ForgeGrid` context.
+- The grid's shortcuts are fixed. An app cannot rebind them except by binding its own keys in the `OrbaGrid` context.
 - Shortcuts were pressed for real on macOS only. Their Ctrl forms for Windows and Linux are bound but untested.
 - The time editor works in whole seconds. The date-and-time editor picks the day from the calendar; the time is typed. Neither offers a time zone.
 - Rows added to a grid stay at the bottom until saved. Pending changes live in memory: replacing the grid's data, or quitting, drops them.
 - The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.
-- There is no Forge wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
+- There is no Orba wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
 - The database client's SQL box is a single line, with no highlighting or completion.
 - Themes cannot be created or edited inside an app. They are JSON the developer ships.
 - Past notifications are kept (`notify::history`), but there is no ready-made panel that lists them.
 
 ### App shell
 
-- No tray or menu-bar icon. An app can keep running with no window (`Forge::keep_running`) and be reached from its dock icon or menus, but cannot put an icon in the system tray.
+- No tray or menu-bar icon. An app can keep running with no window (`Orba::keep_running`) and be reached from its dock icon or menus, but cannot put an icon in the system tray.
 - No tabs or dockable panels within a page.
 - Menu items run actions defined in code; commands registered by plugins appear in the command palette but not in the menu bar.
 
@@ -133,7 +133,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 ### Coding agents (Agent Client Protocol)
 
-- Not yet run against Claude Code, Codex or Gemini CLI. The client is tested against a stand-in agent that speaks both versions of the protocol, and its version 1 greeting and session opening were checked against the real OpenCode, with no message sent. `cargo test -p forge-acp --test live -- --ignored claude_code --nocapture` sends two short messages to the real thing.
+- Not yet run against Claude Code, Codex or Gemini CLI. The client is tested against a stand-in agent that speaks both versions of the protocol, and its version 1 greeting and session opening were checked against the real OpenCode, with no message sent. `cargo test -p orba-acp --test live -- --ignored claude_code --nocapture` sends two short messages to the real thing.
 - Version 1 is spoken unless an app asks for version 2 with `AcpAgent::protocol(2)`. Version 2 is a preview that agents may still change, and it has been checked only against the stand-in, written from the published description. The settings page has no switch for it.
 - Of version 2, a turn, permission, tool output in pieces, plans, usage, commands, settings and cancelling are handled. Sub-agent sessions, terminals shown by the agent, forms the agent asks the user to fill in, compaction notices, resuming a saved session and stopping a single background tool are not: such updates are passed over.
 - The agent reads, writes and runs things itself in its working folder. The app does not offer it the editor-style services Zed does (reading unsaved files, running its commands in a terminal the user can see), and does not show a file change for review before it is made: only the agent's own request for permission, answered with Allow or Decline. "Always allow" is never chosen for the user.

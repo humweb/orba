@@ -1,0 +1,17 @@
+[package]
+name = "orba-retrieval"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+orba-ai.workspace = true
+orba-data.workspace = true
+anyhow.workspace = true
+schemars = "1.2.3"
+serde = { version = "1.0.229", features = ["derive"] }
+
+[dev-dependencies]
+futures.workspace = true
+tempfile = "3.27.0"
+serde_json = "1"

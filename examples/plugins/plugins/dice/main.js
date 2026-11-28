@@ -1,7 +1,7 @@
 // Gives the chat model a tool. Asks for no system access.
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
-import { register, next_call, finish } from "forge-tools";
+import { register, next_call, finish } from "orba-tools";
 
 register({
   name: "roll",

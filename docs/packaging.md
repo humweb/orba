@@ -2,15 +2,15 @@
 
 ```sh
 cargo build --profile dist     # the optimised build
-forge package                  # a .app in target/package (macOS)
-forge package --dmg            # and a disk image to hand out
-forge package --dmg --sign "Developer ID Application: Your Name (TEAMID)"
+orba package                  # a .app in target/package (macOS)
+orba package --dmg            # and a disk image to hand out
+orba package --dmg --sign "Developer ID Application: Your Name (TEAMID)"
 ```
 
-`forge package` reads the app's details from `Cargo.toml`:
+`orba package` reads the app's details from `Cargo.toml`:
 
 ```toml
-[package.metadata.forge]
+[package.metadata.orba]
 name = "My App"                    # shown under the icon
 identifier = "com.example.my-app"  # unique to the app; never change it once shipped
 icon = "assets/icon.png"          # a square PNG, 1024 pixels a side

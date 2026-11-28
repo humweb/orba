@@ -9,28 +9,28 @@
 //! Notes are saved on this computer and work offline.
 //!
 //! Notes can also be kept in step with other copies of the app through a
-//! Forge server. That part is optional:
+//! Orba server. That part is optional:
 //!
 //! ```sh
-//! FORGE_SERVER_TOKEN=secret cargo run -p server
-//! FORGE_SYNC_URL=http://127.0.0.1:8787 FORGE_SYNC_TOKEN=secret cargo run -p studio
+//! ORBA_SERVER_TOKEN=secret cargo run -p server
+//! ORBA_SYNC_URL=http://127.0.0.1:8787 ORBA_SYNC_TOKEN=secret cargo run -p studio
 //! ```
 
 use std::time::Duration;
 
-use forge::chat::ChatShell;
-use forge::data::{Database, SyncStore, app_data_dir};
-use forge::kit::component::button::{Button, ButtonVariants as _};
-use forge::kit::component::input::{Input, InputEvent, InputState};
-use forge::kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
-use forge::kit::*;
-use forge::net::{CallError, Client};
-use forge::shell::AppShell;
-use forge::sync::Syncer;
-use forge::{Forge, Plugin, Registry};
+use orba::chat::ChatShell;
+use orba::data::{Database, SyncStore, app_data_dir};
+use orba::kit::component::button::{Button, ButtonVariants as _};
+use orba::kit::component::input::{Input, InputEvent, InputState};
+use orba::kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use orba::kit::*;
+use orba::net::{CallError, Client};
+use orba::shell::AppShell;
+use orba::sync::Syncer;
+use orba::{Orba, Plugin, Registry};
 use serde::{Deserialize, Serialize};
 
-const APP: &str = "forge-studio";
+const APP: &str = "orba-studio";
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Note {
@@ -55,7 +55,7 @@ impl Notes {
                 this.add(window, cx);
             }
         });
-        let syncer = match (std::env::var("FORGE_SYNC_URL"), std::env::var("FORGE_SYNC_TOKEN")) {
+        let syncer = match (std::env::var("ORBA_SYNC_URL"), std::env::var("ORBA_SYNC_TOKEN")) {
             (Ok(url), Ok(token)) => Some(Syncer::new(store.clone(), Client::new(url).token(token))),
             _ => None,
         };
@@ -162,7 +162,7 @@ impl Render for Notes {
     }
 }
 
-/// Offers one provider Forge does not ship with, to show how it is done.
+/// Offers one provider Orba does not ship with, to show how it is done.
 /// Any service that speaks the OpenAI protocol is added the same way.
 struct MoreProviders;
 
@@ -172,16 +172,16 @@ impl Plugin for MoreProviders {
     }
 
     fn register(&self, registry: &mut Registry) {
-        registry.provider(forge::models::ProviderSpec::openai_compatible("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"));
-        registry.command("studio.about", "About Forge Studio", |_, _| println!("Forge Studio: a standalone Forge app."));
+        registry.provider(orba::models::ProviderSpec::openai_compatible("openrouter", "OpenRouter", "https://openrouter.ai/api/v1"));
+        registry.command("studio.about", "About Orba Studio", |_, _| println!("Orba Studio: a standalone Orba app."));
     }
 }
 
 fn main() -> anyhow::Result<()> {
     // One folder for everything this app keeps: settings, chats and notes.
     let notes = SyncStore::new(Database::open(app_data_dir(APP)?.join("notes.db"))?)?;
-    Forge::new("Forge Studio").local_data(APP)?.plugin(MoreProviders).run(move |window, cx| {
-        AppShell::new("Forge Studio", window, cx)
+    Orba::new("Orba Studio").local_data(APP)?.plugin(MoreProviders).run(move |window, cx| {
+        AppShell::new("Orba Studio", window, cx)
             .page("chat", "Chat", |window, cx| cx.new(|cx| ChatShell::new(window, cx)).into())
             .page_in("Library", "notes", "Notes", move |window, cx| {
                 let notes = notes.clone();

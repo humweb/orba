@@ -7,13 +7,13 @@
 //!   registered in `Tools::register`.
 //! - Add a model provider: `registry.provider(...)` in a plugin.
 
-use forge::ai::tool;
-use forge::chat::ChatShell;
-use forge::icons::Lucide;
-use forge::kit::*;
-use forge::shell::AppShell;
-use forge::ui::{ActiveTheme as _, StyledExt as _};
-use forge::{Forge, Plugin, Registry};
+use orba::ai::tool;
+use orba::chat::ChatShell;
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::shell::AppShell;
+use orba::ui::{ActiveTheme as _, StyledExt as _};
+use orba::{Orba, Plugin, Registry};
 
 const APP_NAME: &str = "Template App";
 /// Names the folder the app keeps its data in, and its keychain entries.
@@ -28,7 +28,7 @@ fn current_time() -> anyhow::Result<String> {
     Ok(format!("{} seconds since the Unix epoch (UTC)", now.as_secs()))
 }
 
-/// What this app adds to Forge: its tools, commands and providers.
+/// What this app adds to Orba: its tools, commands and providers.
 struct Tools;
 
 impl Plugin for Tools {
@@ -57,7 +57,7 @@ impl Render for Home {
 }
 
 fn main() -> anyhow::Result<()> {
-    Forge::new(APP_NAME).local_data(APP_ID)?.plugin(Tools).run(|window, cx| {
+    Orba::new(APP_NAME).local_data(APP_ID)?.plugin(Tools).run(|window, cx| {
         AppShell::new(APP_NAME, window, cx)
             .page("home", "Home", |_, cx| cx.new(|_| Home).into())
             .icon(Lucide::House)

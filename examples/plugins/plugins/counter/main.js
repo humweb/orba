@@ -2,7 +2,7 @@
 import { View, div } from "gpui-kit";
 import { v_flex } from "gpui-base";
 import { Button } from "gpui-component";
-import { app_name, log } from "forge";
+import { app_name, log } from "orba";
 
 export default class Counter extends View {
   init() {
