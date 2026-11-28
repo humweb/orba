@@ -1,5 +1,10 @@
 # Orba
 
+[![CI](https://github.com/humweb/orba/actions/workflows/ci.yml/badge.svg)](https://github.com/humweb/orba/actions/workflows/ci.yml)
+[![Guides](https://img.shields.io/badge/guides-humweb.github.io%2Forba-2b46d9)](https://humweb.github.io/orba/)
+[![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-f0a92b)](rust-toolchain.toml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-161a33)](LICENSE)
+
 **Orba: Rust Blocks for Apps.** A framework for building desktop apps in Rust, with AI built in.
 
 An Orba app is a native program that runs on the user's own machine. It has a real UI, keeps its data locally, talks to model providers directly with the user's own key, and needs no server. A server is there if you want one.
