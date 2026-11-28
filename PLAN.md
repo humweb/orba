@@ -33,7 +33,7 @@ Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone 
 
 In order.
 
-1. **Windows and Linux.** Nothing has been built or run off macOS. Needs machines or CI for both.
+1. **Windows and Linux.** Orba compiles on both in CI, and its tests are tried there, but no app has been run on either and nothing on screen has been seen. Needs a machine of each kind.
 2. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
 3. **Packaging for Windows and Linux**, and notarization on macOS. `orba package` already makes a signed `.app` and `.dmg` on macOS.
 4. **Publishing.** The crates are ready to publish and `scripts/release.sh` does a dry run of all thirteen, but nothing has been published to crates.io. Until it is, `orba new` points a new project at a local checkout or a git URL.
@@ -75,7 +75,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 - Nothing has been published. `scripts/release.sh` has only been run as far as its dry run.
 - The crates are released together at one version. The script publishes them one at a time and can be run again after a failure, but that path has not been exercised.
-- GitHub Actions run the tests on macOS on every push, try to compile on Windows and Linux without failing the run if they cannot, and publish the guides as a website. Whether Orba compiles on Windows and Linux is whatever those jobs last showed; it has still never been run there.
+- GitHub Actions run the tests on macOS on every push, check that everything compiles on Windows and Linux, and publish the guides as a website. The tests are also tried on Windows and Linux but are allowed to fail there; what they show has not yet been acted on.
 - A release from a version tag is written (`.github/workflows/release.yml`) but has never run. It needs each crate published once by hand first, and this repository named as a trusted publisher in each crate's settings on crates.io.
 - The website is the guides only. API documentation is not on it; that will be on docs.rs once the crates are published.
 - `orba-cli` carries its own copies of the templates, guides and skills (`crates/orba-cli/bundle`), since a published crate holds only its own folder. A test fails when they fall behind; `ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle` updates them.

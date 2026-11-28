@@ -4,7 +4,7 @@
 
 An Orba app is a native program that runs on the user's own machine. It has a real UI, keeps its data locally, talks to model providers directly with the user's own key, and needs no server. A server is there if you want one.
 
-> **Status: early.** Orba is not yet on crates.io. It is built and tested on macOS; Windows and Linux have not been built or run. [`PLAN.md`](PLAN.md) lists what is built and the known limits of every part, plainly.
+> **Status: early.** Orba is not yet on crates.io. It is built and tested on macOS. It compiles on Windows and Linux, but has not been run on either. [`PLAN.md`](PLAN.md) lists what is built and the known limits of every part, plainly.
 
 ## What you get
 
