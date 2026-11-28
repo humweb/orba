@@ -41,12 +41,13 @@ pub struct Orba {
     default_themes: Vec<String>,
     icons: icons::IconSet,
     menus: Option<Vec<gpui_kit::Menu>>,
+    version: Option<SharedString>,
     keep_running: bool,
 }
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -84,8 +85,15 @@ impl Orba {
         self
     }
 
+    /// The app's version, shown in its About window. Pass
+    /// `env!("CARGO_PKG_VERSION")` to use the one in `Cargo.toml`.
+    pub fn version(mut self, version: impl Into<SharedString>) -> Self {
+        self.version = Some(version.into());
+        self
+    }
+
     /// Replaces the menu bar. Start from [`app::default_menus`] and add
-    /// the app's own menus to keep Quit, Edit and Window.
+    /// the app's own menus, to keep the standard ones every app has.
     pub fn menus(mut self, menus: Vec<gpui_kit::Menu>) -> Self {
         self.menus = Some(menus);
         self
@@ -133,7 +141,7 @@ impl Orba {
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, keep_running } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
@@ -170,6 +178,7 @@ impl Orba {
                 .detach();
                 app::init(cx);
                 grid::init(cx);
+                cx.set_global(app::AppInfo { name: title.clone(), version: version.clone() });
                 cx.set_menus(menus.unwrap_or_else(|| app::default_menus(title.clone())));
                 // Closing the last window ends the app, unless it was asked to stay.
                 cx.on_window_closed(move |cx, _| {

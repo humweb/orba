@@ -299,20 +299,54 @@ fn the_palette_opens_from_its_shortcut_and_an_app_can_have_more_windows(cx: &mut
 }
 
 #[test]
-fn the_default_menus_cover_the_app_editing_and_windows() {
+fn the_default_menus_are_the_ones_each_platform_expects() {
     let menus = orba::app::default_menus("Trip Planner");
     let names: Vec<&str> = menus.iter().map(|menu| menu.name.as_ref()).collect();
-    assert_eq!(names, ["Trip Planner", "Edit", "Window"]);
     let item_names = |menu: &gpui_kit::Menu| -> Vec<String> {
         menu.items
             .iter()
-            .filter_map(|item| match item {
-                gpui_kit::MenuItem::Action { name, .. } => Some(name.to_string()),
-                _ => None,
+            .map(|item| match item {
+                gpui_kit::MenuItem::Action { name, .. } => name.to_string(),
+                gpui_kit::MenuItem::SystemMenu(menu) => format!("[{}]", menu.name),
+                gpui_kit::MenuItem::Separator => "-".to_owned(),
+                _ => "?".to_owned(),
             })
             .collect()
     };
-    assert_eq!(item_names(&menus[0]), ["Command Palette\u{2026}", "Quit Trip Planner"]);
-    assert_eq!(item_names(&menus[1]), ["Undo", "Redo", "Cut", "Copy", "Paste", "Select All"]);
-    assert_eq!(item_names(&menus[2]), ["Minimize", "Close Window"]);
+    if cfg!(target_os = "macos") {
+        // The first menu is named after the app, as on every Mac app.
+        assert_eq!(names, ["Trip Planner", "File", "Edit", "View", "Window", "Help"]);
+        assert_eq!(
+            item_names(&menus[0]),
+            ["About Trip Planner", "-", "Settings\u{2026}", "-", "[Services]", "-", "Hide Trip Planner", "Hide Others", "Show All", "-", "Quit Trip Planner"]
+        );
+        assert_eq!(item_names(&menus[1]), ["Close Window"]);
+        assert_eq!(item_names(&menus[5]), ["Search Commands\u{2026}"]);
+    } else {
+        // No app menu: Settings and Exit live in File, About in Help.
+        assert_eq!(names, ["File", "Edit", "View", "Window", "Help"]);
+        assert_eq!(item_names(&menus[0]), ["Close Window", "-", "Settings\u{2026}", "-", "Exit"]);
+        assert_eq!(item_names(&menus[4]), ["Search Commands\u{2026}", "-", "About Trip Planner"]);
+    }
+    let edit = menus.iter().find(|menu| menu.name.as_ref() == "Edit").unwrap();
+    assert_eq!(item_names(edit), ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "Select All"]);
+    let view = menus.iter().find(|menu| menu.name.as_ref() == "View").unwrap();
+    assert_eq!(item_names(view)[..2], ["Command Palette\u{2026}".to_owned(), "Toggle Sidebar".to_owned()]);
+    let window = menus.iter().find(|menu| menu.name.as_ref() == "Window").unwrap();
+    assert_eq!(item_names(window), ["Minimize", "Zoom", "-", "Close Window"]);
+}
+
+#[gpui_kit::test]
+fn the_settings_and_sidebar_menu_items_work_from_their_shortcuts(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    cx.update(orba::app::init);
+    fixture.click(cx, "inbox");
+    fixture.in_window(cx, |window, cx| window.press(&orba::app::shortcut(","), cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.active(cx), "settings");
+
+    assert!(fixture.shown(cx, "orba-shell-palette"), "the sidebar starts open");
+    fixture.in_window(cx, |window, cx| window.press(&orba::app::shortcut("\\"), cx));
+    cx.run_until_parked();
+    assert!(!fixture.shown(cx, "orba-shell-palette"), "and collapses from its shortcut");
 }

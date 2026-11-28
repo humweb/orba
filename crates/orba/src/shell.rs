@@ -32,7 +32,7 @@ use gpui_kit::*;
 
 use crate::Registry;
 use crate::icons::{Icon, Lucide};
-use crate::app::{CommandPalette, Route};
+use crate::app::{CommandPalette, Route, ToggleSidebar};
 use crate::models::ActiveModel;
 use crate::settings::SettingsPage;
 
@@ -487,6 +487,10 @@ impl Render for AppShell {
             .text_color(cx.theme().foreground)
             // From the menu bar or its shortcut, Cmd-K or Ctrl-K.
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.collapsed = !this.collapsed;
+                cx.notify();
+            }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 let keystroke = &event.keystroke;
                 if keystroke.key == "escape" && this.palette.is_some() {
