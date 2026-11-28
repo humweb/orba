@@ -19,7 +19,7 @@ icon = "assets/icon.png"          # a square PNG, 1024 pixels a side
 What to know:
 
 - Packaging is macOS only so far. On Windows and Linux, ship the binary from `cargo build --profile dist`.
-- Without `--sign`, the app is signed for this machine only: other Macs refuse it until their owner allows it, and each build asks again for access to keychain entries the last one saved. Sign with a Developer ID to hand it out.
+- Without `--sign`, the app is signed for this machine only: other Macs refuse it until their owner allows it, and each build asks once again for access to the secrets the last one saved ("Always Allow" answers it until the next build). Sign with a Developer ID to hand it out.
 - Notarization is not automated.
 - The app is built for the kind of Mac it is packaged on.
 - A shipping build of a typical app is about 25 MB.

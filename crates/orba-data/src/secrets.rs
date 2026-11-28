@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Mutex;
 
 use anyhow::Context as _;
@@ -20,23 +20,62 @@ pub trait SecretStore: Send + Sync + 'static {
 /// Manager on Windows, the Secret Service (GNOME Keyring, KWallet) on
 /// Linux. Secrets are encrypted by the system and tied to the user's login,
 /// and never touch the app's own files.
+///
+/// On macOS all of an app's secrets are kept in one keychain item, read
+/// once and then held in memory, because macOS asks the user for permission
+/// per item: one item means one question when the app starts, not one per
+/// API key and password. Elsewhere each secret is an entry of its own
+/// (Windows limits an entry to 2.5 KB).
 pub struct Keychain {
-    service: String,
+    #[cfg(target_os = "macos")]
+    store: Bundled<Entries>,
+    #[cfg(not(target_os = "macos"))]
+    store: Entries,
 }
 
 impl Keychain {
     /// `service` is the name the secrets are filed under, shown to the user
     /// by the system's own tools. Use the app's name or bundle identifier.
     pub fn new(service: impl Into<String>) -> Self {
-        Self { service: service.into() }
+        let entries = Entries { service: service.into() };
+        #[cfg(target_os = "macos")]
+        let store = Bundled::new(entries, BUNDLE_NAME);
+        #[cfg(not(target_os = "macos"))]
+        let store = entries;
+        Self { store }
+    }
+}
+
+impl SecretStore for Keychain {
+    fn get(&self, name: &str) -> anyhow::Result<Option<String>> {
+        self.store.get(name)
     }
 
+    fn set(&self, name: &str, secret: &str) -> anyhow::Result<()> {
+        self.store.set(name, secret)
+    }
+
+    fn delete(&self, name: &str) -> anyhow::Result<()> {
+        self.store.delete(name)
+    }
+}
+
+/// The name of the one item that holds all an app's secrets on macOS.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const BUNDLE_NAME: &str = "orba.secrets";
+
+/// One credential-store entry per secret.
+struct Entries {
+    service: String,
+}
+
+impl Entries {
     fn entry(&self, name: &str) -> anyhow::Result<keyring::Entry> {
         keyring::Entry::new(&self.service, name).context("the system's credential store is not available")
     }
 }
 
-impl SecretStore for Keychain {
+impl SecretStore for Entries {
     fn get(&self, name: &str) -> anyhow::Result<Option<String>> {
         match self.entry(name)?.get_password() {
             Ok(secret) => Ok(Some(secret)),
@@ -56,6 +95,113 @@ impl SecretStore for Keychain {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(error).with_context(|| format!("could not remove `{name}` from the system's credential store")),
         }
+    }
+}
+
+/// Keeps every secret in one entry of `inner`, as JSON, read the first time
+/// one is asked for and held in memory after. A secret still kept in an
+/// entry of its own, as before, is moved into the bundle when first read.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+struct Bundled<S> {
+    inner: S,
+    name: &'static str,
+    state: Mutex<BundleState>,
+}
+
+#[derive(Default)]
+struct BundleState {
+    /// `None` until the bundle has been read.
+    secrets: Option<BTreeMap<String, String>>,
+    /// Names already looked for in entries of their own, found or not.
+    looked_for: HashSet<String>,
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+impl<S: SecretStore> Bundled<S> {
+    fn new(inner: S, name: &'static str) -> Self {
+        Self { inner, name, state: Mutex::new(BundleState::default()) }
+    }
+
+    /// Runs `f` on the secrets, reading them first if they have not been.
+    /// The lock is held throughout, so two threads asking at once cause one
+    /// read, and the user one question.
+    fn with<T>(&self, f: impl FnOnce(&mut BundleState, &S) -> anyhow::Result<T>) -> anyhow::Result<T> {
+        let mut state = self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if state.secrets.is_none() {
+            let secrets = match self.inner.get(self.name)? {
+                // A bundle that cannot be read is an error rather than
+                // replaced, so a fault never loses every saved secret.
+                Some(json) => serde_json::from_str(&json).context("the app's saved secrets could not be read")?,
+                None => BTreeMap::new(),
+            };
+            state.secrets = Some(secrets);
+        }
+        f(&mut state, &self.inner)
+    }
+
+    fn save(&self, secrets: &BTreeMap<String, String>) -> anyhow::Result<()> {
+        if secrets.is_empty() {
+            self.inner.delete(self.name)
+        } else {
+            self.inner.set(self.name, &serde_json::to_string(secrets)?)
+        }
+    }
+}
+
+impl<S: SecretStore> SecretStore for Bundled<S> {
+    fn get(&self, name: &str) -> anyhow::Result<Option<String>> {
+        self.with(|state, inner| {
+            let secrets = state.secrets.as_mut().expect("read above");
+            if let Some(secret) = secrets.get(name) {
+                return Ok(Some(secret.clone()));
+            }
+            if name == self.name || !state.looked_for.insert(name.to_owned()) {
+                return Ok(None);
+            }
+            // Kept the old way: move it into the bundle. If that cannot be
+            // saved, the secret is still returned and left where it was.
+            let Some(secret) = inner.get(name)? else { return Ok(None) };
+            secrets.insert(name.to_owned(), secret.clone());
+            if self.save(secrets).is_ok() {
+                let _ = inner.delete(name);
+            } else {
+                secrets.remove(name);
+            }
+            Ok(Some(secret))
+        })
+    }
+
+    fn set(&self, name: &str, secret: &str) -> anyhow::Result<()> {
+        self.with(|state, inner| {
+            let secrets = state.secrets.as_mut().expect("read above");
+            let before = secrets.insert(name.to_owned(), secret.to_owned());
+            if let Err(error) = self.save(secrets) {
+                match before {
+                    Some(before) => secrets.insert(name.to_owned(), before),
+                    None => secrets.remove(name),
+                };
+                return Err(error);
+            }
+            // An entry of its own left from before would otherwise come back after a delete.
+            if state.looked_for.insert(name.to_owned()) {
+                let _ = inner.delete(name);
+            }
+            Ok(())
+        })
+    }
+
+    fn delete(&self, name: &str) -> anyhow::Result<()> {
+        self.with(|state, inner| {
+            let secrets = state.secrets.as_mut().expect("read above");
+            if let Some(before) = secrets.remove(name)
+                && let Err(error) = self.save(secrets)
+            {
+                secrets.insert(name.to_owned(), before);
+                return Err(error);
+            }
+            state.looked_for.insert(name.to_owned());
+            inner.delete(name)
+        })
     }
 }
 
@@ -101,6 +247,94 @@ mod tests {
     #[test]
     fn secrets_in_memory_can_be_stored_replaced_and_removed() {
         check(&MemorySecrets::default(), "api-key");
+    }
+
+    /// A store that counts how often it is read, as macOS asks the user once per read.
+    #[derive(Default)]
+    struct Counted {
+        secrets: MemorySecrets,
+        reads: std::sync::atomic::AtomicUsize,
+    }
+
+    /// Shared, so the test can look inside while the bundle owns it.
+    #[derive(Clone, Default)]
+    struct Shared(std::sync::Arc<Counted>);
+
+    impl std::ops::Deref for Shared {
+        type Target = Counted;
+        fn deref(&self) -> &Counted {
+            &self.0
+        }
+    }
+
+    impl SecretStore for Shared {
+        fn get(&self, name: &str) -> anyhow::Result<Option<String>> {
+            self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.secrets.get(name)
+        }
+        fn set(&self, name: &str, secret: &str) -> anyhow::Result<()> {
+            self.secrets.set(name, secret)
+        }
+        fn delete(&self, name: &str) -> anyhow::Result<()> {
+            self.secrets.delete(name)
+        }
+    }
+
+    fn reads(counted: &Counted) -> usize {
+        counted.reads.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    #[test]
+    fn bundled_secrets_behave_like_any_store() {
+        let counted = Shared::default();
+        check(&Bundled::new(counted.clone(), "bundle"), "api-key");
+        assert_eq!(counted.secrets.get("bundle").unwrap(), None, "an empty bundle is removed");
+    }
+
+    #[test]
+    fn bundled_secrets_are_read_from_the_system_once() {
+        let counted = Shared::default();
+        counted.secrets.set("bundle", r#"{"anthropic":"sk-a","connection-1":"postgres://x"}"#).unwrap();
+        let store = Bundled::new(counted.clone(), "bundle");
+        assert_eq!(store.get("anthropic").unwrap().as_deref(), Some("sk-a"));
+        assert_eq!(store.get("connection-1").unwrap().as_deref(), Some("postgres://x"));
+        assert_eq!(store.get("anthropic").unwrap().as_deref(), Some("sk-a"));
+        assert_eq!(reads(&counted), 1);
+        // A secret never saved is looked for the old way once, then not again.
+        assert_eq!(store.get("openai").unwrap(), None);
+        assert_eq!(store.get("openai").unwrap(), None);
+        assert_eq!(reads(&counted), 2);
+        // Saved and removed without reading again, and kept for the next launch.
+        store.set("openai", "sk-o").unwrap();
+        store.delete("anthropic").unwrap();
+        assert_eq!(reads(&counted), 2);
+        let next = Bundled::new(counted.clone(), "bundle");
+        assert_eq!(next.get("openai").unwrap().as_deref(), Some("sk-o"));
+        assert_eq!(next.get("anthropic").unwrap(), None);
+    }
+
+    #[test]
+    fn secrets_kept_one_per_entry_move_into_the_bundle() {
+        let counted = Shared::default();
+        counted.secrets.set("connection-1", "postgres://old").unwrap();
+        let store = Bundled::new(counted.clone(), "bundle");
+        assert_eq!(store.get("connection-1").unwrap().as_deref(), Some("postgres://old"));
+        assert_eq!(counted.secrets.get("connection-1").unwrap(), None, "the old entry is removed");
+        assert!(counted.secrets.get("bundle").unwrap().unwrap().contains("postgres://old"));
+        // Deleting one that was never read removes the old entry too.
+        counted.secrets.set("connection-2", "postgres://two").unwrap();
+        store.delete("connection-2").unwrap();
+        assert_eq!(counted.secrets.get("connection-2").unwrap(), None);
+    }
+
+    #[test]
+    fn a_damaged_bundle_is_an_error_and_left_alone() {
+        let counted = Shared::default();
+        counted.secrets.set("bundle", "{ not json").unwrap();
+        let store = Bundled::new(counted.clone(), "bundle");
+        assert!(store.get("anthropic").is_err());
+        assert!(store.set("anthropic", "sk").is_err());
+        assert_eq!(counted.secrets.get("bundle").unwrap().as_deref(), Some("{ not json"));
     }
 
     /// Touches the real credential store of whoever runs it, so it only

@@ -97,7 +97,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - macOS only. There is no installer for Windows or Linux.
 - The app is built for the Mac it is packaged on (Apple silicon here), not as a universal binary that also runs on Intel Macs.
 - Signing with a Developer ID certificate is supported but has not been exercised, and notarization is not automated. An app signed without an identity is refused by other Macs until their owner allows it.
-- An app signed without an identity gets a new signature on every build, so macOS asks again for permission to read keychain entries the previous build saved.
+- An app signed without an identity gets a new signature on every build, so macOS asks again, once, for permission to read the secrets the previous build saved. All of an app's secrets are one keychain item on macOS for that reason; answering "Always Allow" stops the question until the next build.
+- An app whose secrets were saved before they were kept as one item is asked about each old item one more time, as it is moved in.
 - The disk image is plain: no background picture or arranged icons.
 
 ### Databases
