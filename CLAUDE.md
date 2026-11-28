@@ -28,7 +28,7 @@ Guides are in `docs/` (start with `docs/README.md`); skills are in `.claude/skil
 | `templates/` | The apps `orba new` starts from; real crates, built with the workspace |
 | `examples/` | `hello`, `chat`, `gallery`, `studio`, `dbclient`, `ops`, `plugins`, `server`, `stream_bench` |
 | `docs/`, `.claude/skills/` | Guides and skills, copied into every new app |
-| `site/`, `scripts/site.sh` | The guides as a website (mdBook), published to GitHub Pages |
+| `site/`, `scripts/site.sh` | The website (mdBook), published to GitHub Pages: a front page (`site/home.md`), the guides, and its look (`site/theme/orba.css`) |
 | `scripts/release.sh` | Checks and publishes every crate together |
 | `.github/workflows/` | `ci.yml` (tests), `pages.yml` (the website), `release.yml` (publish from a tag) |
 

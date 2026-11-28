@@ -1,6 +1,7 @@
 # Summary
 
-[Orba](README.md)
+[Orba](home.md)
+[The guides](guides.md)
 
 # Building an app
 

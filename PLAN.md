@@ -78,7 +78,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - GitHub Actions run the tests on macOS and Linux on every push, check that everything compiles on Windows, and publish the guides as a website. The tests also run on Windows, where one fails (see Models and agents) and is allowed to.
 - The tests that drive a window do so without showing one, so passing on Linux and Windows says the logic is right there, not that anything draws correctly.
 - A release from a version tag is written (`.github/workflows/release.yml`) but has never run. It needs each crate published once by hand first, and this repository named as a trusted publisher in each crate's settings on crates.io.
-- The website is the guides only. API documentation is not on it; that will be on docs.rs once the crates are published.
+- The website is a front page and the guides. API documentation is not on it; that will be on docs.rs once the crates are published.
 - `orba-cli` carries its own copies of the templates, guides and skills (`crates/orba-cli/bundle`), since a published crate holds only its own folder. A test fails when they fall behind; `ORBA_UPDATE_BUNDLE=1 cargo test -p orba-cli bundle` updates them.
 
 ### Guides and skills

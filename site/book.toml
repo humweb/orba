@@ -6,6 +6,9 @@ language = "en"
 src = "src"
 
 [output.html]
+# The look is in site/theme/orba.css. It restyles two of mdBook's themes.
+additional-css = ["theme/orba.css"]
+default-theme = "light"
+preferred-dark-theme = "navy"
 git-repository-url = "https://github.com/humweb/orba"
-edit-url-template = "https://github.com/humweb/orba/edit/main/docs/{path}"
 site-url = "/orba/"

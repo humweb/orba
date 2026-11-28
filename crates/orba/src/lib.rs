@@ -212,6 +212,8 @@ mod guides {
     }
     // The repository's front page shows an app too.
     guide!(Readme, "../README.md");
+    // So does the front page of the website.
+    guide!(SiteHome, "../site/home.md");
     guide!(GettingStarted, "getting-started.md");
     guide!(Views, "views.md");
     guide!(AppShellGuide, "app-shell.md");

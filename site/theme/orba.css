@@ -1,0 +1,429 @@
+/* The look of the Orba site. Loaded after mdBook's own styles, so what is
+   here wins. Two palettes: mdBook's "light" theme and its "navy" theme
+   are restyled; the other themes in its picker are left as they come. */
+
+@font-face {
+    font-family: "Unbounded";
+    src: url("../assets/unbounded.woff2") format("woff2");
+    font-weight: 200 900;
+    font-display: swap;
+}
+
+@font-face {
+    font-family: "Hanken Grotesk";
+    src: url("../assets/hanken-grotesk.woff2") format("woff2");
+    font-weight: 100 900;
+    font-display: swap;
+}
+
+:root {
+    --content-max-width: 800px;
+    --display-font: "Unbounded", "Hanken Grotesk", system-ui, sans-serif;
+    --body-font: "Hanken Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+/* ---- Palettes ---------------------------------------------------- */
+
+.light, html:not(.js) {
+    --paper: #f3f5fa;
+    --surface: #ffffff;
+    --ink: #161a33;
+    --muted: #5b6282;
+    --line: #d9deec;
+    --cobalt: #2b46d9;
+    --marigold: #f0a92b;
+    /* The four tiles of the mark. */
+    --tile-o: #2b46d9;
+    --tile-r: #161a33;
+    --tile-r-fg: #f3f5fa;
+    --tile-b: #f0a92b;
+    --tile-a: #ffffff;
+
+    --bg: var(--paper);
+    --fg: var(--ink);
+    --sidebar-bg: #e9edf6;
+    --sidebar-fg: #2b3050;
+    --sidebar-non-existant: #9aa1bd;
+    --sidebar-active: var(--cobalt);
+    --sidebar-spacer: var(--line);
+    --scrollbar: #aab1cc;
+    --icons: #7a82a3;
+    --icons-hover: var(--ink);
+    --links: var(--cobalt);
+    --inline-code-color: #1d2a8c;
+    --theme-popup-bg: var(--surface);
+    --theme-popup-border: var(--line);
+    --theme-hover: #e9edf6;
+    --quote-bg: #fdf4df;
+    --quote-border: var(--marigold);
+    --table-border-color: var(--line);
+    --table-header-bg: #e9edf6;
+    --table-alternate-bg: #f8f9fc;
+    --searchbar-border-color: var(--line);
+    --searchbar-bg: var(--surface);
+    --searchbar-fg: var(--ink);
+    --searchbar-shadow-color: #b9c3f5;
+    --searchresults-header-fg: var(--muted);
+    --searchresults-border-color: var(--line);
+    --searchresults-li-bg: #e9edf6;
+    --search-mark-bg: #fbd88f;
+    --sidebar-header-border-color: var(--cobalt);
+    --code-bg: #ffffff;
+    --inline-code-bg: #e4e8f6;
+}
+
+.navy {
+    --paper: #0f1229;
+    --surface: #181c3a;
+    --ink: #e3e6f6;
+    --muted: #9aa1c4;
+    --line: #2a2f55;
+    --cobalt: #8fa2ff;
+    --marigold: #f0a92b;
+    --tile-o: #3d58ec;
+    --tile-r: #e3e6f6;
+    --tile-r-fg: #0f1229;
+    --tile-b: #f0a92b;
+    --tile-a: #232850;
+
+    --bg: var(--paper);
+    --fg: var(--ink);
+    --sidebar-bg: #0b0e22;
+    --sidebar-fg: #b9bfdc;
+    --sidebar-non-existant: #565c82;
+    --sidebar-active: var(--cobalt);
+    --sidebar-spacer: var(--line);
+    --scrollbar: #4a5080;
+    --icons: #6d74a0;
+    --icons-hover: var(--ink);
+    --links: var(--cobalt);
+    --inline-code-color: #c6cfff;
+    --theme-popup-bg: var(--surface);
+    --theme-popup-border: var(--line);
+    --theme-hover: #232850;
+    --quote-bg: #241f1a;
+    --quote-border: var(--marigold);
+    --table-border-color: var(--line);
+    --table-header-bg: #1d2145;
+    --table-alternate-bg: #131631;
+    --searchbar-border-color: var(--line);
+    --searchbar-bg: var(--surface);
+    --searchbar-fg: var(--ink);
+    --searchbar-shadow-color: #3d58ec;
+    --searchresults-header-fg: var(--muted);
+    --searchresults-border-color: var(--line);
+    --searchresults-li-bg: #1d2145;
+    --search-mark-bg: #6b4d12;
+    --sidebar-header-border-color: var(--cobalt);
+    --code-bg: #0b0e22;
+    --inline-code-bg: #1d2145;
+}
+
+/* ---- Type -------------------------------------------------------- */
+
+html {
+    font-family: var(--body-font);
+}
+
+body {
+    font-size: 1.7rem;
+    line-height: 1.6;
+}
+
+.content h1,
+.content h2 {
+    font-family: var(--display-font);
+    letter-spacing: -0.01em;
+    line-height: 1.2;
+}
+
+.content h1 {
+    font-size: 1.7em;
+    font-weight: 600;
+    margin-block: 0.9em 0.9em;
+}
+
+.content h2 {
+    font-size: 1.05em;
+    font-weight: 500;
+    margin-block-start: 2.6em;
+    padding-block-start: 1.3em;
+    border-block-start: 1px solid var(--line);
+}
+
+.content h3 {
+    font-size: 1.1em;
+    font-weight: 700;
+    margin-block-start: 2em;
+}
+
+.content h1 a, .content h2 a, .content h3 a { color: var(--fg); }
+
+.menu-title {
+    font-family: var(--display-font);
+    font-size: 1.5rem;
+    font-weight: 500;
+}
+
+.content a { text-underline-offset: 0.18em; }
+.content a:hover { text-decoration-thickness: 2px; }
+
+:focus-visible {
+    outline: 2px solid var(--cobalt);
+    outline-offset: 2px;
+    border-radius: 3px;
+}
+
+/* ---- Code -------------------------------------------------------- */
+
+.content pre {
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--code-bg);
+}
+
+.light .hljs, .navy .hljs { background: var(--code-bg); }
+
+.content pre > code {
+    border-radius: 9px;
+    padding: 1.1em 1.3em;
+    line-height: 1.55;
+}
+
+/* Code inside a sentence, not a block. */
+.content :not(pre) > code.hljs {
+    background: var(--inline-code-bg);
+    color: var(--inline-code-color);
+    border-radius: 5px;
+    padding: 0.12em 0.4em;
+}
+
+/* ---- Tables and quotes ------------------------------------------- */
+
+.content table {
+    border-collapse: separate;
+    border-spacing: 0;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    margin-block: 1.6em;
+    font-size: 0.94em;
+}
+
+.content table td, .content table th {
+    border: 0;
+    border-block-start: 1px solid var(--line);
+    padding: 0.6em 0.95em;
+    vertical-align: top;
+}
+
+.content table thead th {
+    border-block-start: 0;
+    text-align: start;
+    font-weight: 600;
+    color: var(--muted);
+    font-size: 0.86em;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+/* A table whose heading row is empty (used for two-column lists). */
+.content table thead:has(th:empty:first-child):has(th:empty:last-child) { display: none; }
+.content table thead:has(th:empty:first-child):has(th:empty:last-child) + tbody tr:first-child td { border-block-start: 0; }
+
+.content blockquote {
+    border: 0;
+    border-inline-start: 4px solid var(--quote-border);
+    border-radius: 0 8px 8px 0;
+    padding: 0.2em 1.2em;
+}
+
+/* ---- Sidebar ----------------------------------------------------- */
+
+.sidebar { font-size: 0.9em; }
+
+.sidebar .sidebar-scrollbox { padding: 20px 14px 20px 26px; }
+
+.chapter li.part-title {
+    font-family: var(--display-font);
+    font-size: 0.72em;
+    font-weight: 500;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+    margin-block: 2.2em 0.6em;
+}
+
+.chapter li a { border-radius: 6px; }
+
+/* The page you are on is marked with a block. */
+.chapter li a.active {
+    font-weight: 650;
+    position: relative;
+}
+
+.chapter li a.active::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -15px;
+    inset-block-start: 50%;
+    width: 7px;
+    height: 7px;
+    margin-block-start: -3.5px;
+    border-radius: 2px;
+    background: var(--marigold);
+}
+
+#mdbook-menu-bar, .menu-bar {
+    border-block-end: 1px solid var(--line);
+}
+
+/* ---- The front page ---------------------------------------------- */
+
+.content main:has(.orba-home) { max-width: 1000px; }
+
+.orba-home { padding-block-end: 3em; }
+
+.orba-hero {
+    display: grid;
+    grid-template-columns: minmax(200px, 300px) 1fr;
+    gap: clamp(2.5rem, 5vw, 6rem);
+    align-items: center;
+    padding-block: clamp(2rem, 5vw, 5.5rem) clamp(3rem, 5vw, 5rem);
+}
+
+/* The mark: four tiles, O R B A. The O stands for Orba, so the O tile
+   holds the whole mark again. */
+.orba-mark {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6%;
+    width: 100%;
+    aspect-ratio: 1;
+    font-family: var(--display-font);
+    font-weight: 700;
+}
+
+.orba-tile {
+    container-type: size;
+    display: grid;
+    place-items: center;
+    border-radius: 16%;
+    aspect-ratio: 1;
+    animation: orba-place 0.55s cubic-bezier(0.2, 0.9, 0.3, 1.15) backwards;
+}
+
+.orba-tile > span { font-size: 54cqw; line-height: 1; }
+
+.orba-tile.o { background: var(--tile-o); color: #fff; }
+.orba-tile.o:has(.orba-mark) { padding: 13%; }
+.orba-tile.r { background: var(--tile-r); color: var(--tile-r-fg); animation-delay: 0.07s; }
+.orba-tile.b { background: var(--tile-b); color: #161a33; animation-delay: 0.14s; }
+.orba-tile.a { background: var(--tile-a); color: var(--tile-o); box-shadow: inset 0 0 0 1px var(--line); animation-delay: 0.21s; }
+
+/* The copy inside arrives after the tile that holds it. */
+.orba-mark .orba-mark .orba-tile { animation-delay: 0.38s; }
+
+@keyframes orba-place {
+    from { opacity: 0; transform: scale(0.6); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .orba-tile { animation: none; }
+}
+
+.orba-expansion {
+    font-family: var(--display-font);
+    font-size: 1.35rem;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+    margin: 0 0 1.4em;
+}
+
+.orba-expansion b { color: var(--cobalt); font-weight: 700; }
+
+.content .orba-hero h1 {
+    font-size: clamp(2.9rem, 3.6vw, 4.4rem);
+    font-weight: 600;
+    line-height: 1.12;
+    letter-spacing: -0.02em;
+    margin: 0 0 0.6em;
+}
+
+.orba-lead {
+    font-size: 1.95rem;
+    line-height: 1.5;
+    color: var(--muted);
+    max-width: 34em;
+    margin: 0 0 1.6em;
+}
+
+.orba-actions { display: flex; flex-wrap: wrap; gap: 1.2rem; }
+
+.content .orba-button {
+    display: inline-block;
+    padding: 0.62em 1.25em;
+    border-radius: 9px;
+    font-weight: 650;
+    text-decoration: none;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.content .orba-button:hover { transform: translateY(-1px); border-color: var(--cobalt); text-decoration: none; }
+
+.content .orba-button.primary {
+    background: var(--tile-o);
+    border-color: var(--tile-o);
+    color: #fff;
+}
+
+.content .orba-home h2 { margin-block-start: 3em; }
+
+/* What is in the box: one block per part, each linking to its guide. */
+.orba-blocks {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 1.2rem;
+    margin-block: 1.8em 0;
+}
+
+.content a.orba-block {
+    display: block;
+    padding: 1.15em 1.25em 1.25em;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--fg);
+    text-decoration: none;
+    transition: transform 0.12s ease, border-color 0.12s ease;
+}
+
+.content a.orba-block:hover { transform: translateY(-2px); border-color: var(--cobalt); text-decoration: none; }
+
+.orba-block strong {
+    display: block;
+    font-family: var(--display-font);
+    font-size: 0.82em;
+    font-weight: 500;
+    margin-block-end: 0.55em;
+}
+
+.orba-block span {
+    display: block;
+    font-size: 0.9em;
+    line-height: 1.45;
+    color: var(--muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .content .orba-button, .content a.orba-block { transition: none; }
+}
+
+@media (max-width: 720px) {
+    .orba-hero { grid-template-columns: 1fr; }
+    .orba-mark { max-width: 190px; }
+}

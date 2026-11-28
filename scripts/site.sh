@@ -17,12 +17,21 @@ rm -rf "$book" target/site
 mkdir -p "$book/src"
 cp site/book.toml "$book/book.toml"
 cp docs/*.md "$book/src/"
+# The guides' own index (docs/README.md) is one page among the others;
+# the site opens on its own front page instead.
+mv "$book/src/README.md" "$book/src/guides.md"
+cp site/home.md "$book/src/home.md"
 cp site/SUMMARY.md "$book/src/SUMMARY.md"
+# The look: a stylesheet, an icon, and the two typefaces it uses.
+cp -R site/theme "$book/theme"
+mkdir -p "$book/src/assets"
+cp site/fonts/* "$book/src/assets/"
 
 # Every guide must be in the table of contents, or it would be built
 # but unreachable.
 for guide in docs/*.md; do
   name=$(basename "$guide")
+  [[ "$name" == README.md ]] && name=guides.md
   grep -q "($name)" site/SUMMARY.md || { echo "$name is not in site/SUMMARY.md" >&2; exit 1; }
 done
 
