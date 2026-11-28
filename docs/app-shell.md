@@ -133,7 +133,7 @@ fn go_dark(window: &mut Window, cx: &mut App) {
 
 ## Menus, more windows, running in the background
 
-- Every app gets the menus each platform expects. On macOS the first is named after the app (About, Settings… ⌘,, Services, Hide, Hide Others, Show All, Quit), then File, Edit, View (Command Palette, Toggle Sidebar, Full Screen), Window and Help; on Windows and Linux, Settings and Exit are in File and About in Help. `Orba::version(env!("CARGO_PKG_VERSION"))` puts the version in the About window.
+- Every app gets the menus each platform expects. On macOS the first is named after the app (About, Settings… ⌘,, Services, Hide, Hide Others, Show All, Quit), then File, Edit, View (Command Palette, Toggle Sidebar, and Full Screen, which macOS adds itself), Window and Help; on Windows and Linux, Settings and Exit are in File and About in Help. `Orba::version(env!("CARGO_PKG_VERSION"))` puts the version in the About window.
 - `Orba::menus(vec![...])` replaces the menu bar: start from `orba::app::default_menus("My App")` and insert the app's own menus; `orba::app::menu_item("Export", ExportAction)` makes an item from an action.
 
 Adding an item of the app's own to a standard menu:

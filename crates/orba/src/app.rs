@@ -95,7 +95,7 @@ where
 ///
 /// On macOS the first menu is named after the app and holds About,
 /// Settings, Services, Hide, Hide Others, Show All and Quit; File, Edit,
-/// View, Window and Help follow. Windows and Linux have no app menu, so
+/// View, Window and Help follow (macOS adds Enter Full Screen to View). Windows and Linux have no app menu, so
 /// Settings and Exit go in File and About in Help.
 ///
 /// To add menus of the app's own, insert them into this list and pass it to
@@ -134,12 +134,12 @@ pub fn default_menus(app_name: impl Into<SharedString>) -> Vec<Menu> {
         MenuItem::os_action("Paste", Paste, OsAction::Paste),
         MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
     ]));
-    menus.push(Menu::new("View").items([
-        MenuItem::action("Command Palette\u{2026}", CommandPalette),
-        MenuItem::action("Toggle Sidebar", ToggleSidebar),
-        MenuItem::separator(),
-        MenuItem::action(if mac { "Enter Full Screen" } else { "Full Screen" }, ToggleFullScreen),
-    ]));
+    let mut view = vec![MenuItem::action("Command Palette\u{2026}", CommandPalette), MenuItem::action("Toggle Sidebar", ToggleSidebar)];
+    // macOS adds Enter Full Screen to a menu named View by itself.
+    if !mac {
+        view.extend([MenuItem::separator(), MenuItem::action("Full Screen", ToggleFullScreen)]);
+    }
+    menus.push(Menu::new("View").items(view));
     menus.push(Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom), MenuItem::separator(), MenuItem::action("Close Window", CloseWindow)]));
     let mut help = vec![MenuItem::action("Search Commands\u{2026}", CommandPalette)];
     if !mac {
@@ -237,7 +237,7 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(keys[5], ToggleSidebar, None),
     ]);
     #[cfg(target_os = "macos")]
-    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None), KeyBinding::new("ctrl-cmd-f", ToggleFullScreen, None)]);
+    cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None)]);
     #[cfg(not(target_os = "macos"))]
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None)]);
 }

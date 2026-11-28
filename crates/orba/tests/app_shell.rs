@@ -331,7 +331,12 @@ fn the_default_menus_are_the_ones_each_platform_expects() {
     let edit = menus.iter().find(|menu| menu.name.as_ref() == "Edit").unwrap();
     assert_eq!(item_names(edit), ["Undo", "Redo", "-", "Cut", "Copy", "Paste", "Select All"]);
     let view = menus.iter().find(|menu| menu.name.as_ref() == "View").unwrap();
-    assert_eq!(item_names(view)[..2], ["Command Palette\u{2026}".to_owned(), "Toggle Sidebar".to_owned()]);
+    if cfg!(target_os = "macos") {
+        // macOS adds its own Enter Full Screen; a second would show twice.
+        assert_eq!(item_names(view), ["Command Palette\u{2026}", "Toggle Sidebar"]);
+    } else {
+        assert_eq!(item_names(view), ["Command Palette\u{2026}", "Toggle Sidebar", "-", "Full Screen"]);
+    }
     let window = menus.iter().find(|menu| menu.name.as_ref() == "Window").unwrap();
     assert_eq!(item_names(window), ["Minimize", "Zoom", "-", "Close Window"]);
 }
