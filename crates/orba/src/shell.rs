@@ -287,7 +287,9 @@ impl AppShell {
                 this.open_page(&id, window, cx);
             }))
             .children(icon)
-            .children(label.map(|label| div().truncate().child(label)))
+            // The label's line is as tall as the icon beside it, so the two
+            // centre together rather than the text sitting low in a taller line.
+            .children(label.map(|label| div().truncate().line_height(px(16.)).child(label)))
     }
 }
 
