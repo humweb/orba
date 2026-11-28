@@ -13,7 +13,7 @@ cd my-app && cargo run
 
 Orba needs Rust 1.100 or later; the project pins it in `rust-toolchain.toml`.
 
-Orba is developed on macOS, where nothing else is needed. It also compiles on Windows and on Linux, though it has not been run on either. On Linux it needs these libraries first (Debian and Ubuntu names):
+Orba is developed on macOS, where nothing else is needed. Its tests also pass on Linux and nearly all on Windows, though no app has been run on either. On Linux it needs these libraries first (Debian and Ubuntu names):
 
 ```sh
 sudo apt-get install pkg-config libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libwayland-dev libvulkan-dev libfontconfig-dev libasound2-dev libssl-dev libdbus-1-dev
