@@ -13,7 +13,7 @@ description = "Typed calls and streams between an Orba app and an Orba server."
 [dependencies]
 orba-ai.workspace = true
 futures.workspace = true
-reqwest = { version = "0.13.5", features = ["json"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "json"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 serde_urlencoded = "0.7.1"

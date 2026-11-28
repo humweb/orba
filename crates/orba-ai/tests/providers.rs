@@ -949,3 +949,22 @@ fn openai_embeddings_report_a_short_or_failed_reply() {
     let refused = futures::executor::block_on(embedder.embed(vec!["a".into()])).unwrap_err();
     assert_eq!(refused.to_string(), "401 Unauthorized: bad key");
 }
+
+/// A real HTTPS server answers through the system's TLS: a wrong key comes
+/// back as the provider's refusal, not as a failed handshake.
+#[test]
+#[ignore = "reaches api.openai.com over the network"]
+fn https_reaches_a_real_provider_through_the_system_tls() {
+    let model = orba_ai::OpenAiCompatible::new("https://api.openai.com/v1", "gpt-4o-mini").api_key("not-a-real-key");
+    let request = orba_ai::Request::new(vec![orba_ai::ChatMessage::user("hello")]);
+    let outcome = futures::executor::block_on(async {
+        let mut events = orba_ai::ChatModel::stream(&model, request);
+        while let Some(event) = events.next().await {
+            if let Err(error) = event {
+                return format!("{error:#}");
+            }
+        }
+        String::from("no error")
+    });
+    assert!(outcome.contains("401") || outcome.to_lowercase().contains("api key"), "expected the provider to refuse the key, got: {outcome}");
+}

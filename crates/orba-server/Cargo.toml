@@ -12,7 +12,7 @@ description = "The optional server for Orba apps: a model proxy with auth, usage
 
 [dependencies]
 orba-ai.workspace = true
-orba-data.workspace = true
+orba-data = { workspace = true, features = ["sqlite"] }
 orba-net.workspace = true
 anyhow.workspace = true
 futures.workspace = true
@@ -23,8 +23,8 @@ serde_json = "1.0.154"
 tokio = { version = "1.54.1", features = ["net", "rt"] }
 
 [dev-dependencies]
-reqwest = { version = "0.13.5", features = ["json"] }
-orba-data.workspace = true
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "json"] }
+orba-data = { workspace = true, features = ["sqlite"] }
 schemars = "1.2.3"
 rcgen = "0.14.10"
 tempfile = "3.27.0"

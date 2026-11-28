@@ -15,7 +15,9 @@ anyhow.workspace = true
 orba-macros.workspace = true
 base64 = "0.22.1"
 futures.workspace = true
-reqwest = { version = "0.13.5", features = ["stream", "json"] }
+# The system's own TLS, as the database drivers use: one TLS stack, and no
+# crypto library to compile.
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "charset", "http2", "system-proxy", "stream", "json"] }
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive", "rc"] }
 # Tool input goes back to the model with its keys in the order the model
