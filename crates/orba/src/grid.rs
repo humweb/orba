@@ -2153,7 +2153,7 @@ impl Render for DataGrid {
             .on_action(cx.listener(Self::on_delete_row))
             .on_action(cx.listener(Self::on_save))
             .on_key_down(cx.listener(Self::on_key))
-            .child(div().flex_1().min_h_0().child(DataTable::new(&self.table).stripe(true).small()))
+            .child(div().flex_1().min_h_0().child(DataTable::new(&self.table).stripe(true).with_size(crate::density::spacing(cx).table)))
             .child(
                 div()
                     .id("orba-grid-count")

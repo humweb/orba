@@ -247,6 +247,20 @@ impl Render for SettingsPage {
                 .child(appearance_button("orba-settings-light", "Light", Appearance::Light))
                 .child(appearance_button("orba-settings-dark", "Dark", Appearance::Dark)),
         );
+        let density = crate::density::current(cx);
+        appearance = appearance.child(labelled(
+            "Density",
+            div().h_flex().gap_2().children(crate::density::Density::ALL.into_iter().map(|option| {
+                let button = Button::new(SharedString::from(format!("orba-settings-density-{}", option.label().to_lowercase()))).label(option.label());
+                let button = if option == density { button.primary() } else { button };
+                button.on_click(cx.listener(move |this, _, _, cx| {
+                    if let Err(error) = crate::density::set(option, cx) {
+                        this.status = Some((format!("{error:#}").into(), true));
+                    }
+                    cx.notify();
+                }))
+            })),
+        ));
         // A choice of theme is offered only where the app has more than one.
         let themes = theme::available(cx);
         for (dark, label) in [(false, "Light theme"), (true, "Dark theme")] {

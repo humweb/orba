@@ -371,3 +371,14 @@ fn about_opens_a_small_window_with_the_app_s_name_and_version(cx: &mut TestAppCo
     cx.run_until_parked();
     assert_eq!(cx.update(|cx| cx.windows().len()), before + 1, "and asking again brings it forward instead of opening another");
 }
+
+#[gpui_kit::test]
+fn the_sidebar_rows_follow_the_density(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let height = |cx: &mut TestAppContext| fixture.in_window(cx, |window, _| window.find("orba-nav-inbox").bounds().size.height);
+    cx.update(|cx| orba::density::set(orba::density::Density::Compact, cx)).unwrap();
+    let compact = height(cx);
+    cx.update(|cx| orba::density::set(orba::density::Density::Relaxed, cx)).unwrap();
+    let relaxed = height(cx);
+    assert!(relaxed > compact, "relaxed rows ({relaxed:?}) are taller than compact ones ({compact:?})");
+}

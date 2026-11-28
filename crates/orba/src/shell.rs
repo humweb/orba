@@ -256,7 +256,8 @@ impl AppShell {
         let id = page.id.clone();
         // Collapsed, a page is its icon, or its initial if it has none.
         let icon_color = if selected { cx.theme().primary } else { cx.theme().muted_foreground };
-        let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).small().text_color(icon_color));
+        let spacing = crate::density::spacing(cx);
+        let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).size(spacing.icon).text_color(icon_color));
         let label: Option<SharedString> = match (self.collapsed, icon.is_some()) {
             (false, _) => Some(page.title.clone()),
             (true, true) => None,
@@ -272,24 +273,24 @@ impl AppShell {
             .h_flex()
             .items_center()
             .gap_2()
-            .px_2()
-            .py_1p5()
+            .px(spacing.pad_x)
+            .h(spacing.row + px(4.))
             .rounded(cx.theme().radius)
-            .text_sm()
+            .text_size(spacing.text)
             .cursor_pointer()
             .text_color(if selected { cx.theme().sidebar_foreground } else { cx.theme().muted_foreground })
             .when(self.collapsed, |this| this.justify_center())
             .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
             .hover(|this| this.bg(cx.theme().sidebar_accent).text_color(cx.theme().sidebar_foreground))
             // The page in front is marked by a short rail at its edge.
-            .when(selected, |this| this.child(div().absolute().left_0().top(px(7.)).bottom(px(7.)).w(px(2.)).rounded_full().bg(cx.theme().primary)))
+            .when(selected, |this| this.child(div().absolute().left_0().top(spacing.pad_y + px(3.)).bottom(spacing.pad_y + px(3.)).w(px(2.)).rounded_full().bg(cx.theme().primary)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_page(&id, window, cx);
             }))
             .children(icon)
             // The label's line is as tall as the icon beside it, so the two
             // centre together rather than the text sitting low in a taller line.
-            .children(label.map(|label| div().truncate().line_height(px(16.)).child(label)))
+            .children(label.map(|label| div().truncate().line_height(spacing.icon + px(2.)).child(label)))
     }
 }
 
@@ -299,7 +300,7 @@ impl Render for AppShell {
         let muted = cx.theme().muted_foreground;
 
         // Pages in the order added, each heading shown once.
-        let mut nav = div().v_flex().flex_1().min_h_0().gap_1();
+        let mut nav = div().v_flex().flex_1().min_h_0().gap(crate::density::spacing(cx).gap);
         let mut heading: Option<SharedString> = None;
         for (index, page) in self.pages.iter().enumerate().filter(|(_, page)| !page.pinned) {
             if page.group != heading {

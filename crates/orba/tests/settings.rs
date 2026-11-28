@@ -425,3 +425,16 @@ fn an_apps_default_theme_is_used_without_becoming_the_users_choice(cx: &mut Test
     assert_eq!(fixture.settings.get::<String>(theme::DARK_THEME_SETTING).unwrap(), None);
     assert!(cx.update(|cx| theme::use_default("No Such Theme", cx)).is_err());
 }
+
+#[gpui_kit::test]
+fn density_is_chosen_on_the_settings_page_and_kept(cx: &mut TestAppContext) {
+    use orba::density::{self, DENSITY_SETTING, Density};
+    let fixture = fresh(cx);
+    assert_eq!(cx.read(density::current), Density::Comfortable);
+    fixture.click(cx, "orba-settings-density-relaxed");
+    assert_eq!(cx.read(density::current), Density::Relaxed);
+    assert_eq!(fixture.settings.get::<Density>(DENSITY_SETTING).unwrap(), Some(Density::Relaxed));
+    assert_eq!(cx.read(density::spacing).row, gpui_kit::px(36.));
+    fixture.click(cx, "orba-settings-density-compact");
+    assert_eq!(cx.read(density::spacing).table, gpui_kit::component::Size::XSmall);
+}

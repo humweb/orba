@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod chat;
+pub mod density;
 pub mod grid;
 pub mod icons;
 pub mod logs;
@@ -42,12 +43,13 @@ pub struct Orba {
     icons: icons::IconSet,
     menus: Option<Vec<gpui_kit::Menu>>,
     version: Option<SharedString>,
+    density: Option<density::Density>,
     keep_running: bool,
 }
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -82,6 +84,13 @@ impl Orba {
     /// available without this.
     pub fn icons(mut self, icons: icons::IconSet) -> Self {
         self.icons = std::mem::take(&mut self.icons).with(icons);
+        self
+    }
+
+    /// How much room the app's lists, trees and tables start with. The user
+    /// can change it on the settings page. See [`density`].
+    pub fn density(mut self, density: density::Density) -> Self {
+        self.density = Some(density);
         self
     }
 
@@ -141,7 +150,7 @@ impl Orba {
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, keep_running } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, density, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
@@ -179,6 +188,9 @@ impl Orba {
                 app::init(cx);
                 grid::init(cx);
                 cx.set_global(app::AppInfo { name: title.clone(), version: version.clone() });
+                if let Some(density) = density {
+                    cx.set_global(density::DefaultDensity(density));
+                }
                 cx.set_menus(menus.unwrap_or_else(|| app::default_menus(title.clone())));
                 // Closing the last window ends the app, unless it was asked to stay.
                 cx.on_window_closed(move |cx, _| {

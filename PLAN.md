@@ -12,7 +12,7 @@ This file records what is built, what is left, and the known limits of what is b
 | App shell | `orba::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
 | Chat | `orba::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
 | Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
-| Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes, and the pair an app starts in; every Lucide icon; custom icon sets |
+| Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes, and the pair an app starts in; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
 | Notifications | `orba::notify` | Toasts and operating-system notifications |
 | Settings | `orba::settings`, `orba::models` | A settings page; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, an Orba server |
 | Models | `orba-ai` | Claude, OpenAI-compatible servers, Ollama, an Orba server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |

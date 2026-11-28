@@ -131,6 +131,31 @@ fn go_dark(window: &mut Window, cx: &mut App) {
 
 `Orba::themes(json)` registers custom themes (the kit's theme JSON format); `Orba::default_themes(light, dark)` makes the app start in two of them, until the user picks others on the settings page. `theme::available(cx)` lists them and `theme::select(name, cx)` chooses one. Colours in views always come from `cx.theme()`, so every view follows the theme.
 
+## Density
+
+Lists, trees and tables can be compact, comfortable (the default) or relaxed: more rows on screen, or more room and larger text in each. `Orba::density(Density::Relaxed)` sets where an app starts; the user can change it on the settings page, and their choice is kept. The shell's sidebar and `DataGrid` follow it. A view of the app's own follows it by drawing its rows with `orba::density::spacing(cx)`:
+
+```rust
+use orba::kit::*;
+use orba::ui::StyledExt as _;
+
+struct Tags {
+    names: Vec<String>,
+}
+
+impl Render for Tags {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Row height, padding, gap, text and icon size, tree indent.
+        let spacing = orba::density::spacing(cx);
+        div().v_flex().gap(spacing.gap).children(self.names.iter().map(|name| {
+            div().h(spacing.row).px(spacing.pad_x).flex().items_center().text_size(spacing.text).child(name.clone())
+        }))
+    }
+}
+```
+
+A part that should keep one density whatever the setting uses `Density::Compact.spacing()` (or another) instead.
+
 ## Menus, more windows, running in the background
 
 - Every app gets the menus each platform expects. On macOS the first is named after the app (About, Settings… ⌘,, Services, Hide, Hide Others, Show All, Quit), then File, Edit, View (Command Palette, Toggle Sidebar, and Full Screen, which macOS adds itself), Window and Help; on Windows and Linux, Settings and Exit are in File and About in Help. `Orba::version(env!("CARGO_PKG_VERSION"))` puts the version in the About window.
