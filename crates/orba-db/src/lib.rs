@@ -55,9 +55,13 @@
 //! Any other database is added by implementing [`Driver`] and
 //! [`Connection`] and calling [`Drivers::register`].
 
+#[cfg(feature = "mysql")]
 mod mysql;
+#[cfg(feature = "postgres")]
 mod postgres;
+#[cfg(feature = "sqlite")]
 mod sqlite;
+#[cfg(feature = "sqlserver")]
 mod sqlserver;
 
 use std::sync::Arc;
@@ -519,7 +523,25 @@ impl Drivers {
 
     /// SQLite, PostgreSQL, MySQL and SQL Server.
     pub fn built_in() -> Self {
-        Self::none().register(sqlite::Sqlite).register(postgres::Postgres).register(mysql::MySql).register(sqlserver::SqlServer)
+        #[allow(unused_mut)]
+        let mut drivers = Self::none();
+        #[cfg(feature = "sqlite")]
+        {
+            drivers = drivers.register(sqlite::Sqlite);
+        }
+        #[cfg(feature = "postgres")]
+        {
+            drivers = drivers.register(postgres::Postgres);
+        }
+        #[cfg(feature = "mysql")]
+        {
+            drivers = drivers.register(mysql::MySql);
+        }
+        #[cfg(feature = "sqlserver")]
+        {
+            drivers = drivers.register(sqlserver::SqlServer);
+        }
+        drivers
     }
 
     /// Adds a driver. One added later is tried first, so an app can
@@ -543,6 +565,17 @@ impl Drivers {
         let shown = redact(address);
         Box::pin(async move {
             let Some(driver) = driver else {
+                // A known kind left out of this build says which feature brings it.
+                let feature = match scheme.as_str() {
+                    "sqlite" => Some("sqlite"),
+                    "postgres" | "postgresql" => Some("postgres"),
+                    "mysql" | "mariadb" => Some("mysql"),
+                    "sqlserver" | "mssql" => Some("sqlserver"),
+                    _ => None,
+                };
+                if let Some(feature) = feature {
+                    bail!("this app was built without the {feature} driver; turn on Orba's `{feature}` feature to reach `{scheme}:` databases");
+                }
                 bail!("no database driver answers to `{scheme}:`; the address should start with one of: {}", known.join(", "));
             };
             driver.connect(&shown.original).await.with_context(|| format!("could not connect to {}", shown.safe))
@@ -550,6 +583,7 @@ impl Drivers {
     }
 }
 
+#[cfg(feature = "sqlite")]
 pub use sqlite::SqliteConnection;
 
 /// The first value of a row, if it is text.
@@ -572,6 +606,7 @@ pub(crate) fn as_text(value: &Value) -> String {
 }
 
 /// Reads a row of `information_schema.tables`: schema, name, kind.
+#[cfg_attr(not(any(feature = "postgres", feature = "mysql", feature = "sqlserver")), allow(dead_code))]
 pub(crate) fn table_from_row(row: Vec<Value>) -> Option<TableInfo> {
     match (&row[0], &row[1], &row[2]) {
         (Value::Text(schema), Value::Text(name), Value::Text(kind)) => {
@@ -599,6 +634,7 @@ fn redact(address: &str) -> Redacted {
 }
 
 /// The parts of a network database's address.
+#[cfg_attr(not(any(feature = "postgres", feature = "mysql", feature = "sqlserver")), allow(dead_code))]
 pub(crate) struct Address {
     pub(crate) host: String,
     pub(crate) port: Option<u16>,
@@ -608,6 +644,7 @@ pub(crate) struct Address {
     options: Vec<(String, String)>,
 }
 
+#[cfg_attr(not(any(feature = "postgres", feature = "mysql", feature = "sqlserver")), allow(dead_code))]
 impl Address {
     pub(crate) fn parse(address: &str) -> anyhow::Result<Self> {
         // Never echo the address in an error: it holds the password.

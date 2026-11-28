@@ -11,17 +11,31 @@ categories.workspace = true
 description = "One interface to SQLite, PostgreSQL, MySQL and SQL Server for Orba apps, with bound parameters and transactions."
 
 [dependencies]
-orba-ai.workspace = true
-orba-data.workspace = true
+orba-ai = { workspace = true, optional = true }
+orba-data = { workspace = true, optional = true }
 anyhow.workspace = true
 futures.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-mysql_async = { version = "0.37.1", features = ["native-tls-tls"] }
-native-tls = "0.2"
-postgres-native-tls = "0.5"
-# rustls rather than the system TLS: macOS refuses the handshake SQL Server offers.
-tiberius = { version = "0.13.0", default-features = false, features = ["tds80", "rustls", "chrono"] }
-tokio = { version = "1.54.1", features = ["net", "sync"] }
-tokio-postgres = "0.7.18"
-tokio-util = { version = "0.7", features = ["compat"] }
 url = "2"
+# Each driver's own crates come only with its feature.
+chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
+mysql_async = { version = "0.37.1", features = ["native-tls-tls"], optional = true }
+native-tls = { version = "0.2", optional = true }
+postgres-native-tls = { version = "0.5", optional = true }
+# rustls rather than the system TLS: macOS refuses the handshake SQL Server offers.
+tiberius = { version = "0.13.0", default-features = false, features = ["tds80", "rustls", "chrono"], optional = true }
+tokio = { version = "1.54.1", features = ["net", "sync"], optional = true }
+tokio-postgres = { version = "0.7.18", optional = true }
+tokio-util = { version = "0.7", features = ["compat"], optional = true }
+
+[features]
+# The databases this build can reach. None is on by default: an app turns
+# on the ones it uses.
+sqlite = ["dep:orba-ai", "dep:orba-data", "orba-data/sqlite", "dep:tokio"]
+postgres = ["dep:orba-ai", "dep:tokio-postgres", "dep:postgres-native-tls", "dep:native-tls", "dep:tokio", "dep:chrono"]
+mysql = ["dep:orba-ai", "dep:mysql_async"]
+sqlserver = ["dep:orba-ai", "dep:tiberius", "dep:tokio-util", "dep:chrono", "dep:tokio"]
+
+
+[[test]]
+name = "live"
+required-features = ["postgres", "mysql", "sqlserver"]
