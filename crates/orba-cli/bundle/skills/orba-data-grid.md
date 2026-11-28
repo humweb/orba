@@ -65,4 +65,4 @@ impl Render for Orders {
 - `set_cell` is never recorded as a change. `set_data` and `set_rows` drop pending changes.
 - `undo`, `redo` return `bool`; `add_row`, `duplicate_row` return `Option<usize>`. In a `cx.listener` handler, end the call with `;` inside a block.
 - Never paste a cell's value into SQL. Bind it.
-- Testing a grid is in `docs/testing.md`: `edit_cell`, then `cmd-a`, type, `enter`.
+- Testing a grid is in `docs/testing.md`: `edit_cell`, then select all, type, `enter`.

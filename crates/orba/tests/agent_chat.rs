@@ -171,7 +171,7 @@ fn typing_a_slash_offers_the_agent_s_commands_and_the_chat_shows_its_memory(cx: 
     let typed = |cx: &mut TestAppContext, text: &str| {
         chat.in_window(cx, |window, cx| {
             window.click("orba-chat-input", cx);
-            window.press("cmd-a", cx);
+            window.press(&orba::app::shortcut("a"), cx);
             window.input(text, cx);
         });
         cx.run_until_parked();

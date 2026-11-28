@@ -429,7 +429,7 @@ fn cell(row: usize, column: usize) -> (&'static str, usize) {
 
 fn type_and(cx: &mut TestAppContext, window: AnyWindowHandle, text: &str, key: &str) {
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input(text, cx);
         window.press(key, cx);
     });
@@ -487,7 +487,7 @@ fn clicking_away_confirms_and_read_only_cells_cannot_be_edited(cx: &mut TestAppC
 
     in_window(cx, window, |window, cx| window.double_click(cell(2, 2), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("55", cx);
         // Elsewhere in the grid.
         window.click(cell(0, 1), cx);
@@ -648,7 +648,7 @@ fn number_cells_take_only_numbers(cx: &mut TestAppContext) {
 
     in_window(cx, window, |window, cx| window.double_click(cell(0, 1), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("1", cx);
         // Neither a letter nor a point belongs in a whole number.
         window.input("x", cx);
@@ -662,7 +662,7 @@ fn number_cells_take_only_numbers(cx: &mut TestAppContext) {
 
     in_window(cx, window, |window, cx| window.double_click(cell(0, 2), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         for key in ["-", "7", ".", "2", ".", "5", "e"] {
             window.input(key, cx);
         }
@@ -676,7 +676,7 @@ fn number_cells_take_only_numbers(cx: &mut TestAppContext) {
     // Emptied, a number is no value.
     in_window(cx, window, |window, cx| window.double_click(cell(2, 1), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.press("backspace", cx);
         window.press("enter", cx);
     });
@@ -792,7 +792,7 @@ fn a_date_cell_is_typed_or_picked_from_a_calendar(cx: &mut TestAppContext) {
     assert_eq!(latest(&edits), None);
     in_window(cx, window, |window, cx| window.double_click(cell(2, 5), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("2027-01-02", cx);
         window.click(cell(0, 1), cx);
     });
@@ -802,7 +802,7 @@ fn a_date_cell_is_typed_or_picked_from_a_calendar(cx: &mut TestAppContext) {
     // Emptied, it is no value.
     in_window(cx, window, |window, cx| window.double_click(cell(2, 5), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.press("backspace", cx);
         window.press("enter", cx);
     });
@@ -866,7 +866,7 @@ fn text_that_may_be_empty_or_missing_can_be_set_to_either(cx: &mut TestAppContex
     // Emptied, text is empty text, which is not the same as no value.
     in_window(cx, window, |window, cx| window.double_click(cell(0, 8), cx));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.press("backspace", cx);
         window.press("enter", cx);
     });
@@ -1085,7 +1085,9 @@ fn current(cx: &mut TestAppContext, grid: &Entity<DataGrid>) -> Option<(usize, u
 
 fn press(cx: &mut TestAppContext, window: AnyWindowHandle, keys: &[&str]) {
     for key in keys {
-        in_window(cx, window, |window, cx| window.press(key, cx));
+        // Written with Cmd, pressed with Ctrl where that is the platform's key.
+        let key = if cfg!(target_os = "macos") { (*key).to_owned() } else { key.replace("cmd-", "ctrl-") };
+        in_window(cx, window, |window, cx| window.press(&key, cx));
         cx.run_until_parked();
     }
 }
@@ -1305,9 +1307,9 @@ fn shortcuts_undo_redo_and_change_rows_in_a_grid_keeping_changes(cx: &mut TestAp
     // While typing in a cell, undo belongs to the typing, not to the grid.
     press(cx, window, &["enter"]);
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("77", cx);
-        window.press("cmd-z", cx);
+        window.press(&orba::app::shortcut("z"), cx);
     });
     cx.run_until_parked();
     assert!(grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
@@ -1330,9 +1332,9 @@ fn shortcuts_undo_redo_and_change_rows_in_a_grid_keeping_changes(cx: &mut TestAp
     grid.update(cx, |grid, cx| grid.set_current_cell(1, 1, cx));
     press(cx, window, &["enter"]);
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("8", cx);
-        window.press("cmd-s", cx);
+        window.press(&orba::app::shortcut("s"), cx);
     });
     cx.run_until_parked();
     assert_eq!(*saves.borrow(), 1);

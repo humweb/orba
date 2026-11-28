@@ -172,6 +172,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Compaction of long Claude conversations is opt-in and tested only against a canned response.
 - Batch processing wraps Anthropic's API only.
 - Tool input reaches JavaScript plugin tools without schema validation.
+- On Windows a JavaScript plugin cannot read a file it was granted: the test for it fails in CI, with the path check in the plugin runtime (a dependency) refusing a path it should allow. Not investigated further.
 - Plugins cannot contribute commands or menus, and the plugin permission prompt shows raw manifest text for detailed grants.
 
 ### Chat

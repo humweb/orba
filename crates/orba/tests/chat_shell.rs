@@ -530,7 +530,7 @@ fn the_open_chat_can_be_renamed_from_the_sidebar(cx: &mut TestAppContext) {
     fixture.in_window(cx, |window, cx| {
         // The field starts with the current title, selected by a click.
         window.click("orba-chat-rename-input", cx);
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("Trip to Lisbon", cx);
         window.press("enter", cx);
     });

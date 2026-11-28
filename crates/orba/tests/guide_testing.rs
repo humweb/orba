@@ -117,9 +117,10 @@ fn a_grid_is_searched_and_edited(cx: &mut TestAppContext) {
 
     // Edit a cell as the user would: open its editor, replace what is
     // there, confirm. Without selecting all first, typing adds to it.
+    // `shortcut("a")` is Cmd-A on macOS and Ctrl-A elsewhere.
     in_window(cx, window, |window, cx| grid.update(cx, |grid, cx| grid.edit_cell(0, 1, window, cx)));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("40", cx);
         window.press("enter", cx);
     });
@@ -138,8 +139,9 @@ fn a_grid_is_searched_and_edited(cx: &mut TestAppContext) {
 
 #[test]
 fn the_testing_guide_shows_these_tests() {
-    let this = include_str!("guide_testing.rs");
+    // Line endings differ between checkouts; the words are what matter.
+    let this = include_str!("guide_testing.rs").replace("\r\n", "\n");
     let sample = this.split("// [guide:begin]\n").nth(1).unwrap().split("// [guide:end]").next().unwrap();
-    let guide = include_str!("../../../docs/testing.md");
+    let guide = include_str!("../../../docs/testing.md").replace("\r\n", "\n");
     assert!(guide.contains(sample.trim()), "docs/testing.md no longer shows the tests in crates/orba/tests/guide_testing.rs; copy them in again");
 }

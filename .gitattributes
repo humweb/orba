@@ -1,0 +1,3 @@
+# The same line endings on every platform: files are embedded in programs
+# and compared in tests, so a checkout must not change them.
+* text=auto eol=lf

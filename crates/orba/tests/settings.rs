@@ -183,7 +183,7 @@ impl Fixture {
     fn type_into(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
         self.in_window(cx, |window, cx| {
             window.click(id, cx);
-            window.press("cmd-a", cx);
+            window.press(&orba::app::shortcut("a"), cx);
             window.input(text, cx);
         });
     }

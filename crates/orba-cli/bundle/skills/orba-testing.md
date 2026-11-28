@@ -28,7 +28,7 @@ The two things that go wrong first:
 - `cx.run_until_parked()` after acting, before asserting.
 - Elements are found by the id the view gave them. Your own `div`s also need `.test_support()`, and `.aria_label(text)` to be read back with `.label()`.
 - `cx.run_until_parked()` covers `cx.spawn` and `cx.background_executor()` work, including local SQLite. Work on Tokio or real threads (the agent loop, `orba::db`): `cx.executor().allow_parking()` first, then poll until the view shows the result, with a deadline.
-- To type in a field, click it first, and press `cmd-a` before typing to replace what it holds.
-- To test editing a grid cell: `edit_cell(row, column, window, cx)`, `cmd-a`, type, `enter`. `set_cell` does not record a change.
+- To type in a field, click it first, and select all before typing to replace what it holds: `window.press(&orba::app::shortcut("a"), cx)`. A literal `"cmd-a"` only works on macOS.
+- To test editing a grid cell: `edit_cell(row, column, window, cx)`, select all, type, `enter`. `set_cell` does not record a change.
 - Shortcuts only work after `orba::app::init(cx)` and `orba::grid::init(cx)`.
 - Make each test prove something: check it fails when the behaviour is broken.

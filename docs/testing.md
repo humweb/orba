@@ -134,9 +134,10 @@ fn a_grid_is_searched_and_edited(cx: &mut TestAppContext) {
 
     // Edit a cell as the user would: open its editor, replace what is
     // there, confirm. Without selecting all first, typing adds to it.
+    // `shortcut("a")` is Cmd-A on macOS and Ctrl-A elsewhere.
     in_window(cx, window, |window, cx| grid.update(cx, |grid, cx| grid.edit_cell(0, 1, window, cx)));
     in_window(cx, window, |window, cx| {
-        window.press("cmd-a", cx);
+        window.press(&orba::app::shortcut("a"), cx);
         window.input("40", cx);
         window.press("enter", cx);
     });
@@ -164,7 +165,8 @@ Inside `in_window`:
 | Click, double-click, right-click | `window.click(id, cx)`, `window.double_click(id, cx)`, `window.right_click(id, cx)` |
 | Put the keyboard in a field | click it: `window.click("search", cx)` (the id given to `Input::new(..).id("search")`) |
 | Type into the focused field | `window.input("text", cx)` |
-| Press a key | `window.press("enter", cx)`, `window.press("cmd-a", cx)`, `window.press("escape", cx)` |
+| Press a key | `window.press("enter", cx)`, `window.press("escape", cx)` |
+| Press a shortcut | `window.press(&orba::app::shortcut("a"), cx)`: Cmd-A on macOS, Ctrl-A elsewhere. A literal `"cmd-a"` only works on macOS |
 | Find an element | `window.find(id)`, `window.try_find(id)`, `window.find_all(id)` |
 | Read it | `.label()`, `.value()`, `.bounds()`, `.visible()` |
 | Find by what it says | `window.find_by_label("Save")` (import `gpui_kit::test::TestQueryExt as _`) |
@@ -173,14 +175,15 @@ An id is what the view gave the element: `"save"`, or `("row", 3usize)` for a nu
 
 Outside the window, read the view: `view.read_with(cx, |view, cx| ...)`, and change it: `view.update(cx, |view, cx| ...)`.
 
-For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, `selected(cx)`, `changes(cx)`, `is_editing(cx)`. To edit a cell as the user would, call `edit_cell(row, column, window, cx)`, then press `cmd-a`, type, and press `enter`, as the sample does. `set_cell` changes what is shown without recording a change, so it does not test editing.
+For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, `selected(cx)`, `changes(cx)`, `is_editing(cx)`. To edit a cell as the user would, call `edit_cell(row, column, window, cx)`, then press select-all (`orba::app::shortcut("a")`), type, and press `enter`, as the sample does. `set_cell` changes what is shown without recording a change, so it does not test editing.
 
 ## Things that go wrong
 
 - **`recursion limit reached while expanding #[test]`.** The file glob-imports `orba::kit::*` (or `gpui_kit::*`). Name the items instead, as the sample does.
 - **A test passes or fails at random.** Something was still running. `cx.run_until_parked()` after acting covers work started with `cx.spawn` and `cx.background_executor()`. Work on real threads (the assistant's agent loop, `orba::db`, anything on Tokio) is not covered: call `cx.executor().allow_parking()` at the start of the test and poll the view until it shows the result, with a deadline.
 - **"missing ElementId".** The frame was not drawn (`window.render_frame(cx)`), or the element has no id, or it is a `div` without `.test_support()`.
-- **Typing adds to what was in the field.** Press `cmd-a` first.
+- **Typing adds to what was in the field.** Select all first: `window.press(&orba::app::shortcut("a"), cx)`.
+- **A test passes on macOS and fails on Windows or Linux.** It presses `"cmd-..."`. Use `orba::app::shortcut(...)`.
 - **Keys do nothing.** Bindings are registered by `orba::app::init(cx)` and `orba::grid::init(cx)`, which `Orba::run` calls and a test must call itself.
 - **Globals are missing.** A test of something that reads settings or uses the assistant sets what `Orba::run` would: `cx.set_global(orba::models::AppSettings(Settings::new(Database::open_in_memory()?)?))`, `AppSecrets(Arc::new(MemorySecrets::default()))`, `ActiveModel::default()`, `orba::Registry::default()`.
 - **Notifications** (`orba::notify::*`) are safe to call in a test window that has no `AppShell`.
