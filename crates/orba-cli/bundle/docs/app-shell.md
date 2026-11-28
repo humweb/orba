@@ -135,6 +135,33 @@ fn go_dark(window: &mut Window, cx: &mut App) {
 
 - Every app gets the menus each platform expects. On macOS the first is named after the app (About, Settings… ⌘,, Services, Hide, Hide Others, Show All, Quit), then File, Edit, View (Command Palette, Toggle Sidebar, Full Screen), Window and Help; on Windows and Linux, Settings and Exit are in File and About in Help. `Orba::version(env!("CARGO_PKG_VERSION"))` puts the version in the About window.
 - `Orba::menus(vec![...])` replaces the menu bar: start from `orba::app::default_menus("My App")` and insert the app's own menus; `orba::app::menu_item("Export", ExportAction)` makes an item from an action.
+
+Adding an item of the app's own to a standard menu:
+
+```rust
+// `actions!` names the kit `gpui_kit`; Orba re-exports it as `orba::kit`.
+use orba::kit as gpui_kit;
+use orba::kit::{App, KeyBinding, Menu};
+
+orba::kit::actions!(shop, [Export]);
+
+fn menus() -> Vec<Menu> {
+    let mut menus = orba::app::default_menus("Shop");
+    if let Some(file) = menus.iter_mut().find(|menu| menu.name.as_ref() == "File") {
+        file.items.insert(0, orba::app::menu_item("Export", Export));
+    }
+    menus
+}
+
+/// In the `run` closure: what the item does, and its key.
+fn setup(cx: &mut App) {
+    cx.on_action(|_: &Export, _| { /* export */ });
+    cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-e" } else { "ctrl-e" }, Export, None)]);
+}
+```
+
+Pass `menus()` to `Orba::menus`. A view can handle the action instead, with `.on_action(cx.listener(|this, _: &Export, window, cx| ...))` on its root element; it then runs while the keyboard is in that view.
+
 - `orba::app::open_window("Title", cx, |window, cx| view)` opens another window.
 - `Orba::keep_running()` keeps the app alive with no windows open.
 
