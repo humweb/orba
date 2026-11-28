@@ -101,7 +101,7 @@ The user picks a model provider and enters its key on the settings page. Nothing
 
 ```text
 my-app/
-  Cargo.toml          depends on orba and anyhow
+  Cargo.toml          depends on orba, anyhow and gpui-kit (the toolkit Orba is built on)
   src/main.rs         the app; split into modules as it grows
   CLAUDE.md           notes for AI coding agents
   docs/orba/         these guides

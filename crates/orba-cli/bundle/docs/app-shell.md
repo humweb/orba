@@ -166,8 +166,6 @@ A part that should keep one density whatever the setting uses `Density::Compact.
 Adding an item of the app's own to a standard menu:
 
 ```rust
-// `actions!` names the kit `gpui_kit`; Orba re-exports it as `orba::kit`.
-use orba::kit as gpui_kit;
 use orba::kit::{App, KeyBinding, Menu};
 
 orba::kit::actions!(shop, [Export]);
@@ -187,7 +185,7 @@ fn setup(cx: &mut App) {
 }
 ```
 
-Pass `menus()` to `Orba::menus`. A view can handle the action instead, with `.on_action(cx.listener(|this, _: &Export, window, cx| ...))` on its root element; it then runs while the keyboard is in that view.
+Pass `menus()` to `Orba::menus`. `actions!` needs `gpui-kit` among the app's dependencies, at Orba's version; `orba new` puts it there. A view can handle the action instead, with `.on_action(cx.listener(|this, _: &Export, window, cx| ...))` on its root element; it then runs while the keyboard is in that view.
 
 - `orba::app::open_window("Title", cx, |window, cx| view)` opens another window.
 - `Orba::keep_running()` keeps the app alive with no windows open.

@@ -195,15 +195,18 @@ pub fn new_project(parent: &Path, name: &str, template: &str, orba: &OrbaSource)
 
     let manifest = format!(
         "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n\
-         orba = {}\nanyhow = \"1\"\n\n\
+         orba = {}\nanyhow = \"1\"\n\
+         # The UI toolkit, which Orba already builds on, named so that macros\n\
+         # such as `orba::kit::actions!` work in the app. Keep it at Orba's version.\n\
+         gpui-kit = \"{kit}\"\n\n\
          # For tests that drive a window. Keep it at the version Orba uses.\n\
-         [dev-dependencies]\ngpui-kit = {{ version = \"{}\", features = [\"test-support\"] }}\n\n\
+         [dev-dependencies]\ngpui-kit = {{ version = \"{kit}\", features = [\"test-support\"] }}\n\n\
          # Dependencies are rarely debugged, and their debug info is most of a build's size.\n\
          [profile.dev.package.\"*\"]\ndebug = false\n\n\
          # For the build you ship: `cargo build --profile dist`.\n\
          [profile.dist]\ninherits = \"release\"\nlto = \"thin\"\ncodegen-units = 1\nstrip = true\n",
         orba.dependency(),
-        kit_version()
+        kit = kit_version()
     );
     let main_rs = template.main_rs.replace(TEMPLATE_TITLE, &title_of(name)).replace(TEMPLATE_ID, name);
     let files = [
@@ -396,6 +399,11 @@ mod tests {
             // The same dependency versions and build folder as the
             // workspace, so this checks the project and not the network.
             std::fs::copy(workspace.join("Cargo.lock"), folder.join("Cargo.lock")).unwrap();
+            // An app declares actions for its menus; the guide shows how.
+            let main = folder.join("src/main.rs");
+            let mut code = std::fs::read_to_string(&main).unwrap();
+            code.push_str("\n/// An action of the app's own, as the guide shows for menus.\norba::kit::actions!(app, [Probe]);\n\n#[allow(dead_code)]\nfn probe_item() -> orba::kit::MenuItem {\n    orba::app::menu_item(\"Probe\", Probe)\n}\n");
+            std::fs::write(&main, code).unwrap();
             let status = std::process::Command::new("cargo")
                 .args(["check", "--offline"])
                 .current_dir(&folder)
@@ -412,8 +420,11 @@ mod tests {
         run(&arguments(&["new", "trip-planner"]), dir.path()).unwrap();
         let app = dir.path().join("trip-planner");
 
-        // What a window test needs is already in the manifest, at Orba's version.
+        // What a window test needs is already in the manifest, at Orba's version,
+        // and the toolkit is named among the app's own dependencies too, so
+        // its macros (`actions!`) work in the app.
         let manifest = std::fs::read_to_string(app.join("Cargo.toml")).unwrap();
+        assert!(manifest.contains(&format!("[dependencies]\norba = ")) && manifest.contains(&format!("\ngpui-kit = \"{}\"\n", kit_version())), "{manifest}");
         assert!(manifest.contains(&format!("gpui-kit = {{ version = \"{}\", features = [\"test-support\"] }}", kit_version())), "{manifest}");
         assert!(kit_version().starts_with(|first: char| first.is_ascii_digit()));
 
