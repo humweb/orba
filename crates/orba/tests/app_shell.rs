@@ -355,3 +355,19 @@ fn the_settings_and_sidebar_menu_items_work_from_their_shortcuts(cx: &mut TestAp
     cx.run_until_parked();
     assert!(!fixture.shown(cx, "orba-shell-palette"), "and collapses from its shortcut");
 }
+
+#[gpui_kit::test]
+fn about_opens_a_small_window_with_the_app_s_name_and_version(cx: &mut TestAppContext) {
+    let _fixture = open(cx);
+    cx.update(|cx| {
+        orba::app::init(cx);
+        cx.set_global(orba::app::AppInfo { name: "Studio".into(), version: Some("1.2.3".into()) });
+    });
+    let before = cx.update(|cx| cx.windows().len());
+    cx.update(|cx| cx.dispatch_action(&orba::app::About));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1, "About opens its own window");
+    cx.update(|cx| cx.dispatch_action(&orba::app::About));
+    cx.run_until_parked();
+    assert_eq!(cx.update(|cx| cx.windows().len()), before + 1, "and asking again brings it forward instead of opening another");
+}

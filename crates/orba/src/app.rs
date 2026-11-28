@@ -174,7 +174,18 @@ impl Render for AboutView {
     }
 }
 
+/// The open About window, so asking again brings it forward rather than
+/// opening another.
+struct AboutWindow(gpui_kit::AnyWindowHandle);
+
+impl Global for AboutWindow {}
+
 fn show_about(cx: &mut App) {
+    if let Some(window) = cx.try_global::<AboutWindow>().map(|about| about.0)
+        && window.update(cx, |_, window, _| window.activate_window()).is_ok()
+    {
+        return;
+    }
     let info = cx.try_global::<AppInfo>().cloned().unwrap_or_default();
     let title = format!("About {}", info.name);
     let options = WindowOptions {
@@ -185,6 +196,7 @@ fn show_about(cx: &mut App) {
     };
     if let Ok((window, _)) = gpui_kit::open_window(options, cx, move |_, cx| cx.new(|_| AboutView { info })) {
         let _ = window.update(cx, |_, window, cx| crate::theme::follow_system(window, cx));
+        cx.set_global(AboutWindow(window.into()));
     }
 }
 
