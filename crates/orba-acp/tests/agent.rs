@@ -213,10 +213,12 @@ fn what_the_agent_may_not_do_and_what_goes_wrong_are_said_plainly() {
     assert!(error.contains("Nowhere") && (error.contains("not installed") || error.contains("could not start")), "{error}");
 
     // Why it could not start is given even when the program says so only
-    // after its output has closed, as a login shell can.
+    // after its output has closed, as a login shell can. (The line is run
+    // as `exec <line>`, so it starts with a program, not a shell keyword:
+    // bash, unlike zsh, refuses `exec exec`.)
     #[cfg(unix)]
     {
-        let slow = AcpAgent::command_line("Late", "exec 1>&-; sleep 0.3; echo 'late: command not found' >&2").cwd(std::env::temp_dir());
+        let slow = AcpAgent::command_line("Late", r#"sh -c 'exec 1>&-; sleep 0.3; echo "late: command not found" >&2'"#).cwd(std::env::temp_dir());
         let error = run(&Agent::new(Arc::new(slow)), vec![ChatMessage::user("hello")]).1.expect("an error");
         assert!(error.contains("not installed") && error.contains("late: command not found"), "{error}");
     }
