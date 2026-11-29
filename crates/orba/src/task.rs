@@ -217,7 +217,7 @@ impl<T> Loader<T> {
 pub struct Job<T> {
     result: Option<T>,
     error: Option<SharedString>,
-    task: Option<Task<()>>,
+    running: bool,
 }
 
 impl<T: 'static> EventEmitter<Finished> for Job<T> {}
@@ -226,25 +226,29 @@ impl<T: Send + 'static> Job<T> {
     /// A job that has not run, which redraws the view that made it
     /// whenever it changes.
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Entity<Self> {
-        let job = cx.new(|_| Self { result: None, error: None, task: None });
+        let job = cx.new(|_| Self { result: None, error: None, running: false });
         cx.observe(&job, |_, _, cx| cx.notify()).detach();
         job
     }
 
     /// Starts the action, unless one is still running. Returns whether it
-    /// started. `work` runs off the UI thread and is not stopped by
-    /// anything but the app quitting.
+    /// started. `work` runs off the UI thread and runs to its end even if
+    /// the view that started it is closed meanwhile: nothing but the app
+    /// quitting stops it.
     pub fn start(&mut self, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
-        if self.task.is_some() {
+        if self.running {
             return false;
         }
         self.error = None;
         self.result = None;
+        self.running = true;
         let work = cx.background_spawn(work);
-        self.task = Some(cx.spawn(async move |this, cx| {
+        // Detached, so the work is not dropped along with the job when
+        // its view closes; only the report back is lost then.
+        cx.spawn(async move |this, cx| {
             let outcome = work.await;
             let _ = this.update(cx, |this, cx| {
-                this.task = None;
+                this.running = false;
                 match outcome {
                     Ok(result) => {
                         this.result = Some(result);
@@ -257,7 +261,8 @@ impl<T: Send + 'static> Job<T> {
                 }
                 cx.notify();
             });
-        }));
+        })
+        .detach();
         cx.notify();
         true
     }
@@ -272,7 +277,7 @@ impl<T: Send + 'static> Job<T> {
 impl<T> Job<T> {
     /// Whether the action is under way.
     pub fn is_running(&self) -> bool {
-        self.task.is_some()
+        self.running
     }
 
     /// Why the last run failed. `None` once another is started.

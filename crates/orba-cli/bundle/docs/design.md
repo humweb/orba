@@ -143,7 +143,7 @@ Which control:
 | A number in a range | `Slider`, or a number input when the exact value matters |
 | Text | `Input`; give it a placeholder that is an example, not the label again |
 
-Two short fields that belong together (a host and its port, a first and last name) may share a row: `v_form().columns(3)` with `field().col_span(2)` on the wider one. Everything else stays one to a row.
+Two short fields that belong together (a host and its port, a first and last name) may share a row: `v_form().columns(3)` with `field().col_span(2)` on the wider one. Every other field then needs `.col_span(3)` to keep a row to itself.
 
 A switch carries its own label when it is not in a `field`: `Switch::new("notify").label("Keep me posted")`. So does `Checkbox`.
 

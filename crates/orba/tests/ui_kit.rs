@@ -249,7 +249,7 @@ fn a_notice_carries_its_way_out_and_a_footer_stays_in_view_under_a_long_page(cx:
     assert_eq!(form.in_window(cx, |window, _| window.find("offline").label().map(str::to_owned)), Some("Could not reach the server. Check the address.".into()));
     form.click(cx, "retry");
     form.view.read_with(cx, |form, _| assert_eq!(form.retried, 1));
-    form.click(cx, "orba-notice-dismiss");
+    form.click(cx, "offline-dismiss");
     assert!(!form.shown(cx, "offline"));
 
     // Save can be clicked though the content runs far below the window:
@@ -319,4 +319,31 @@ fn a_binding_written_with_cmd_is_the_platforms_main_modifier(cx: &mut TestAppCon
     keys.in_window(cx, |window, cx| window.press(&pressed, cx));
     cx.run_until_parked();
     keys.view.read_with(cx, |keys, _| assert_eq!(keys.saved, 1));
+}
+
+#[gpui_kit::test]
+fn an_action_goes_on_to_its_end_after_its_view_is_closed(cx: &mut TestAppContext) {
+    use futures::channel::oneshot;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (finish, finished) = oneshot::channel::<()>();
+    let done = Arc::new(AtomicBool::new(false));
+    let owner = cx.new(|cx| LongForm { retried: 0, dismissed: true, save: orba::task::Job::new(cx), saved: Vec::new() });
+    let flag = done.clone();
+    owner.update(cx, |form, cx| {
+        form.save.update(cx, |save, cx| {
+            save.start(cx, async move {
+                finished.await?;
+                flag.store(true, Ordering::SeqCst);
+                Ok(1)
+            })
+        })
+    });
+    cx.run_until_parked();
+    // The view, and the job with it, go away while the save is under way.
+    drop(owner);
+    cx.run_until_parked();
+    finish.send(()).expect("the work was dropped with its view");
+    cx.run_until_parked();
+    assert!(done.load(Ordering::SeqCst));
 }

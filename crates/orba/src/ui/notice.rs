@@ -35,11 +35,18 @@ pub struct Notice {
     actions: Vec<AnyElement>,
     on_dismiss: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     banner: bool,
+    style: StyleRefinement,
+}
+
+impl Styled for Notice {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
 }
 
 impl Notice {
     pub fn new(id: impl Into<ElementId>, tone: Tone, message: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), tone, title: None, message: message.into(), actions: Vec::new(), on_dismiss: None, banner: false }
+        Self { id: id.into(), tone, title: None, message: message.into(), actions: Vec::new(), on_dismiss: None, banner: false, style: StyleRefinement::default() }
     }
 
     /// Something worth knowing.
@@ -75,7 +82,8 @@ impl Notice {
     }
 
     /// Lets the user close the notice. The view decides what closing
-    /// means, usually clearing the error it was showing.
+    /// means, usually clearing the error it was showing. The close
+    /// button's id is the notice's with `-dismiss` after it.
     pub fn on_dismiss(mut self, on_dismiss: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_dismiss = Some(Box::new(on_dismiss));
         self
@@ -102,7 +110,13 @@ impl RenderOnce for Notice {
             Some(title) => format!("{title}. {}", self.message).into(),
             None => self.message.clone(),
         };
-        div()
+        // Each notice's close button has its own id, so a test can close
+        // one of two on screen.
+        let dismiss: SharedString = match &self.id {
+            ElementId::Name(name) => format!("{name}-dismiss").into(),
+            _ => "orba-notice-dismiss".into(),
+        };
+        let mut notice = div()
             .id(self.id)
             .test_support()
             .role(Role::Alert)
@@ -128,7 +142,9 @@ impl RenderOnce for Notice {
             )
             .when(!self.actions.is_empty(), |this| this.child(div().flex_none().h_flex().items_center().gap(space::SM).children(self.actions)))
             .when_some(self.on_dismiss, |this, on_dismiss| {
-                this.child(Button::new("orba-notice-dismiss").ghost().xsmall().icon(Lucide::X).tooltip(crate::locale::t("orba.action.close")).on_click(on_dismiss))
-            })
+                this.child(Button::new(dismiss).ghost().xsmall().icon(Lucide::X).tooltip(crate::locale::t("orba.action.close")).on_click(on_dismiss))
+            });
+        notice.style().refine(&self.style);
+        notice
     }
 }
