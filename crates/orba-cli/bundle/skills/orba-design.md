@@ -20,16 +20,19 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | One of many options | `select(id, options, &current, on_change)` |
 | Nothing to show yet | `EmptyState::new(icon, title).description(..).action(button)` |
 | Waiting | `Loading::new("Connecting…").on_cancel(..)` |
-| A problem with the view | `alert::Alert::error(id, message).title(..)`, also `warning`, `info`, `success` |
+| A problem with the view | `Notice::error(id, message).title(..).action(button)`, also `warning`, `info`, `success`; `.banner()`, `.on_dismiss(..)` |
 | Something just happened | `orba::notify::success(message, window, cx)` |
 | Ask before destroying | `orba::dialog::confirm_delete(name, window, cx, \|window, cx\| ..)` |
 | A figure with a caption | `Stat::new(label, value).tone(Tone::Success)` |
 | A status colour | `Tone::Danger.color(cx)`, `dot(Tone::Success, cx)`, `tag::Tag::success()` |
 | Gaps and padding | `space::SM`, `space::MD`, `space::XL` (never a bare number) |
 | Load what a view shows, off the UI thread | `orba::task::Loader` (see `docs/views.md`): latest answer wins, `cancel` stops the work |
+| Save, import, send: an action that must not run twice | `orba::task::Job`: `start` refuses while one runs; `is_running()` for the button |
+| A page's icon; buttons that stay in view under a long form | `Page::mark(element)`, `Page::footer(element)` |
+| Bind a shortcut | `cx.bind_keys([orba::app::bind("cmd-s", Save, None)])` |
 | Keep something between runs (open tabs, a pane's width) | `orba::memory::{recall, remember, Split}` |
-| Save or open a file | `orba::files::save_as(name, make, window, cx)`, `pick_file(window, cx, then)` |
-| A size, a duration, "5 minutes ago", a shortcut hint | `orba::format::{bytes, duration, ago, shortcut}` |
+| Save or open a file | `orba::files::save_as(name, make, window, cx)`, `save_with`, `pick_file(window, cx, then)`, `pick_new_file` |
+| A size, a duration, "5 minutes ago", a shortcut hint | `orba::format::{bytes, duration, ago, ago_unix, shortcut}` |
 
 `on_change` for `segmented` and `select` is given the chosen value: in a view, pass `cx.listener(|this, value: &T, _, cx| { ..; cx.notify() })`.
 
@@ -128,4 +131,4 @@ assert_eq!(plural("tasks.count", 2), "2 tasks");
 - A clickable `div` where a `Button` would do: it cannot be reached with Tab.
 - Red or green with no word beside it.
 - A "Loading…" with no hint of what, or a blank area while waiting.
-- Tests: `segmented` and `select` give each option the id `(id, index)`, so `window.click(("show", 1usize), cx)`; a `select` must be opened first with `window.click("show", cx)`. A dialog's buttons are `"ok"` and `"cancel"`.
+- Tests: `segmented` and `select` give each option the id `(id, index)`, so `window.click(("show", 1usize), cx)`; a `select` must be opened first with `window.click("show", cx)`. A dialog's buttons are `"ok"` and `"cancel"`. A `Notice` is found by its id and its message is its label. Code behind a `Debounce` runs after `cx.executor().advance_clock(..)` then `cx.run_until_parked()`.

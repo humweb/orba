@@ -43,6 +43,8 @@ impl Render for Backups {
 }
 ```
 
+- `.mark(element)` puts an icon, an avatar or a record's mark beside the title.
+- `.footer(element)` keeps a row at the foot of the page while the content scrolls. Put a long form's buttons there, so Save is never out of sight.
 - `.narrow()` keeps the content to a readable width. Use it for forms, settings and text.
 - `.fill()` gives the content all the height and does not scroll it. Use it for a page that is a table, an editor or a split view, which scroll themselves.
 - A label that ends in `…` opens something that asks for more before acting ("Restore…"). One that acts at once has none.
@@ -141,6 +143,12 @@ Which control:
 | A number in a range | `Slider`, or a number input when the exact value matters |
 | Text | `Input`; give it a placeholder that is an example, not the label again |
 
+Two short fields that belong together (a host and its port, a first and last name) may share a row: `v_form().columns(3)` with `field().col_span(2)` on the wider one. Everything else stays one to a row.
+
+A switch carries its own label when it is not in a `field`: `Switch::new("notify").label("Keep me posted")`. So does `Checkbox`.
+
+`segmented` returns the kit's `ButtonGroup`; in a toolbar make it smaller with `.small()` (import `orba::ui::Sizable as _`).
+
 An error message says what is wrong and what to do: "Enter a name.", "This does not look like an email address." Not "Invalid input", and not blame.
 
 ## Settings
@@ -158,9 +166,8 @@ Settings are a page of the shell with a menu of pages at the side and a search b
 ```rust
 use orba::icons::Lucide;
 use orba::kit::*;
-use orba::ui::alert::Alert;
 use orba::ui::button::{Button, ButtonVariants as _};
-use orba::ui::{EmptyState, Loading};
+use orba::ui::{EmptyState, Loading, Notice};
 
 /// What a list is doing.
 enum Projects {
@@ -174,7 +181,7 @@ fn projects(state: &Projects) -> AnyElement {
         // Say what is being waited for; offer Cancel if it can be long.
         Projects::Loading => Loading::new("Loading projects…").into_any_element(),
         // Say what failed and what to do about it.
-        Projects::Failed(error) => Alert::error("projects-error", error.clone()).title("Could not load projects").into_any_element(),
+        Projects::Failed(error) => Notice::error("projects-error", error.clone()).title("Could not load projects").into_any_element(),
         // Say what will be here, and offer the way to start.
         Projects::Loaded(list) if list.is_empty() => EmptyState::new(Lucide::FolderOpen, "No projects yet")
             .description("Projects you create are kept on this computer.")
@@ -190,9 +197,27 @@ Where a message goes:
 | The message | Goes |
 |---|---|
 | Is about one field | Under the field |
-| Is about the view and stays true until fixed (not connected, out of date) | An `Alert` at the top of the view |
+| Is about the view and stays true until fixed (not connected, out of date) | A `Notice` at the top of the view, with the button that puts it right |
 | Reports something that just happened and needs no answer (saved, copied) | A notification: `orba::notify::success` |
 | Must be answered before going on | A dialog |
+
+A `Notice` can carry what puts it right, and be closed:
+
+```rust
+use orba::kit::*;
+use orba::ui::button::Button;
+use orba::ui::Notice;
+
+fn offline() -> impl IntoElement {
+    Notice::error("offline", "Check the address in Settings, then try again.")
+        .title("Could not reach the server")
+        .action(Button::new("retry").label("Try again"))
+        // The view clears the error it was showing.
+        .on_dismiss(|_, _, _| {})
+}
+```
+
+`.banner()` draws it edge to edge, for the very top of a view or under a toolbar. `Notice::warning`, `info` and `success` are the other tones.
 
 Use `orba::ui::error_text(&error)` to turn an `anyhow::Error` into the line to show.
 
@@ -213,13 +238,14 @@ fn delete_button(name: SharedString) -> impl IntoElement {
 
 - The title names the thing ("Delete Quarterly report?"), the body says what is lost, and the button is the action's verb. Never "Are you sure?" with "Yes" and "No".
 - Escape and clicking away cancel.
-- `confirm_discard` asks before throwing away unsaved edits. `Confirm::new(..)` builds any other question.
+- `confirm_discard` asks before throwing away unsaved edits.
+- When more is lost than the thing named, say so: `Confirm::new("Delete Staging?").body("Its saved queries and its password are deleted too.").confirm_label("Delete").destructive().show(window, cx, |window, cx| ..)`. `cancel_label` changes the other button.
 - Destructive buttons are apart from the others and drawn with `.danger()`.
 - Do not ask about what can be undone. Do it, and offer Undo.
 
 ## Keyboard
 
-- Use `orba::app::shortcut("s")` for a binding: Cmd on macOS, Ctrl elsewhere. Use `orba::format::shortcut("cmd-s")` for the text shown in a hint: `⌘S` or `Ctrl+S`.
+- Bind keys with `cx.bind_keys([orba::app::bind("cmd-s", Save, None)])`: Cmd on macOS, Ctrl elsewhere. Use `orba::format::shortcut("cmd-s")` for the text shown in a hint: `⌘S` or `Ctrl+S`.
 - Keep the shortcuts people know: S saves, Z undoes, F finds, N makes a new one, W closes, comma opens settings, K opens the command palette.
 - Every command of the app is in a menu or registered with `registry.command(..)` so the palette finds it.
 - Enter submits a form or a dialog's main button; Escape cancels.
@@ -235,7 +261,7 @@ fn delete_button(name: SharedString) -> impl IntoElement {
 
 ## Files
 
-`orba::files::save_as`, `pick_file`, `pick_files` and `pick_folder` open the system's own dialog, do the reading and writing off the UI thread, and tell the user how it went.
+`orba::files::save_as`, `save_with`, `pick_file`, `pick_files`, `pick_folder` and `pick_new_file` open the system's own dialog, do the reading and writing off the UI thread, and tell the user how it went.
 
 ```rust,no_run
 # use orba::kit::*;
@@ -243,3 +269,7 @@ fn delete_button(name: SharedString) -> impl IntoElement {
 orba::files::save_as("report.csv", move || rows.join("\n"), window, cx);
 # }
 ```
+
+- `save_with(name, window, cx, |path| ..)` hands the chosen path to the code that writes, which may fail and returns what to tell the user. Use it when what is written depends on the name, such as its extension.
+- `pick_new_file` asks where a file the app will make later should go.
+- `pick_file_to("Import", ..)` puts that word on the dialog's button.

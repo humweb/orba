@@ -10,8 +10,7 @@
 //! ```
 //! use orba::kit::*;
 //! use orba::task::Loader;
-//! use orba::ui::alert::Alert;
-//! use orba::ui::Loading;
+//! use orba::ui::{Loading, Notice};
 //!
 //! struct Projects {
 //!     list: Entity<Loader<Vec<SharedString>>>,
@@ -40,7 +39,7 @@
 //!     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
 //!         let list = self.list.read(cx);
 //!         if let Some(error) = list.error() {
-//!             return Alert::error("projects-error", error.clone()).into_any_element();
+//!             return Notice::error("projects-error", error.clone()).into_any_element();
 //!         }
 //!         match list.value() {
 //!             // What was loaded stays on screen while it is loaded again.
@@ -143,6 +142,12 @@ impl<T: Send + 'static> Loader<T> {
         cx.notify();
     }
 
+    /// Takes the value out, leaving the loader empty: for a view that
+    /// keeps what was loaded itself, so it is not held twice.
+    pub fn take(&mut self) -> Option<T> {
+        self.value.take()
+    }
+
     /// Empties the loader and stops any attempt.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.cancel(cx);
@@ -168,6 +173,111 @@ impl<T> Loader<T> {
     /// button that started it.
     pub fn is_loading(&self) -> bool {
         self.task.is_some()
+    }
+}
+
+/// One action a view carries out off the UI thread: saving, importing,
+/// sending. Unlike a [`Loader`], an action under way is never replaced:
+/// [`Job::start`] refuses while one is running, because a save must not
+/// be dropped half done for the sake of a second click.
+///
+/// ```
+/// use orba::kit::*;
+/// use orba::task::{Finished, Job};
+/// use orba::ui::button::{Button, ButtonVariants as _};
+///
+/// struct Editor {
+///     save: Entity<Job<usize>>,
+/// }
+///
+/// impl Editor {
+///     fn new(cx: &mut Context<Self>) -> Self {
+///         let save = Job::new(cx);
+///         // Say how it went once it ends.
+///         cx.subscribe(&save, |this: &mut Self, save, event: &Finished, cx| {
+///             if *event == Finished::Loaded {
+///                 let _rows = save.update(cx, |save, _| save.take());
+///             }
+///         })
+///         .detach();
+///         Self { save }
+///     }
+/// }
+///
+/// impl Render for Editor {
+///     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+///         let busy = self.save.read(cx).is_running();
+///         // The button shows it is busy and cannot be pressed twice.
+///         Button::new("save").primary().label("Save").loading(busy).on_click(cx.listener(|this, _, _, cx| {
+///             this.save.update(cx, |save, cx| save.start(cx, async { anyhow::Ok(3) }));
+///         }))
+///     }
+/// }
+/// ```
+pub struct Job<T> {
+    result: Option<T>,
+    error: Option<SharedString>,
+    task: Option<Task<()>>,
+}
+
+impl<T: 'static> EventEmitter<Finished> for Job<T> {}
+
+impl<T: Send + 'static> Job<T> {
+    /// A job that has not run, which redraws the view that made it
+    /// whenever it changes.
+    pub fn new<V: 'static>(cx: &mut Context<V>) -> Entity<Self> {
+        let job = cx.new(|_| Self { result: None, error: None, task: None });
+        cx.observe(&job, |_, _, cx| cx.notify()).detach();
+        job
+    }
+
+    /// Starts the action, unless one is still running. Returns whether it
+    /// started. `work` runs off the UI thread and is not stopped by
+    /// anything but the app quitting.
+    pub fn start(&mut self, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
+        if self.task.is_some() {
+            return false;
+        }
+        self.error = None;
+        self.result = None;
+        let work = cx.background_spawn(work);
+        self.task = Some(cx.spawn(async move |this, cx| {
+            let outcome = work.await;
+            let _ = this.update(cx, |this, cx| {
+                this.task = None;
+                match outcome {
+                    Ok(result) => {
+                        this.result = Some(result);
+                        cx.emit(Finished::Loaded);
+                    }
+                    Err(error) => {
+                        this.error = Some(format!("{error:#}").into());
+                        cx.emit(Finished::Failed);
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        cx.notify();
+        true
+    }
+
+    /// What the last run returned, taken out. `None` if it has not
+    /// finished, failed, or was already taken.
+    pub fn take(&mut self) -> Option<T> {
+        self.result.take()
+    }
+}
+
+impl<T> Job<T> {
+    /// Whether the action is under way.
+    pub fn is_running(&self) -> bool {
+        self.task.is_some()
+    }
+
+    /// Why the last run failed. `None` once another is started.
+    pub fn error(&self) -> Option<&SharedString> {
+        self.error.as_ref()
     }
 }
 

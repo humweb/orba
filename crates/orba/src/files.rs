@@ -49,6 +49,59 @@ pub fn save_as<C: AsRef<[u8]>>(suggested: &str, make: impl FnOnce() -> C + Send 
         .detach();
 }
 
+/// Asks where to save, then hands the chosen path to `write`, which runs
+/// off the UI thread, may fail, and returns what to tell the user (such
+/// as "Exported 1,204 rows"). Use this rather than [`save_as`] when what
+/// is written depends on the name chosen, such as its extension.
+///
+/// ```no_run
+/// # use orba::kit::*;
+/// # fn export(rows: Vec<String>, window: &mut Window, cx: &mut App) {
+/// orba::files::save_with("export.csv", window, cx, move |path| {
+///     let text = if path.extension().is_some_and(|kind| kind == "json") { format!("{rows:?}") } else { rows.join("\n") };
+///     std::fs::write(path, text)?;
+///     Ok(format!("Exported {} rows", rows.len()))
+/// });
+/// # }
+/// ```
+pub fn save_with(suggested: &str, window: &mut Window, cx: &mut App, write: impl FnOnce(&Path) -> anyhow::Result<String> + Send + 'static) {
+    let picked = cx.prompt_for_new_path(&home(), Some(suggested));
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Ok(Some(path))) = picked.await else { return };
+            let name = shown(&path);
+            let written = cx.background_executor().spawn(async move { write(&path) }).await;
+            let _ = cx.update(|window, cx| match written {
+                Ok(message) => crate::notify::success(message, window, cx),
+                Err(error) => crate::notify::error(crate::t!("orba.files.save_failed", name = name, error = format!("{error:#}")), window, cx),
+            });
+        })
+        .detach();
+}
+
+/// Asks where a new file should go, suggesting a name, and hands the path
+/// to `then`. Nothing is written: for a file the app makes itself later,
+/// such as a new database.
+pub fn pick_new_file(suggested: &str, window: &mut Window, cx: &mut App, then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static) {
+    let picked = cx.prompt_for_new_path(&home(), Some(suggested));
+    window
+        .spawn(cx, async move |cx| {
+            let Ok(Ok(Some(path))) = picked.await else { return };
+            let _ = cx.update(|window, cx| then(path, window, cx));
+        })
+        .detach();
+}
+
+/// [`pick_file`], with the word on the dialog's button: "Import" rather
+/// than the system's "Open".
+pub fn pick_file_to(button: &str, window: &mut Window, cx: &mut App, then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static) {
+    pick(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(button.to_string().into()) }, window, cx, |mut paths, window, cx| {
+        if let Some(path) = paths.pop() {
+            then(path, window, cx);
+        }
+    });
+}
+
 /// Asks the user to choose one file, and hands its path to `then`. Nothing
 /// happens if they cancel.
 ///

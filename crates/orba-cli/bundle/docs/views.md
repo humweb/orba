@@ -157,9 +157,8 @@ When a view loads the thing it shows, and may be asked to load it again before t
 ```rust
 use orba::kit::*;
 use orba::task::Loader;
-use orba::ui::alert::Alert;
 use orba::ui::button::Button;
-use orba::ui::Loading;
+use orba::ui::{Loading, Notice};
 
 struct Customers {
     list: Entity<Loader<Vec<SharedString>>>,
@@ -191,7 +190,7 @@ impl Render for Customers {
         let list = self.list.read(cx);
         let refresh = Button::new("refresh").label("Refresh").loading(list.is_loading()).on_click(cx.listener(|this, _, _, cx| this.search("", cx)));
         let body = match (list.error(), list.value()) {
-            (Some(error), _) => Alert::error("customers-error", error.clone()).title("Could not load customers").into_any_element(),
+            (Some(error), _) => Notice::error("customers-error", error.clone()).title("Could not load customers").into_any_element(),
             // What was loaded stays on screen while it is loaded again.
             (None, Some(names)) => div().children(names.clone()).into_any_element(),
             (None, None) => Loading::new("Loading customers…").into_any_element(),
@@ -202,7 +201,9 @@ impl Render for Customers {
 ```
 
 - `list.cancel(cx)` stops the attempt under way and keeps what was there. Give `Loading` an `on_cancel` that calls it when the wait can be long.
-- To do more than draw the result (show a notification, move focus), subscribe: `cx.subscribe(&self.list, |this, _, event: &orba::task::Finished, cx| ..)`.
+- To do more than draw the result, subscribe: `cx.subscribe(&self.list, |this, _, event: &orba::task::Finished, cx| ..)`. When the handler needs the window (to show a notification, to move focus), use `cx.subscribe_in(&self.list, window, |this, _, event: &orba::task::Finished, window, cx| ..)`.
+- A view that keeps what was loaded itself takes it out with `list.update(cx, |list, _| list.take())`, so it is not held twice.
+- An action that must not be replaced or run twice (saving, importing, sending) is an `orba::task::Job`, not a `Loader`: `job.update(cx, |job, cx| job.start(cx, work))` refuses while one is running, and `job.read(cx).is_running()` is the button's `.loading(..)`.
 - `orba::task::Debounce` runs something a moment after the last of a run of events: `self.typed.after(Duration::from_millis(250), cx, |this, cx| this.search(..))` searches once the user stops typing.
 
 ## Remembering between runs
@@ -257,7 +258,7 @@ impl Render for Mail {
 | `segmented`, `select` | `orba::ui::{segmented, select}` | One of a few options, or of many, bound to a value |
 | Form | `orba::ui::form::{v_form, field}` | `v_form().child(field().label("Name").description("Help").required(true).child(input))` |
 | `EmptyState`, `Loading` | `orba::ui::{EmptyState, Loading}` | What a view shows with nothing in it, and while it waits |
-| `Alert` | `orba::ui::alert::Alert` | `Alert::error("id", message).title("What failed")`; also `warning`, `info`, `success` |
+| `Notice` | `orba::ui::Notice` | `Notice::error("id", message).title("What failed").action(button)`; also `warning`, `info`, `success`; `.banner()`, `.on_dismiss(..)` |
 | Confirming | `orba::dialog::{confirm_delete, confirm_discard, Confirm}` | Ask before destroying something |
 | `Card` | `orba::ui::{Card, CardHeader, CardTitle, CardContent, CardFooter}` | A bordered panel |
 | Headings | `orba::ui::typography::{h1, h2, h3, p, muted}` | `muted("text", cx)` |
@@ -332,5 +333,5 @@ impl Render for Profile {
 - **A column's child will not scroll or pushes the window taller.** The child needs `.flex_1().min_h_0()`.
 - **A subscription stops working.** Its `Subscription` was dropped. Store it in the view, or call `.detach()`.
 - **Creating entities inside `render`.** Create them once, in the view's constructor, and keep them in the struct.
-- **Keyboard shortcuts.** Write `cmd-s` on macOS and `ctrl-s` elsewhere (`orba::app::shortcut("s")` gives the right one). `secondary-s` is not understood.
+- **Keyboard shortcuts.** `cx.bind_keys([orba::app::bind("cmd-s", Save, Some("Editor"))])` is Cmd-S on macOS and Ctrl-S elsewhere. `KeyBinding::new` wants text that lives for the whole program, so a `format!` will not compile there. `secondary-s` is not understood.
 - **Blocking the UI.** A database query or HTTP call directly in a handler freezes the window. Spawn it.

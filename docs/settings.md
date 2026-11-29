@@ -35,6 +35,7 @@ fn uses(cx: &mut App) {
 - `set` saves the value and redraws every window. A view that reads the setting in `render` needs nothing more.
 - To act on a change rather than draw it, watch `orba::settings::Changed`: `cx.observe_global::<orba::settings::Changed>(..)`. Its `key` says which setting changed.
 - The value is kept in the app's settings store, which `Orba::local_data` sets up. Without one, it lasts until the app quits.
+- Reading a setting needs the app (`cx`). Code that runs off the UI thread reads the value first and takes it along: `let keep = HISTORY.get(cx); cx.background_spawn(async move { prune(keep) })`.
 - A setting can be any type that serde can write: a number, a string, an enum, a struct.
 - Start keys with the app's name. Keys starting `orba.` are Orba's own.
 

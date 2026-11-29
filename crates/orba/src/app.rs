@@ -271,7 +271,22 @@ pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new("f11", ToggleFullScreen, None)]);
 }
 
-/// A shortcut with the platform's main modifier: Cmd on macOS, Ctrl elsewhere.
+/// Binds keys to an action, for `cx.bind_keys([..])`. Write the
+/// platform's main modifier as `cmd`: `bind("cmd-s", Save, None)` is Cmd-S
+/// on macOS and Ctrl-S elsewhere. `context` limits the binding to views
+/// with that key context.
+///
+/// Call it once as the app starts: each call keeps its keys for as long
+/// as the app runs.
+pub fn bind<A: Action>(keys: &str, action: A, context: Option<&str>) -> KeyBinding {
+    let keys = if cfg!(target_os = "macos") { keys.to_string() } else { keys.split('-').map(|part| if part == "cmd" { "ctrl" } else { part }).collect::<Vec<_>>().join("-") };
+    // The keymap keeps the text for as long as the app runs.
+    KeyBinding::new(Box::leak(keys.into_boxed_str()), action, context)
+}
+
+/// The keys for a shortcut with the platform's main modifier, as text:
+/// `cmd-s` on macOS, `ctrl-s` elsewhere. For pressing keys in a test;
+/// to bind keys to an action use [`bind`].
 pub fn shortcut(key: &str) -> String {
     format!("{}-{key}", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" })
 }

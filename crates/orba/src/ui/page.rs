@@ -31,11 +31,13 @@ pub struct Page {
     children: Vec<AnyElement>,
     max_width: Option<Pixels>,
     fill: bool,
+    mark: Option<AnyElement>,
+    footer: Option<AnyElement>,
 }
 
 impl Page {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), description: None, actions: Vec::new(), children: Vec::new(), max_width: None, fill: false }
+        Self { title: title.into(), description: None, actions: Vec::new(), children: Vec::new(), max_width: None, fill: false, mark: None, footer: None }
     }
 
     /// One line under the title saying what the page is for.
@@ -48,6 +50,20 @@ impl Page {
     /// one goes last and is the only primary button.
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
+        self
+    }
+
+    /// Something beside the title that says what the page is about: an
+    /// icon, an avatar, a record's mark.
+    pub fn mark(mut self, mark: impl IntoElement) -> Self {
+        self.mark = Some(mark.into_any_element());
+        self
+    }
+
+    /// A row that stays at the foot of the page while the content
+    /// scrolls: a long form's buttons, so Save is never out of sight.
+    pub fn footer(mut self, footer: impl IntoElement) -> Self {
+        self.footer = Some(footer.into_any_element());
         self
     }
 
@@ -80,28 +96,34 @@ impl RenderOnce for Page {
             .justify_between()
             .gap(space::LG)
             .child(
+                div().h_flex().items_center().gap(space::MD).min_w_0().when_some(self.mark, |this, mark| this.child(div().flex_none().child(mark))).child(
                 div()
                     .v_flex()
                     .gap(space::XS)
                     .min_w_0()
                     .child(div().text_xl().font_semibold().line_height(relative(1.2)).child(self.title))
                     .when_some(self.description, |this, description| this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(description))),
+                ),
             )
             .when(!self.actions.is_empty(), |this| this.child(div().flex_none().h_flex().items_center().gap(space::SM).children(self.actions)));
         let column = |this: Div| this.v_flex().w_full().when_some(self.max_width, |this, max| this.max_w(max));
+        let footer = self.footer.map(|footer| {
+            div().flex_none().border_t_1().border_color(cx.theme().border).child(column(div()).px(space::XL).py(space::MD).child(footer))
+        });
         if self.fill {
             div()
                 .size_full()
                 .v_flex()
                 .child(column(div()).px(space::XL).pt(space::XL).pb(space::LG).child(header))
                 .child(div().flex_1().min_h_0().v_flex().children(self.children))
+                .children(footer)
                 .into_any_element()
         } else {
             div()
-                .id("orba-page")
                 .size_full()
-                .overflow_y_scroll()
-                .child(column(div()).p(space::XL).gap(space::XL).child(header).children(self.children))
+                .v_flex()
+                .child(div().id("orba-page").flex_1().min_h_0().overflow_y_scroll().child(column(div()).p(space::XL).gap(space::XL).child(header).children(self.children)))
+                .children(footer)
                 .into_any_element()
         }
     }

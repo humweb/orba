@@ -12,12 +12,11 @@ use orba::kit::*;
 use orba::locale::{plural, t};
 use orba::settings::{Setting, SettingGroup, SettingItem, SettingPage};
 use orba::shell::AppShell;
-use orba::ui::alert::Alert;
 use orba::ui::button::{Button, ButtonVariants as _};
 use orba::ui::form::{field, v_form};
 use orba::ui::input::{Input, InputEvent, InputState};
 use orba::ui::switch::Switch;
-use orba::ui::{ActiveTheme as _, EmptyState, Loading, Page, Section, Stat, StyledExt as _, Tone, dot, segmented, select, space, width};
+use orba::ui::{ActiveTheme as _, EmptyState, Loading, Notice, Page, Section, Stat, StyledExt as _, Tone, dot, segmented, select, space, width};
 use orba::{Orba, Plugin, Registry};
 
 /// The app's preferences: where each is kept, and what it is at first.
@@ -206,8 +205,8 @@ impl Render for States {
             .child(Section::new(t("patterns.states.loading")).child(frame(Loading::new(t("patterns.states.loading_label")).on_cancel(|_, _, _| {}).into_any_element())))
             .child(
                 Section::new(t("patterns.states.failed"))
-                    .child(Alert::error("states-error", t("patterns.states.failed_body")).title(t("patterns.states.failed_title")))
-                    .child(Alert::warning("states-warning", t("patterns.states.warning_body"))),
+                    .child(Notice::error("states-error", t("patterns.states.failed_body")).title(t("patterns.states.failed_title")))
+                    .child(Notice::warning("states-warning", t("patterns.states.warning_body"))),
             )
     }
 }

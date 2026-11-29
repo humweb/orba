@@ -197,3 +197,126 @@ fn an_app_without_a_settings_store_still_changes_settings_for_the_session(cx: &m
         assert!(SPELLING.get(cx));
     });
 }
+
+/// A page with a long form, a notice with its way out, and Save.
+struct LongForm {
+    retried: usize,
+    dismissed: bool,
+    save: Entity<orba::task::Job<usize>>,
+    saved: Vec<usize>,
+}
+
+impl Render for LongForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::{InteractiveElement as _, TestSupportExt as _};
+        use orba::ui::Notice;
+        let busy = self.save.read(cx).is_running();
+        let mut page = Page::new("Connection").mark(div().id("mark").test_support().child("PG")).footer(Button::new("save").label("Save").loading(busy).on_click(cx.listener(|form, _, _, cx| {
+            form.save.update(cx, |save, cx| save.start(cx, async { anyhow::Ok(3) }));
+        })));
+        if !self.dismissed {
+            page = page.child(
+                Notice::error("offline", "Check the address.")
+                    .title("Could not reach the server")
+                    .action(Button::new("retry").label("Try again").on_click(cx.listener(|form, _, _, _| form.retried += 1)))
+                    .on_dismiss(cx.listener(|form, _, _, cx| {
+                        form.dismissed = true;
+                        cx.notify();
+                    })),
+            );
+        }
+        // Far more rows than fit in the window.
+        page.children((0..200).map(|row| div().h_8().child(format!("Field {row}"))))
+    }
+}
+
+#[gpui_kit::test]
+fn a_notice_carries_its_way_out_and_a_footer_stays_in_view_under_a_long_page(cx: &mut TestAppContext) {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+            cx.new(|cx| {
+                let save = orba::task::Job::new(cx);
+                cx.subscribe(&save, |form: &mut LongForm, save, _: &orba::task::Finished, cx| form.saved.extend(save.update(cx, |save, _| save.take()))).detach();
+                LongForm { retried: 0, dismissed: false, save, saved: Vec::new() }
+            })
+        })
+        .unwrap();
+        (window.into(), view)
+    });
+    let form = Fixture { window, view };
+    // The notice is found by its id and says its title and message.
+    assert_eq!(form.in_window(cx, |window, _| window.find("offline").label().map(str::to_owned)), Some("Could not reach the server. Check the address.".into()));
+    form.click(cx, "retry");
+    form.view.read_with(cx, |form, _| assert_eq!(form.retried, 1));
+    form.click(cx, "orba-notice-dismiss");
+    assert!(!form.shown(cx, "offline"));
+
+    // Save can be clicked though the content runs far below the window:
+    // a click needs its target on screen.
+    assert!(form.shown(cx, "mark"));
+    form.click(cx, "save");
+    form.view.read_with(cx, |form, _| assert_eq!(form.saved, [3]));
+}
+
+#[gpui_kit::test]
+fn an_action_under_way_is_not_started_again(cx: &mut TestAppContext) {
+    use futures::channel::oneshot;
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|cx| LongForm { retried: 0, dismissed: true, save: orba::task::Job::new(cx), saved: Vec::new() })).unwrap();
+        (AnyWindowHandle::from(window), view)
+    });
+    let _ = window;
+    let save = view.read_with(cx, |form, _| form.save.clone());
+    let (finish, finished) = oneshot::channel::<usize>();
+    assert!(save.update(cx, |save, cx| save.start(cx, async move { Ok(finished.await?) })));
+    cx.run_until_parked();
+    // A second press while the first is running does nothing.
+    assert!(!save.update(cx, |save, cx| save.start(cx, async { Ok(99) })));
+    assert!(save.read_with(cx, |save, _| save.is_running()));
+    finish.send(7).unwrap();
+    cx.run_until_parked();
+    assert_eq!(save.update(cx, |save, _| save.take()), Some(7));
+    // A failure is kept as text, and the job can run again.
+    assert!(save.update(cx, |save, cx| save.start(cx, async { Err(anyhow::anyhow!("disk full")) })));
+    cx.run_until_parked();
+    assert_eq!(save.read_with(cx, |save, _| save.error().cloned()).as_deref(), Some("disk full"));
+    assert!(save.update(cx, |save, cx| save.start(cx, async { Ok(1) })));
+}
+
+gpui_kit::actions!(ui_kit_test, [SaveNow]);
+
+struct Keys {
+    saved: usize,
+    focus: gpui_kit::FocusHandle,
+}
+
+impl Render for Keys {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::InteractiveElement as _;
+        div().size_full().track_focus(&self.focus).key_context("Keys").on_action(cx.listener(|keys, _: &SaveNow, _, _| keys.saved += 1))
+    }
+}
+
+#[gpui_kit::test]
+fn a_binding_written_with_cmd_is_the_platforms_main_modifier(cx: &mut TestAppContext) {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.bind_keys([orba::app::bind("cmd-shift-s", SaveNow, Some("Keys"))]);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                focus.focus(window, cx);
+                Keys { saved: 0, focus }
+            })
+        })
+        .unwrap();
+        (AnyWindowHandle::from(window), view)
+    });
+    let keys = Fixture { window, view };
+    let pressed = format!("{}-shift-s", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" });
+    keys.in_window(cx, |window, cx| window.press(&pressed, cx));
+    cx.run_until_parked();
+    keys.view.read_with(cx, |keys, _| assert_eq!(keys.saved, 1));
+}

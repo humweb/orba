@@ -177,6 +177,15 @@ Outside the window, read the view: `view.read_with(cx, |view, cx| ...)`, and cha
 
 For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, `selected(cx)`, `changes(cx)`, `is_editing(cx)`. To edit a cell as the user would, call `edit_cell(row, column, window, cx)`, then press select-all (`orba::app::shortcut("a")`), type, and press `enter`, as the sample does. `set_cell` changes what is shown without recording a change, so it does not test editing.
 
+## What a test can do with the shared pieces
+
+- `segmented("unit", ..)` gives each option the id `("unit", index)`: `window.click(("unit", 1usize), cx)`.
+- `select("zone", ..)` must be opened first: `window.click("zone", cx)`, then `window.click(("zone", 2usize), cx)`.
+- A `Notice` is found by its id; its title and message are its label.
+- A confirmation's buttons are `"ok"` and `"cancel"`.
+- Code behind a `Debounce`, and anything else that waits on a timer, runs once the clock is moved: `cx.executor().advance_clock(Duration::from_millis(300)); cx.run_until_parked();`
+- To check the app's own settings page, open `orba::settings::SettingsPage` in a test window with the app's plugin registered (`let mut registry = Registry::default(); MyPlugin.register(&mut registry); cx.set_global(registry);`), go to the page with `page.update(cx, |page, cx| page.open("name", cx))`, and click its controls. A switch in a row has the id `"check"`.
+
 ## Things that go wrong
 
 - **`recursion limit reached while expanding #[test]`.** The file glob-imports `orba::kit::*` (or `gpui_kit::*`). Name the items instead, as the sample does.
