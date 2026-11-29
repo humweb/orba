@@ -325,6 +325,9 @@ mod guides {
     guide!(Data, "data.md");
     guide!(Testing, "testing.md");
     guide!(Packaging, "packaging.md");
+    guide!(Design, "design.md");
+    guide!(SettingsGuide, "settings.md");
+    guide!(Localization, "localization.md");
     // The skills an AI coding agent is given show code too.
     guide!(SkillApp, "../.claude/skills/orba-app/SKILL.md");
     guide!(SkillViews, "../.claude/skills/orba-views/SKILL.md");
@@ -332,4 +335,5 @@ mod guides {
     guide!(SkillAssistant, "../.claude/skills/orba-assistant/SKILL.md");
     guide!(SkillData, "../.claude/skills/orba-data/SKILL.md");
     guide!(SkillTesting, "../.claude/skills/orba-testing/SKILL.md");
+    guide!(SkillDesign, "../.claude/skills/orba-design/SKILL.md");
 }

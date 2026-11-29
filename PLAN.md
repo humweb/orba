@@ -13,8 +13,10 @@ This file records what is built, what is left, and the known limits of what is b
 | Chat | `orba::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
 | Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes, and the pair an app starts in; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
+| Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
+| Languages | `orba::locale` | One catalogue of strings per language for Orba's text and the app's; plural forms; numbers written the language's way; the system's language at first, the user's choice after. Orba's text is in English, German, Spanish, French, Japanese, Brazilian Portuguese and Simplified Chinese |
 | Notifications | `orba::notify` | Toasts and operating-system notifications |
-| Settings | `orba::settings`, `orba::models` | A settings page; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, an Orba server |
+| Settings | `orba::settings`, `orba::models` | A settings page with a searchable menu of pages (General, Model, Appearance, and the app's own), where a change applies at once; preferences declared as `Setting<T>`; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, an Orba server |
 | Models | `orba-ai` | Claude, OpenAI-compatible servers, Ollama, an Orba server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
 | Coding agents | `orba-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
 | Tools | `orba-mcp`, `orba-plugin` | MCP servers, including the skills they publish, checked before use; JavaScript plugins with approval and their own tools |
@@ -129,6 +131,35 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - The database client's SQL box is a single line, with no highlighting or completion.
 - Themes cannot be created or edited inside an app. They are JSON the developer ships.
 - Past notifications are kept (`notify::history`), but there is no ready-made panel that lists them.
+
+### Design standards, settings and languages
+
+- The standards in `docs/design.md` are kept by using the shared pieces; nothing checks an app that lays a page out by hand.
+- Orba's own older screens (the chat view, the grid's toolbar, the log view) were not rebuilt on `Page` and the spacing scale. Their text is translated.
+- Keyboard reach and focus rings are the kit's. Nobody has run a screen reader over an Orba app, and contrast was checked by eye on the built-in themes only.
+- Settings rows built with `SettingField::render` (the model form, the theme and density choices, the language) have no reset button; rows built from a `Setting<T>` do.
+- A setting that fails to save is reported on standard error only.
+- The settings page sits inside the shell beside the shell's own sidebar, so a narrow window shows two side menus.
+- Translations were written by a model and not read by native speakers. They use macOS's terms where macOS and Windows differ ("Sichern", "Ajustes", "存储").
+- GPUI Kit's own text (calendar, the search box in settings, a few dialogs) has no German, Spanish or French, so those pieces stay in English in those languages.
+- Text read once when a view is made (an input's placeholder, a title given as text rather than a key, menus given with `Orba::menus` rather than `menus_with`) changes at the next start. Model provider names and hints registered by plugins are fixed when the settings page is first opened.
+- Dates are not written per language. Right-to-left languages are not laid out. Plural rules cover English-like languages, French, Japanese, Chinese, Korean, Russian, Ukrainian, Polish, Czech and Slovak; others are treated like English.
+- Errors from outside the app (databases, model providers, the file system) are shown as they arrive, mostly in English. So are the messages a model choice is refused with.
+- The language is one setting for the whole process, so tests that change it need their own test file and a lock.
+
+### Found in api-tool and db-gui, not yet in the framework
+
+Both apps built these for themselves, each differently:
+
+- Document tabs: one tab per open item, a mark for unsaved changes, close, close others, and refusing to close unsaved work.
+- A tree for a sidebar with a filter that keeps matches' parents open, remembered expansion, and data on each row.
+- A guard for background work: only the latest request's answer is used, with one busy flag, one error slot and a cancel that really stops the work.
+- Remembering the window's size and place, split sizes, open tabs and the last page between runs.
+- A key and value editor (enabled, key, value, optional secret, an empty row at the end).
+- One declaration that puts a command in a menu, binds its shortcut, lists it in the palette and gives its hint text.
+- A page's own status bar with several items, and a drawer at the foot of a page.
+- A record whose secret part is in the keychain, kept in step with its row in SQLite.
+- A file watcher.
 
 ### App shell
 

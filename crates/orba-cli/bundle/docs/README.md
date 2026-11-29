@@ -9,6 +9,9 @@ These guides are written to be read by a person or by an AI coding agent. The Ru
 | [Getting started](getting-started.md) | Starting an app, or finding your way around one |
 | [Views and state](views.md) | Writing any screen: layout, state, events, background work, common mistakes |
 | [The app shell](app-shell.md) | Pages, navigation, commands, menus, notifications, themes, icons |
+| [Design standards](design.md) | Making any page: layout, forms, states, dialogs, spacing, colour, wording |
+| [Settings](settings.md) | The app's own preferences and its pages in settings |
+| [Languages](localization.md) | Translating the app; plurals, numbers, sizes and times |
 | [Data grids and logs](data-grid.md) | Showing, searching, sorting and editing tables of data |
 | [The assistant](assistant.md) | Chat, tools the model can call, model providers, structured output, retrieval |
 | [Agents and MCP](agents-and-mcp.md) | Claude Code and other coding agents; MCP servers and their skills |

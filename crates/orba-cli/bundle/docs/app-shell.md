@@ -99,7 +99,7 @@ fn register(registry: &mut Registry) {
 }
 ```
 
-`Registry` also takes `tool(...)` (something the assistant can call), `provider(...)` (a model provider for the settings page), `model(...)` and `mcp_server(...)`. See [The assistant](assistant.md).
+`Registry` also takes `settings_page(...)` and `general_settings(...)` (the app's own pages and rows in settings; see [Settings](settings.md)), `tool(...)` (something the assistant can call), `provider(...)` (a model provider for the settings page), `model(...)` and `mcp_server(...)`. See [The assistant](assistant.md).
 
 ## Notifications
 

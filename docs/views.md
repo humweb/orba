@@ -159,6 +159,12 @@ impl Report {
 | `Button` | `orba::ui::button::{Button, ButtonVariants as _}` | `.primary()`, `.ghost()`, `.danger()`, `.icon(Lucide::Plus)`, `.small()`, `.disabled(bool)`, `.loading(bool)` |
 | `Input` | `orba::ui::input::{Input, InputState, InputEvent}` | See above |
 | `Checkbox`, `Switch` | `orba::ui::checkbox::Checkbox`, `orba::ui::switch::Switch` | `.checked(bool).on_click(|checked: &bool, window, cx| ...)`; you store the value |
+| `Page`, `Section` | `orba::ui::{Page, Section}` | The frame of every page: title, description, actions, content. See [Design standards](design.md) |
+| `segmented`, `select` | `orba::ui::{segmented, select}` | One of a few options, or of many, bound to a value |
+| Form | `orba::ui::form::{v_form, field}` | `v_form().child(field().label("Name").description("Help").required(true).child(input))` |
+| `EmptyState`, `Loading` | `orba::ui::{EmptyState, Loading}` | What a view shows with nothing in it, and while it waits |
+| `Alert` | `orba::ui::alert::Alert` | `Alert::error("id", message).title("What failed")`; also `warning`, `info`, `success` |
+| Confirming | `orba::dialog::{confirm_delete, confirm_discard, Confirm}` | Ask before destroying something |
 | `Card` | `orba::ui::{Card, CardHeader, CardTitle, CardContent, CardFooter}` | A bordered panel |
 | Headings | `orba::ui::typography::{h1, h2, h3, p, muted}` | `muted("text", cx)` |
 | `TabBar`, `Tab` | `orba::ui::tab::{Tab, TabBar}` | `.selected_index(n).on_click(cx.listener(|this, index: &usize, _, cx| ...))` |

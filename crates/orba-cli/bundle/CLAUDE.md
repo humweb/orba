@@ -21,6 +21,9 @@ GPUI Kit's API is not widely known, so do not write it from memory. The guides i
 | Anything, to find your way | `docs/README.md`, `docs/getting-started.md` |
 | A screen: layout, state, events, loading | `docs/views.md` |
 | Pages, navigation, commands, notifications, themes | `docs/app-shell.md` |
+| Any page: layout, forms, empty and error states, dialogs, wording | `docs/design.md` |
+| The app's own preferences and settings pages | `docs/settings.md` |
+| Other languages; plurals, numbers, sizes, times | `docs/localization.md` |
 | Tables of data, editing, logs | `docs/data-grid.md` |
 | Chat, tools the model calls, model providers | `docs/assistant.md` |
 | Claude Code and other agents, MCP | `docs/agents-and-mcp.md` |
@@ -28,7 +31,7 @@ GPUI Kit's API is not widely known, so do not write it from memory. The guides i
 | Tests | `docs/testing.md` |
 | Shipping | `docs/packaging.md` |
 
-Skills in `.claude/skills/` (`orba-app`, `orba-views`, `orba-data-grid`, `orba-assistant`, `orba-data`, `orba-testing`) carry the checklists for each kind of work.
+Skills in `.claude/skills/` (`orba-app`, `orba-views`, `orba-data-grid`, `orba-assistant`, `orba-data`, `orba-testing`, `orba-design`) carry the checklists for each kind of work.
 
 ## Rules
 
@@ -36,6 +39,8 @@ Skills in `.claude/skills/` (`orba-app`, `orba-views`, `orba-data-grid`, `orba-a
 - If the guides do not show a way to do something, say so. Do not invent an API.
 - After changing state in a view, call `cx.notify()`.
 - Colours come from `cx.theme()`, so light and dark both work.
+- Build pages from the shared pieces (`Page`, `Section`, `EmptyState`, `segmented`, `select`, `orba::dialog`), not by hand; `docs/design.md` lists them. Gaps come from `orba::ui::space`.
+- Text the user reads comes from the app's language file through `orba::locale::t`, called in `render`.
 - Do not make the window wait: network calls, other people's databases and anything slow go in `cx.spawn`. A quick read of the app's own small SQLite table in a handler is fine. Never query in `render`.
 - Tests live in `tests/` and import from the app's library, so keep views and stores in `src/lib.rs` and its modules, with `src/main.rs` only starting the app.
 - The guides mention examples "in the Orba repository". Those are not in this project.

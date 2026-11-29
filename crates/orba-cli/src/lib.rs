@@ -62,6 +62,9 @@ const GUIDES: &[(&str, &str)] = &[
     ("data.md", include_str!("../bundle/docs/data.md")),
     ("testing.md", include_str!("../bundle/docs/testing.md")),
     ("packaging.md", include_str!("../bundle/docs/packaging.md")),
+    ("design.md", include_str!("../bundle/docs/design.md")),
+    ("settings.md", include_str!("../bundle/docs/settings.md")),
+    ("localization.md", include_str!("../bundle/docs/localization.md")),
 ];
 
 /// The skills for AI coding agents, as they are in Orba's `.claude/skills`.
@@ -72,6 +75,7 @@ const SKILLS: &[(&str, &str)] = &[
     ("orba-assistant", include_str!("../bundle/skills/orba-assistant.md")),
     ("orba-data", include_str!("../bundle/skills/orba-data.md")),
     ("orba-testing", include_str!("../bundle/skills/orba-testing.md")),
+    ("orba-design", include_str!("../bundle/skills/orba-design.md")),
 ];
 
 /// Where an app keeps its copy of the guides: apart from its own docs.
