@@ -41,6 +41,7 @@ Skills in `.claude/skills/` (`orba-app`, `orba-views`, `orba-data-grid`, `orba-a
 - Colours come from `cx.theme()`, so light and dark both work.
 - Build pages from the shared pieces (`Page`, `Section`, `EmptyState`, `segmented`, `select`, `orba::dialog`), not by hand; `docs/design.md` lists them. Gaps come from `orba::ui::space`.
 - Text the user reads comes from the app's language file through `orba::locale::t`, called in `render`.
+- A view that loads what it shows uses `orba::task::Loader`, not a hand-kept busy flag and counter. What should survive a restart (open tabs, a pane's width) goes through `orba::memory`.
 - Do not make the window wait: network calls, other people's databases and anything slow go in `cx.spawn`. A quick read of the app's own small SQLite table in a handler is fine. Never query in `render`.
 - Tests live in `tests/` and import from the app's library, so keep views and stores in `src/lib.rs` and its modules, with `src/main.rs` only starting the app.
 - The guides mention examples "in the Orba repository". Those are not in this project.

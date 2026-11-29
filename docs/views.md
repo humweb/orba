@@ -150,6 +150,100 @@ impl Report {
 - Anything built on Tokio (HTTP, the database drivers) goes through `orba::ai::on_runtime(future)`.
 - When the handler needs the window afterwards (to show a notification, say), use `cx.spawn_in(window, async move |this, cx| ...)` and `this.update_in(cx, |this, window, cx| ...)`.
 
+## Loading something a view shows
+
+When a view loads the thing it shows, and may be asked to load it again before the first answer is back (the user types another search, picks another record, presses Refresh), use a `Loader`. It keeps the value, the error and whether it is busy, uses only the latest answer, and really stops work that is replaced or cancelled.
+
+```rust
+use orba::kit::*;
+use orba::task::Loader;
+use orba::ui::alert::Alert;
+use orba::ui::button::Button;
+use orba::ui::Loading;
+
+struct Customers {
+    list: Entity<Loader<Vec<SharedString>>>,
+}
+
+impl Customers {
+    fn new(cx: &mut Context<Self>) -> Self {
+        // The view is redrawn whenever the loader changes.
+        let mut this = Self { list: Loader::new(cx) };
+        this.search("", cx);
+        this
+    }
+
+    fn search(&mut self, query: &str, cx: &mut Context<Self>) {
+        let query = query.to_lowercase();
+        self.list.update(cx, |list, cx| {
+            // Runs off the UI thread. Wrap work that needs Tokio (HTTP,
+            // the database drivers) in `orba::ai::on_runtime(..)`.
+            list.load(cx, async move {
+                let all = ["Ada", "Grace", "Linus"];
+                anyhow::Ok(all.into_iter().filter(|name| name.to_lowercase().contains(&query)).map(SharedString::from).collect())
+            })
+        });
+    }
+}
+
+impl Render for Customers {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.list.read(cx);
+        let refresh = Button::new("refresh").label("Refresh").loading(list.is_loading()).on_click(cx.listener(|this, _, _, cx| this.search("", cx)));
+        let body = match (list.error(), list.value()) {
+            (Some(error), _) => Alert::error("customers-error", error.clone()).title("Could not load customers").into_any_element(),
+            // What was loaded stays on screen while it is loaded again.
+            (None, Some(names)) => div().children(names.clone()).into_any_element(),
+            (None, None) => Loading::new("Loading customers…").into_any_element(),
+        };
+        div().child(refresh).child(body)
+    }
+}
+```
+
+- `list.cancel(cx)` stops the attempt under way and keeps what was there. Give `Loading` an `on_cancel` that calls it when the wait can be long.
+- To do more than draw the result (show a notification, move focus), subscribe: `cx.subscribe(&self.list, |this, _, event: &orba::task::Finished, cx| ..)`.
+- `orba::task::Debounce` runs something a moment after the last of a run of events: `self.typed.after(Duration::from_millis(250), cx, |this, cx| this.search(..))` searches once the user stops typing.
+
+## Remembering between runs
+
+Orba remembers the main window's size and place, the page the shell was on and whether its sidebar was hidden. A view remembers more with `orba::memory`: what was open, which tab was showing, how wide a pane was dragged. These are not settings: they are never shown, and are written to disk a moment after the last change.
+
+```rust
+use orba::kit::*;
+use orba::memory::{self, Split};
+use orba::ui::{h_resizable, resizable_panel};
+
+struct Mail {
+    split: Split,
+    folder: String,
+}
+
+impl Mail {
+    fn new(cx: &mut Context<Self>) -> Self {
+        Self { split: Split::new("mail.split", cx), folder: memory::recall("mail.folder", cx).unwrap_or_else(|| "Inbox".into()) }
+    }
+
+    fn open(&mut self, folder: &str, cx: &mut Context<Self>) {
+        self.folder = folder.into();
+        memory::remember("mail.folder", &self.folder, cx);
+        cx.notify();
+    }
+}
+
+impl Render for Mail {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        h_resizable("mail-split")
+            .with_state(self.split.state())
+            // 260 the first time; afterwards wherever it was dragged to.
+            .child(resizable_panel().size(self.split.size(0, px(260.))).child(self.folder.clone()))
+            .child(resizable_panel().child("Messages"))
+    }
+}
+```
+
+`recall` gives `None` the first time, and also when what was kept no longer has the shape asked for, so a newer version of the app can change what it remembers without a migration. Use a `Setting` instead for anything the user chooses on purpose; see [Settings](settings.md).
+
 ## Components
 
 `orba::ui` has the components. Each is a builder: `Button::new("id").primary().label("Save")`. The ones used most:

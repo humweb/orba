@@ -14,6 +14,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes, and the pair an app starts in; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
 | Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
+| Memory and tasks | `orba::memory`, `orba::task` | The window's size and place, the shell's last page and sidebar, split sizes and anything a view asks to keep, remembered between runs; `Loader` for what a view loads (latest answer wins, cancel stops the work, the old value stays while reloading) and `Debounce` |
 | Languages | `orba::locale` | One catalogue of strings per language for Orba's text and the app's; plural forms; numbers written the language's way; the system's language at first, the user's choice after. Orba's text is in English, German, Spanish, French, Japanese, Brazilian Portuguese and Simplified Chinese |
 | Notifications | `orba::notify` | Toasts and operating-system notifications |
 | Settings | `orba::settings`, `orba::models` | A settings page with a searchable menu of pages (General, Model, Appearance, and the app's own), where a change applies at once; preferences declared as `Setting<T>`; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, an Orba server |
@@ -147,14 +148,20 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Errors from outside the app (databases, model providers, the file system) are shown as they arrive, mostly in English. So are the messages a model choice is refused with.
 - The language is one setting for the whole process, so tests that change it need their own test file and a lock.
 
+### Remembered state and background work
+
+- The main window's size and place are remembered; other windows an app opens are not.
+- A window opens at the size of its content but reports its size with its title bar, so Orba keeps the content's size. That was seen to reopen at the same size on macOS. Windows and Linux may measure differently and have not been tried; nor has reopening maximized or full screen.
+- A window last seen on a screen that is gone opens where the system puts it. Changes of screen scale are not allowed for.
+- `Loader` stops replaced or cancelled work by dropping it. Work that ignores being dropped (a blocking call on a thread of its own) runs to its end unseen.
+- What is remembered is written 400 ms after the last change and when the app quits; a crash inside that time loses it.
+
 ### Found in api-tool and db-gui, not yet in the framework
 
 Both apps built these for themselves, each differently:
 
 - Document tabs: one tab per open item, a mark for unsaved changes, close, close others, and refusing to close unsaved work.
 - A tree for a sidebar with a filter that keeps matches' parents open, remembered expansion, and data on each row.
-- A guard for background work: only the latest request's answer is used, with one busy flag, one error slot and a cancel that really stops the work.
-- Remembering the window's size and place, split sizes, open tabs and the last page between runs.
 - A key and value editor (enabled, key, value, optional secret, an empty row at the end).
 - One declaration that puts a command in a menu, binds its shortcut, lists it in the palette and gives its hint text.
 - A page's own status bar with several items, and a drawer at the foot of a page.

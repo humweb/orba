@@ -69,6 +69,9 @@ pub struct AppShell {
     /// Pages already built, by index.
     views: HashMap<usize, AnyView>,
     active: usize,
+    /// The page that was showing when the app last quit, until the first
+    /// frame, by when the pages have been added and it can be shown.
+    restore: Option<SharedString>,
     collapsed: bool,
     /// The pointer is over the collapsed sidebar's mark, which then shows
     /// the icon for opening the sidebar.
@@ -88,6 +91,8 @@ impl AppShell {
             let wanted = cx.global::<Route>().page.clone();
             if let Some(index) = this.pages.iter().position(|page| page.id == wanted) {
                 this.active = index;
+                this.restore = None;
+                this.remember_page(cx);
                 cx.notify();
             }
         });
@@ -96,7 +101,8 @@ impl AppShell {
             pages: Vec::new(),
             views: HashMap::new(),
             active: 0,
-            collapsed: false,
+            restore: crate::memory::recall(LAST_PAGE, cx),
+            collapsed: crate::memory::recall(SIDEBAR_HIDDEN, cx).unwrap_or(false),
             mark_hovered: false,
             palette: None,
             status: None,
@@ -160,10 +166,20 @@ impl AppShell {
         self.pages.get(self.active).map(|page| page.id.clone())
     }
 
+    /// Remembers the page showing, to open on it next time. Settings is
+    /// not remembered: an app that opens on its settings looks broken.
+    fn remember_page(&self, cx: &mut App) {
+        if let Some(page) = self.pages.get(self.active).filter(|page| !page.pinned) {
+            crate::memory::remember(LAST_PAGE, &page.id.to_string(), cx);
+        }
+    }
+
     /// Shows the page with this id. Returns whether there is one.
     pub fn open_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(index) = self.pages.iter().position(|page| page.id.as_ref() == id) else { return false };
         self.active = index;
+        self.restore = None;
+        self.remember_page(cx);
         self.view(index, window, cx);
         // Arriving by the sidebar or the palette carries nothing for the
         // page to show. A route already pointing here is left alone, so a
@@ -299,8 +315,15 @@ impl AppShell {
     }
 }
 
+/// Where the shell remembers the page last shown and the sidebar's state.
+const LAST_PAGE: &str = "orba.shell.page";
+const SIDEBAR_HIDDEN: &str = "orba.shell.sidebar_hidden";
+
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(index) = self.restore.take().and_then(|last| self.pages.iter().position(|page| page.id == last)) {
+            self.active = index;
+        }
         let content = self.view(self.active, window, cx);
         let muted = cx.theme().muted_foreground;
 
@@ -365,6 +388,7 @@ impl Render for AppShell {
                         this.child(div().h_flex().min_w_0().gap_2().items_center().child(mark).child(div().text_sm().font_semibold().truncate().child(self.title.clone()))).child(
                             Button::new("orba-shell-collapse").ghost().xsmall().icon(Lucide::PanelLeftClose).tooltip(crate::locale::t("orba.shell.hide_sidebar")).on_click(cx.listener(|this, _, _, cx| {
                                 this.collapsed = true;
+                                crate::memory::remember(SIDEBAR_HIDDEN, &true, cx);
                                 cx.notify();
                             })),
                         )
@@ -392,6 +416,7 @@ impl Render for AppShell {
                                 }))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.collapsed = false;
+                                    crate::memory::remember(SIDEBAR_HIDDEN, &false, cx);
                                     this.mark_hovered = false;
                                     cx.notify();
                                 }))
@@ -530,6 +555,7 @@ impl Render for AppShell {
             .on_action(cx.listener(|this, _: &CommandPalette, window, cx| this.toggle_palette(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
                 this.collapsed = !this.collapsed;
+                crate::memory::remember(SIDEBAR_HIDDEN, &this.collapsed, cx);
                 cx.notify();
             }))
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {

@@ -11,6 +11,8 @@ pub mod dialog;
 pub mod files;
 pub mod format;
 pub mod locale;
+pub mod memory;
+pub mod task;
 pub mod grid;
 pub mod icons;
 pub mod logs;
@@ -235,6 +237,7 @@ let folder = orba_data::app_data_dir(app_name)?;
                 }
                 app::init(cx);
                 grid::init(cx);
+                memory::init(cx);
                 cx.set_global(app::AppInfo { name: title.clone(), version: version.clone() });
                 if let Some(density) = density {
                     cx.set_global(density::DefaultDensity(density));
@@ -279,12 +282,17 @@ let folder = orba_data::app_data_dir(app_name)?;
 
                 let options = WindowOptions {
                     titlebar: Some(TitlebarOptions { title: Some(title), ..Default::default() }),
+                    // Where the window was last time, if it was anywhere.
+                    window_bounds: memory::window_bounds(cx),
                     ..Default::default()
                 };
                 let (window, _) = gpui_kit::open_window(options, cx, |window, cx| cx.new(|cx| build(window, cx)))
                     .expect("failed to open window");
                 // Light or dark as the system is, unless the user fixed one.
-                let _ = window.update(cx, |_, window, cx| theme::follow_system(window, cx));
+                let _ = window.update(cx, |_, window, cx| {
+                    theme::follow_system(window, cx);
+                    memory::watch_window(window, cx);
+                });
                 cx.activate(true);
             });
     }

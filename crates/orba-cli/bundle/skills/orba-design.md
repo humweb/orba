@@ -26,6 +26,8 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | A figure with a caption | `Stat::new(label, value).tone(Tone::Success)` |
 | A status colour | `Tone::Danger.color(cx)`, `dot(Tone::Success, cx)`, `tag::Tag::success()` |
 | Gaps and padding | `space::SM`, `space::MD`, `space::XL` (never a bare number) |
+| Load what a view shows, off the UI thread | `orba::task::Loader` (see `docs/views.md`): latest answer wins, `cancel` stops the work |
+| Keep something between runs (open tabs, a pane's width) | `orba::memory::{recall, remember, Split}` |
 | Save or open a file | `orba::files::save_as(name, make, window, cx)`, `pick_file(window, cx, then)` |
 | A size, a duration, "5 minutes ago", a shortcut hint | `orba::format::{bytes, duration, ago, shortcut}` |
 
