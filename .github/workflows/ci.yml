@@ -60,6 +60,8 @@ jobs:
       - run: cargo check --workspace
       - name: Tests
         continue-on-error: ${{ matrix.tests-may-fail }}
+        # A test that hangs fails the step instead of holding the runner for hours.
+        timeout-minutes: 30
         run: cargo test --workspace --all-features --no-fail-fast
 
   site:

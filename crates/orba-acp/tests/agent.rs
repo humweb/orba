@@ -23,18 +23,29 @@ fn fake(scenario: &str) -> AcpAgent {
         .direct()
 }
 
-/// Runs a turn to its end and returns everything it reported.
+/// Runs a turn to its end and returns everything it reported. A turn that
+/// has not ended after half a minute fails the test, saying what it had
+/// reported by then, rather than leaving the test waiting for ever.
 fn run(agent: &Agent, messages: Vec<ChatMessage>) -> (Vec<AgentEvent>, Option<String>) {
+    let (give_up, too_long) = futures::channel::oneshot::channel::<()>();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(30));
+        let _ = give_up.send(());
+    });
     block_on(async {
         let mut events = Vec::new();
-        let mut stream = agent.run(messages);
-        while let Some(event) = stream.next().await {
-            match event {
-                Ok(event) => events.push(event),
-                Err(error) => return (events, Some(format!("{error:#}"))),
+        let mut stream = agent.run(messages).fuse();
+        let mut too_long = too_long;
+        loop {
+            futures::select! {
+                event = stream.next() => match event {
+                    Some(Ok(event)) => events.push(event),
+                    Some(Err(error)) => return (events, Some(format!("{error:#}"))),
+                    None => return (events, None),
+                },
+                _ = too_long => panic!("the turn had not ended after 30 seconds; so far it reported {events:?}"),
             }
         }
-        (events, None)
     })
 }
 
