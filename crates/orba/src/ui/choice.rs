@@ -3,7 +3,7 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Selectable as _, Sizable as _};
+use gpui_kit::component::Selectable as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -47,7 +47,7 @@ where
     // Each option's id is the control's id with the option's place in the
     // list, so a test can click `("unit", 1)`.
     let buttons = labels.into_iter().enumerate().map(|(index, label)| Button::new(ElementId::NamedInteger(id.clone(), index as u64)).label(label).selected(Some(index) == selected));
-    ButtonGroup::new(id.clone()).outline().small().children(buttons).on_click(move |clicked: &Vec<usize>, window, cx| {
+    ButtonGroup::new(id.clone()).outline().children(buttons).on_click(move |clicked: &Vec<usize>, window, cx| {
         if let Some(value) = clicked.first().and_then(|index| values.get(*index)) {
             on_change(value, window, cx);
         }
@@ -88,7 +88,7 @@ where
     let selected = options.iter().position(|(value, _)| value == current);
     let label = selected.map(|index| options[index].1.clone()).unwrap_or_default();
     let on_change = Rc::new(on_change);
-    Button::new(id.clone()).outline().small().label(label).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
+    Button::new(id.clone()).outline().label(label).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
         for index in 0..options.len() {
             let (options, on_change) = (options.clone(), on_change.clone());
             let (label, id) = (options[index].1.clone(), id.clone());

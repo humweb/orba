@@ -153,7 +153,10 @@ fn the_settings_page_is_part_of_the_shell_and_the_status_line_follows_the_model(
 
     fixture.click(cx, "orba-nav-settings");
     assert_eq!(fixture.active(cx), "settings");
-    fixture.click(cx, "orba-settings-provider-offline");
+    // The provider is chosen from a dropdown, by its place in the list.
+    let offline = cx.read(orba::models::providers).iter().position(|spec| spec.id == "offline").unwrap();
+    fixture.click(cx, "orba-settings-provider");
+    fixture.click(cx, ("orba-settings-provider", offline));
     fixture.click(cx, "orba-settings-save");
 
     assert_eq!(fixture.label(cx, "orba-settings-status"), "Saved. Now using mock.");

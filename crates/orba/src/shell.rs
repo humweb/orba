@@ -151,7 +151,7 @@ impl AppShell {
     /// user picks a model provider and enters its key.
     pub fn with_settings(mut self) -> Self {
         let build: BuildPage = Rc::new(|window, cx| cx.new(|cx| SettingsPage::new(window, cx)).into());
-        self.pages.push(Page { id: "settings".into(), title: crate::locale::t("orba.settings.title"), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
+        self.pages.push(Page { id: "settings".into(), title: "orba.settings.title".into(), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
         self
     }
 
@@ -200,7 +200,7 @@ impl AppShell {
             .map(|page| {
                 let id = page.id.clone();
                 PaletteItem {
-                    title: crate::t!("orba.shell.go_to", page = page.title),
+                    title: crate::t!("orba.shell.go_to", page = crate::locale::text(&page.title)),
                     run: Rc::new(move |shell, window, cx| {
                         shell.open_page(&id, window, cx);
                     }),
@@ -210,7 +210,7 @@ impl AppShell {
         if let Some(registry) = cx.try_global::<Registry>() {
             for command in registry.commands() {
                 let run = command.run.clone();
-                items.push(PaletteItem { title: command.title.clone(), run: Rc::new(move |_, window, cx| run(window, cx)) });
+                items.push(PaletteItem { title: crate::locale::text(&command.title), run: Rc::new(move |_, window, cx| run(window, cx)) });
             }
         }
         items
@@ -263,15 +263,15 @@ impl AppShell {
         let spacing = crate::density::spacing(cx);
         let icon = page.icon.clone().map(|path| crate::icons::Icon::default().path(path).size(spacing.icon).text_color(icon_color));
         let label: Option<SharedString> = match (self.collapsed, icon.is_some()) {
-            (false, _) => Some(page.title.clone()),
+            (false, _) => Some(crate::locale::text(&page.title)),
             (true, true) => None,
-            (true, false) => Some(page.title.chars().next().map(|initial| initial.to_string()).unwrap_or_default().into()),
+            (true, false) => Some(crate::locale::text(&page.title).chars().next().map(|initial| initial.to_string()).unwrap_or_default().into()),
         };
         div()
             .id(SharedString::from(format!("orba-nav-{id}")))
             .test_support()
             .role(gpui_kit::Role::Button)
-            .aria_label(page.title.clone())
+            .aria_label(crate::locale::text(&page.title))
             .aria_selected(selected)
             .relative()
             .h_flex()
@@ -311,7 +311,7 @@ impl Render for AppShell {
             if page.group != heading {
                 heading = page.group.clone();
                 if let (Some(group), false) = (&heading, self.collapsed) {
-                    nav = nav.child(div().px_2().pt_3().pb_1().text_xs().font_semibold().text_color(muted).child(group.to_uppercase()));
+                    nav = nav.child(div().px_2().pt_3().pb_1().text_xs().font_semibold().text_color(muted).child(crate::locale::text(group).to_uppercase()));
                 }
             }
             nav = nav.child(self.nav_item(index, page, cx));

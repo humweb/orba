@@ -140,6 +140,14 @@ impl Setting<bool> {
     }
 }
 
+impl Setting<bool> {
+    /// A checkbox for a row of a settings page: for an option that is one
+    /// of several under a heading, where a switch would be too heavy.
+    pub fn checkbox(self) -> SettingField<bool> {
+        SettingField::checkbox(move |cx| self.get(cx), move |value, cx| self.set(value, cx)).default_value((self.default)())
+    }
+}
+
 impl Setting<String> {
     /// A text box for a row of a settings page.
     pub fn input(self) -> SettingField<SharedString> {
@@ -317,17 +325,16 @@ impl SettingsPage {
         let mut groups = Vec::new();
         let languages = locale::available();
         if languages.len() > 1 {
-            let mut options: Vec<(SharedString, SharedString)> = vec![("".into(), t("orba.settings.general.language_system"))];
-            options.extend(languages.into_iter().map(|language| (language.code.into(), language.name.into())));
-            let field = SettingField::dropdown(
-                options,
-                |cx| locale::chosen(cx).unwrap_or_default().into(),
-                |value: SharedString, cx| {
-                    if let Err(error) = locale::set(Some(value.as_ref()).filter(|code| !code.is_empty()), cx) {
+            // The first option is "follow the system", stored as no choice.
+            let mut options: Vec<(String, SharedString)> = vec![(String::new(), t("orba.settings.general.language_system"))];
+            options.extend(languages.into_iter().map(|language| (language.code, language.name.into())));
+            let field = SettingField::render(move |_, _, cx| {
+                select("orba-settings-language", options.clone(), &locale::chosen(cx).unwrap_or_default(), |code: &String, _, cx| {
+                    if let Err(error) = locale::set(Some(code.as_str()).filter(|code| !code.is_empty()), cx) {
                         eprintln!("orba: the language was not saved: {error:#}");
                     }
-                },
-            );
+                })
+            });
             groups.push(
                 SettingGroup::new()
                     .title(t("orba.settings.general.language"))
@@ -401,6 +408,7 @@ impl SettingsPage {
                 .h_flex()
                 .items_center()
                 .gap(space::MD)
+                .pt(space::SM)
                 .child(Button::new("orba-settings-save").primary().label(t("orba.action.save")).on_click(move |_, window, cx| this.update(cx, |this, cx| this.save(window, cx))))
                 .when_some(status.clone(), |row, (message, failed)| {
                     row.child(
@@ -472,6 +480,7 @@ impl Render for SettingsPage {
         let view = SettingsView::new(("orba-settings-view", self.asked))
             .default_selected_index(SelectIndex { page_ix: start, group_ix: None })
             .pages(pages.into_iter().map(|(_, page)| page));
-        div().id("orba-settings").size_full().child(view)
+        // Kept to a width at which a row's control is not far from its label.
+        div().id("orba-settings").size_full().max_w(px(1080.)).child(view)
     }
 }

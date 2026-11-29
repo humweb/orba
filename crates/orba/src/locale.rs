@@ -164,6 +164,18 @@ pub fn t(key: &str) -> SharedString {
     catalogue.lookup(key).unwrap_or(key).to_string().into()
 }
 
+/// A title that may be a key: its text in the current language if the
+/// catalogue has it, else the title as given.
+///
+/// Orba passes every title an app gives it through this (page and group
+/// names in the shell, command names in the palette), so an app can give
+/// a key where it would give a title, and the title then follows the
+/// language while the app runs.
+pub fn text(title: &str) -> SharedString {
+    let catalogue = CATALOGUE.read().unwrap();
+    catalogue.lookup(title).unwrap_or(title).to_string().into()
+}
+
 /// The text for a key, with each `{name}` in it replaced. [`t!`](crate::t)
 /// is the short way to write this.
 pub fn t_with(key: &str, values: &[(&str, &dyn Display)]) -> SharedString {

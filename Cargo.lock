@@ -7575,6 +7575,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "patterns"
+version = "0.0.1"
+dependencies = [
+ "anyhow",
+ "orba",
+]
+
+[[package]]
 name = "pbkdf2"
 version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

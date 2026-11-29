@@ -1,0 +1,9 @@
+[package]
+name = "patterns"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+orba.workspace = true
+anyhow.workspace = true
