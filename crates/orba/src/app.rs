@@ -91,6 +91,22 @@ where
     Ok(window)
 }
 
+/// Builds the app's menu bar. Kept so the menus can be built again in
+/// another language.
+pub(crate) type BuildMenus = std::rc::Rc<dyn Fn(&App) -> Vec<Menu>>;
+
+pub(crate) struct Menus(pub BuildMenus);
+
+impl gpui_kit::Global for Menus {}
+
+/// Rebuilds what was made from text when the app started: the menu bar.
+pub(crate) fn language_changed(cx: &mut App) {
+    if let Some(menus) = cx.try_global::<Menus>().map(|menus| menus.0.clone()) {
+        let built = menus(cx);
+        cx.set_menus(built);
+    }
+}
+
 /// The menus every app starts with, laid out as each platform expects.
 ///
 /// On macOS the first menu is named after the app and holds About,
@@ -102,50 +118,51 @@ where
 /// [`Orba::menus`](crate::Orba::menus).
 pub fn default_menus(app_name: impl Into<SharedString>) -> Vec<Menu> {
     use gpui_kit::base::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+    use crate::locale::t;
     let app_name = app_name.into();
     let mac = cfg!(target_os = "macos");
     let mut menus = Vec::new();
     if mac {
         menus.push(Menu::new(app_name.clone()).items([
-            MenuItem::action(format!("About {app_name}"), About),
+            MenuItem::action(crate::t!("orba.menu.about", app = app_name), About),
             MenuItem::separator(),
-            MenuItem::action("Settings\u{2026}", OpenSettings),
+            MenuItem::action(t("orba.menu.settings"), OpenSettings),
             MenuItem::separator(),
-            MenuItem::os_submenu("Services", gpui_kit::SystemMenuType::Services),
+            MenuItem::os_submenu(t("orba.menu.services"), gpui_kit::SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action(format!("Hide {app_name}"), Hide),
-            MenuItem::action("Hide Others", HideOthers),
-            MenuItem::action("Show All", ShowAll),
+            MenuItem::action(crate::t!("orba.menu.hide", app = app_name), Hide),
+            MenuItem::action(t("orba.menu.hide_others"), HideOthers),
+            MenuItem::action(t("orba.menu.show_all"), ShowAll),
             MenuItem::separator(),
-            MenuItem::action(format!("Quit {app_name}"), Quit),
+            MenuItem::action(crate::t!("orba.menu.quit", app = app_name), Quit),
         ]));
     }
-    let mut file = vec![MenuItem::action("Close Window", CloseWindow)];
+    let mut file = vec![MenuItem::action(t("orba.menu.close_window"), CloseWindow)];
     if !mac {
-        file.extend([MenuItem::separator(), MenuItem::action("Settings\u{2026}", OpenSettings), MenuItem::separator(), MenuItem::action("Exit", Quit)]);
+        file.extend([MenuItem::separator(), MenuItem::action(t("orba.menu.settings"), OpenSettings), MenuItem::separator(), MenuItem::action(t("orba.menu.exit"), Quit)]);
     }
-    menus.push(Menu::new("File").items(file));
-    menus.push(Menu::new("Edit").items([
-        MenuItem::os_action("Undo", Undo, OsAction::Undo),
-        MenuItem::os_action("Redo", Redo, OsAction::Redo),
+    menus.push(Menu::new(t("orba.menu.file")).items(file));
+    menus.push(Menu::new(t("orba.menu.edit")).items([
+        MenuItem::os_action(t("orba.menu.undo"), Undo, OsAction::Undo),
+        MenuItem::os_action(t("orba.menu.redo"), Redo, OsAction::Redo),
         MenuItem::separator(),
-        MenuItem::os_action("Cut", Cut, OsAction::Cut),
-        MenuItem::os_action("Copy", Copy, OsAction::Copy),
-        MenuItem::os_action("Paste", Paste, OsAction::Paste),
-        MenuItem::os_action("Select All", SelectAll, OsAction::SelectAll),
+        MenuItem::os_action(t("orba.menu.cut"), Cut, OsAction::Cut),
+        MenuItem::os_action(t("orba.menu.copy"), Copy, OsAction::Copy),
+        MenuItem::os_action(t("orba.menu.paste"), Paste, OsAction::Paste),
+        MenuItem::os_action(t("orba.menu.select_all"), SelectAll, OsAction::SelectAll),
     ]));
-    let mut view = vec![MenuItem::action("Command Palette\u{2026}", CommandPalette), MenuItem::action("Toggle Sidebar", ToggleSidebar)];
+    let mut view = vec![MenuItem::action(t("orba.menu.command_palette"), CommandPalette), MenuItem::action(t("orba.menu.toggle_sidebar"), ToggleSidebar)];
     // macOS adds Enter Full Screen to a menu named View by itself.
     if !mac {
-        view.extend([MenuItem::separator(), MenuItem::action("Full Screen", ToggleFullScreen)]);
+        view.extend([MenuItem::separator(), MenuItem::action(t("orba.menu.full_screen"), ToggleFullScreen)]);
     }
-    menus.push(Menu::new("View").items(view));
-    menus.push(Menu::new("Window").items([MenuItem::action("Minimize", Minimize), MenuItem::action("Zoom", Zoom), MenuItem::separator(), MenuItem::action("Close Window", CloseWindow)]));
-    let mut help = vec![MenuItem::action("Search Commands\u{2026}", CommandPalette)];
+    menus.push(Menu::new(t("orba.menu.view")).items(view));
+    menus.push(Menu::new(t("orba.menu.window")).items([MenuItem::action(t("orba.menu.minimize"), Minimize), MenuItem::action(t("orba.menu.zoom"), Zoom), MenuItem::separator(), MenuItem::action(t("orba.menu.close_window"), CloseWindow)]));
+    let mut help = vec![MenuItem::action(t("orba.menu.search_commands"), CommandPalette)];
     if !mac {
-        help.extend([MenuItem::separator(), MenuItem::action(format!("About {app_name}"), About)]);
+        help.extend([MenuItem::separator(), MenuItem::action(crate::t!("orba.menu.about", app = app_name), About)]);
     }
-    menus.push(Menu::new("Help").items(help));
+    menus.push(Menu::new(t("orba.menu.help")).items(help));
     menus
 }
 
@@ -169,8 +186,8 @@ impl Render for AboutView {
             .text_color(cx.theme().foreground)
             .child(div().size(px(56.)).rounded(px(14.)).bg(cx.theme().primary).text_color(cx.theme().primary_foreground).text_2xl().font_bold().flex().items_center().justify_center().child(initial))
             .child(div().pt_2().text_lg().font_semibold().child(self.info.name.clone()))
-            .children(self.info.version.clone().map(|version| div().text_sm().text_color(cx.theme().muted_foreground).child(format!("Version {version}"))))
-            .child(div().pt_2().text_xs().text_color(cx.theme().muted_foreground).child("Made with Orba"))
+            .children(self.info.version.clone().map(|version| div().text_sm().text_color(cx.theme().muted_foreground).child(crate::t!("orba.about.version", version = version))))
+            .child(div().pt_2().text_xs().text_color(cx.theme().muted_foreground).child(crate::locale::t("orba.about.made_with")))
     }
 }
 
@@ -187,7 +204,7 @@ fn show_about(cx: &mut App) {
         return;
     }
     let info = cx.try_global::<AppInfo>().cloned().unwrap_or_default();
-    let title = format!("About {}", info.name);
+    let title = crate::t!("orba.menu.about", app = info.name).to_string();
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions { title: Some(title.into()), ..Default::default() }),
         window_bounds: Some(gpui_kit::WindowBounds::Windowed(gpui_kit::Bounds::centered(None, gpui_kit::size(gpui_kit::px(320.), gpui_kit::px(240.)), cx))),

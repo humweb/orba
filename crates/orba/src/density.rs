@@ -83,6 +83,15 @@ impl Density {
         }
     }
 
+    /// The density's name in the app's language, for showing to the user.
+    pub fn name(self) -> gpui_kit::SharedString {
+        crate::locale::t(match self {
+            Density::Compact => "orba.density.compact",
+            Density::Comfortable => "orba.density.comfortable",
+            Density::Relaxed => "orba.density.relaxed",
+        })
+    }
+
     pub fn spacing(self) -> Spacing {
         match self {
             Density::Compact => Spacing { row: px(24.), pad_x: px(6.), pad_y: px(2.), gap: px(1.), text: px(12.), icon: px(13.), indent: px(12.), table: Size::XSmall },

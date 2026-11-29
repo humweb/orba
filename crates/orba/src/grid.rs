@@ -1104,14 +1104,14 @@ impl Rows {
                 let null = div()
                     .id("orba-grid-null")
                     .test_support()
-                    .aria_label("Set to NULL")
+                    .aria_label(crate::locale::t("orba.grid.set_null"))
                     .px_2()
                     .py_1()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .cursor_pointer()
                     .hover(|this| this.bg(cx.theme().accent))
-                    .child("Set to NULL")
+                    .child(crate::locale::t("orba.grid.set_null"))
                     // On the press, not the click: the press also takes the
                     // focus from the field, which would confirm what it holds.
                     .on_mouse_down(
@@ -1279,7 +1279,7 @@ impl TableDelegate for Rows {
         let Some(original) = self.order.get(row).copied().filter(|_| self.tracking && self.editable) else { return menu };
         let deleted = self.states.get(&original).is_some_and(|state| state.deleted);
         let table = cx.entity().downgrade();
-        let act = move |label: &'static str, action: fn(&mut Rows, usize)| {
+        let act = move |label: SharedString, action: fn(&mut Rows, usize)| {
             let table = table.clone();
             PopupMenuItem::new(label).on_click(move |_, _, cx| {
                 let _ = table.update(cx, |table, cx| {
@@ -1288,10 +1288,10 @@ impl TableDelegate for Rows {
                 });
             })
         };
-        menu.item(act("Duplicate row", |rows, row| {
+        menu.item(act(crate::locale::t("orba.grid.duplicate_row"), |rows, row| {
             rows.duplicate_row(row);
         }))
-            .item(if deleted { act("Keep row", |rows, row| rows.mark_deleted(row, false)) } else { act("Delete row", |rows, row| rows.mark_deleted(row, true)) })
+            .item(if deleted { act(crate::locale::t("orba.grid.keep_row"), |rows, row| rows.mark_deleted(row, false)) } else { act(crate::locale::t("orba.grid.delete_row"), |rows, row| rows.mark_deleted(row, true)) })
     }
 
     fn render_td(&mut self, row: usize, column: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
@@ -2119,7 +2119,11 @@ impl DataGrid {
 impl Render for DataGrid {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let (total, shown) = (self.row_count(cx), self.shown_count(cx));
-        let count = if shown == total { format!("{total} rows") } else { format!("{shown} of {total} rows") };
+        let count = if shown == total {
+            crate::locale::plural("orba.grid.rows", total as u64)
+        } else {
+            crate::locale::plural_with("orba.grid.rows_shown", total as u64, &[("shown", &crate::locale::number(shown as i64))])
+        };
         use gpui_kit::base::actions::{SelectNextColumn, SelectPrevColumn};
         div()
             .v_flex()

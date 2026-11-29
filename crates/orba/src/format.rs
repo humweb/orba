@@ -1,0 +1,145 @@
+//! Sizes, durations, times and shortcuts written for people, in the app's
+//! language. Counts of things are [`locale::plural`](crate::locale::plural).
+//!
+//! ```
+//! use std::time::Duration;
+//!
+//! assert_eq!(orba::format::bytes(2048), "2.0 KB");
+//! assert_eq!(orba::format::duration(Duration::from_millis(142)), "142 ms");
+//! assert_eq!(orba::format::duration(Duration::from_secs(95)), "1 min 35 s");
+//! ```
+
+use std::time::{Duration, SystemTime};
+
+use gpui_kit::SharedString;
+
+use crate::locale::{decimal, plural};
+
+/// A size in bytes: `512 B`, `2.0 KB`, `3.4 MB`, `1.2 GB`.
+pub fn bytes(bytes: u64) -> SharedString {
+    const KB: f64 = 1024.0;
+    let size = bytes as f64;
+    if size < KB {
+        crate::t!("orba.format.bytes", value = bytes)
+    } else if size < KB * KB {
+        crate::t!("orba.format.kilobytes", value = decimal(size / KB, 1))
+    } else if size < KB * KB * KB {
+        crate::t!("orba.format.megabytes", value = decimal(size / (KB * KB), 1))
+    } else {
+        crate::t!("orba.format.gigabytes", value = decimal(size / (KB * KB * KB), 1))
+    }
+}
+
+/// How long something took: `0.25 ms`, `142 ms`, `2.50 s`, `1 min 35 s`.
+pub fn duration(duration: Duration) -> SharedString {
+    let ms = duration.as_secs_f64() * 1000.0;
+    if ms < 1.0 {
+        crate::t!("orba.format.milliseconds", value = decimal(ms, 2))
+    } else if ms < 1000.0 {
+        crate::t!("orba.format.milliseconds", value = ms.round() as u64)
+    } else if ms < 60_000.0 {
+        crate::t!("orba.format.seconds", value = decimal(ms / 1000.0, 2))
+    } else {
+        let seconds = duration.as_secs();
+        crate::t!("orba.format.minutes_seconds", minutes = seconds / 60, seconds = seconds % 60)
+    }
+}
+
+/// How long ago a moment was: `just now`, `5 minutes ago`, `3 hours ago`,
+/// `2 days ago`. A moment in the future reads as `just now`.
+pub fn ago(then: SystemTime) -> SharedString {
+    ago_seconds(SystemTime::now().duration_since(then).map_or(0, |since| since.as_secs()))
+}
+
+/// [`ago`], for a moment kept as seconds since 1970.
+pub fn ago_unix(then: i64) -> SharedString {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64);
+    ago_seconds((now - then).max(0) as u64)
+}
+
+fn ago_seconds(seconds: u64) -> SharedString {
+    match seconds {
+        0..60 => crate::locale::t("orba.format.just_now"),
+        60..3600 => plural("orba.format.minutes_ago", seconds / 60),
+        3600..86_400 => plural("orba.format.hours_ago", seconds / 3600),
+        _ => plural("orba.format.days_ago", seconds / 86_400),
+    }
+}
+
+/// A shortcut as the platform writes it, for hints and tooltips:
+/// `shortcut("cmd-shift-k")` is `⇧⌘K` on macOS and `Ctrl+Shift+K`
+/// elsewhere. `cmd` and `ctrl` both mean the platform's main modifier, so
+/// the text from [`app::shortcut`](crate::app::shortcut) can be passed
+/// straight in.
+pub fn shortcut(keys: &str) -> String {
+    shortcut_for(keys, cfg!(target_os = "macos"))
+}
+
+fn shortcut_for(keys: &str, mac: bool) -> String {
+    let mut parts: Vec<&str> = keys.split('-').collect();
+    // A trailing `-` is the minus key itself.
+    let key = match parts.pop() {
+        Some("") => "-".to_string(),
+        Some(key) => key.to_string(),
+        None => return String::new(),
+    };
+    let has = |names: &[&str]| parts.iter().any(|part| names.contains(part));
+    let (main, shift, alt) = (has(&["cmd", "ctrl", "secondary"]), has(&["shift"]), has(&["alt", "option"]));
+    let key = match key.as_str() {
+        "enter" if mac => "\u{21a9}".to_string(),
+        "enter" => "Enter".to_string(),
+        "backspace" if mac => "\u{232b}".to_string(),
+        "backspace" => "Backspace".to_string(),
+        "escape" => "Esc".to_string(),
+        "tab" if mac => "\u{21e5}".to_string(),
+        "tab" => "Tab".to_string(),
+        "space" => "Space".to_string(),
+        "up" => "\u{2191}".to_string(),
+        "down" => "\u{2193}".to_string(),
+        "left" => "\u{2190}".to_string(),
+        "right" => "\u{2192}".to_string(),
+        other => other.to_uppercase(),
+    };
+    if mac {
+        // The order macOS menus use: Option, Shift, Command.
+        format!("{}{}{}{key}", if alt { "\u{2325}" } else { "" }, if shift { "\u{21e7}" } else { "" }, if main { "\u{2318}" } else { "" })
+    } else {
+        let mut text = String::new();
+        for (held, name) in [(main, "Ctrl"), (alt, "Alt"), (shift, "Shift")] {
+            if held {
+                text.push_str(name);
+                text.push('+');
+            }
+        }
+        text + &key
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortcuts_are_written_as_each_platform_does() {
+        assert_eq!(shortcut_for("cmd-k", true), "\u{2318}K");
+        assert_eq!(shortcut_for("ctrl-k", false), "Ctrl+K");
+        assert_eq!(shortcut_for("cmd-shift-z", true), "\u{21e7}\u{2318}Z");
+        assert_eq!(shortcut_for("ctrl-shift-z", false), "Ctrl+Shift+Z");
+        assert_eq!(shortcut_for("cmd-alt-enter", true), "\u{2325}\u{2318}\u{21a9}");
+        assert_eq!(shortcut_for("ctrl--", false), "Ctrl+-");
+        assert_eq!(shortcut_for("f11", false), "F11");
+    }
+
+    #[test]
+    fn sizes_durations_and_ages_read_naturally() {
+        assert_eq!(bytes(512), "512 B");
+        assert_eq!(bytes(3 * 1024 * 1024), "3.0 MB");
+        assert_eq!(bytes(5 * 1024 * 1024 * 1024), "5.0 GB");
+        assert_eq!(duration(Duration::from_micros(250)), "0.25 ms");
+        assert_eq!(duration(Duration::from_millis(2500)), "2.50 s");
+        assert_eq!(ago_seconds(5), "just now");
+        assert_eq!(ago_seconds(60), "1 minute ago");
+        assert_eq!(ago_seconds(7200), "2 hours ago");
+        assert_eq!(ago_seconds(3 * 86_400), "3 days ago");
+    }
+}

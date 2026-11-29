@@ -151,7 +151,7 @@ impl AppShell {
     /// user picks a model provider and enters its key.
     pub fn with_settings(mut self) -> Self {
         let build: BuildPage = Rc::new(|window, cx| cx.new(|cx| SettingsPage::new(window, cx)).into());
-        self.pages.push(Page { id: "settings".into(), title: "Settings".into(), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
+        self.pages.push(Page { id: "settings".into(), title: crate::locale::t("orba.settings.title"), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
         self
     }
 
@@ -200,7 +200,7 @@ impl AppShell {
             .map(|page| {
                 let id = page.id.clone();
                 PaletteItem {
-                    title: format!("Go to {}", page.title).into(),
+                    title: crate::t!("orba.shell.go_to", page = page.title),
                     run: Rc::new(move |shell, window, cx| {
                         shell.open_page(&id, window, cx);
                     }),
@@ -236,7 +236,7 @@ impl AppShell {
             cx.notify();
             return;
         }
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Type a command or a page\u{2026}"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::t("orba.shell.palette_placeholder")));
         query.update(cx, |query, cx| query.focus(window, cx));
         let subscription = cx.subscribe_in(&query, window, |this, _, event: &InputEvent, window, cx| match event {
             InputEvent::PressEnter { .. } => this.run_palette_item(0, window, cx),
@@ -363,7 +363,7 @@ impl Render for AppShell {
                     .py_1()
                     .when(!self.collapsed, |this| {
                         this.child(div().h_flex().min_w_0().gap_2().items_center().child(mark).child(div().text_sm().font_semibold().truncate().child(self.title.clone()))).child(
-                            Button::new("orba-shell-collapse").ghost().xsmall().icon(Lucide::PanelLeftClose).tooltip("Hide the sidebar").on_click(cx.listener(|this, _, _, cx| {
+                            Button::new("orba-shell-collapse").ghost().xsmall().icon(Lucide::PanelLeftClose).tooltip(crate::locale::t("orba.shell.hide_sidebar")).on_click(cx.listener(|this, _, _, cx| {
                                 this.collapsed = true;
                                 cx.notify();
                             })),
@@ -378,7 +378,7 @@ impl Render for AppShell {
                                 .id("orba-shell-collapse")
                                 .test_support()
                                 .role(gpui_kit::Role::Button)
-                                .aria_label("Show the sidebar")
+                                .aria_label(crate::locale::t("orba.shell.show_sidebar"))
                                 .size(px(28.))
                                 .flex()
                                 .items_center()
@@ -407,7 +407,7 @@ impl Render for AppShell {
                         .id("orba-shell-palette")
                         .test_support()
                         .role(gpui_kit::Role::Button)
-                        .aria_label("Search commands")
+                        .aria_label(crate::locale::t("orba.shell.search_commands"))
                         .h_flex()
                         .items_center()
                         .gap_2()
@@ -423,7 +423,7 @@ impl Render for AppShell {
                         .hover(|this| this.border_color(cx.theme().ring))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
                         .child(Icon::new(Lucide::Search).xsmall())
-                        .child(div().flex_1().child("Search"))
+                        .child(div().flex_1().child(crate::locale::t("orba.shell.search")))
                         .child(div().px_1().rounded(px(4.)).border_1().border_color(cx.theme().border).text_xs().child(shortcut)),
                 )
             })
@@ -434,8 +434,8 @@ impl Render for AppShell {
         // Only an app where a model can be chosen says that none has been.
         let offers_models = self.pages.iter().any(|page| page.pinned && page.id.as_ref() == "settings");
         let model_line = match &model {
-            Some(model) => format!("Model: {model}"),
-            None if offers_models => "No model chosen".to_owned(),
+            Some(model) => crate::t!("orba.shell.model", model = model).to_string(),
+            None if offers_models => crate::locale::t("orba.shell.no_model").to_string(),
             None => String::new(),
         };
         let status_bar = div()
@@ -513,7 +513,7 @@ impl Render for AppShell {
                             },
                         )))
                         .when(matches.is_empty(), |this| {
-                            this.child(div().id("orba-palette-empty").test_support().px_2().py_1p5().text_sm().text_color(muted).child("Nothing matches."))
+                            this.child(div().id("orba-palette-empty").test_support().px_2().py_1p5().text_sm().text_color(muted).child(crate::locale::t("orba.shell.no_match")))
                         }),
                 )
         });

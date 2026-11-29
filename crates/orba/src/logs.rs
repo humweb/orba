@@ -46,7 +46,7 @@ pub struct LogView {
 
 impl LogView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter lines\u{2026}"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::t("orba.logs.filter")));
         let subscription = cx.subscribe(&search, |this, search, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 let text = search.read(cx).value().to_string();
@@ -182,14 +182,15 @@ impl LogView {
 
 impl Render for LogView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use crate::locale::{number, plural, plural_with};
         let theme = cx.theme();
         let summary = match (self.shown.len() == self.lines.len(), self.dropped) {
-            (true, 0) => format!("{} lines", self.lines.len()),
-            (true, dropped) => format!("{} lines, {dropped} older dropped", self.lines.len()),
-            (false, _) => format!("{} of {} lines", self.shown.len(), self.lines.len()),
+            (true, 0) => plural("orba.logs.lines", self.lines.len() as u64),
+            (true, dropped) => plural_with("orba.logs.lines_dropped", self.lines.len() as u64, &[("dropped", &number(dropped as i64))]),
+            (false, _) => plural_with("orba.logs.lines_shown", self.lines.len() as u64, &[("shown", &number(self.shown.len() as i64))]),
         };
         let mono = theme.mono_font_family.clone();
-        let follow = Button::new("orba-logs-follow").small().label(if self.follow { "Following" } else { "Follow" });
+        let follow = Button::new("orba-logs-follow").small().label(crate::locale::t(if self.follow { "orba.logs.following" } else { "orba.logs.follow" }));
         let follow = if self.follow { follow.primary() } else { follow };
         div()
             .v_flex()
@@ -217,7 +218,7 @@ impl Render for LogView {
                         let follow = !this.follow;
                         this.set_follow(follow, cx);
                     })))
-                    .child(Button::new("orba-logs-clear").small().ghost().label("Clear").on_click(cx.listener(|this, _, _, cx| this.clear(cx)))),
+                    .child(Button::new("orba-logs-clear").small().ghost().label(crate::locale::t("orba.logs.clear")).on_click(cx.listener(|this, _, _, cx| this.clear(cx)))),
             )
             .child(
                 uniform_list("orba-logs-lines", self.shown.len(), cx.processor(Self::render_lines))

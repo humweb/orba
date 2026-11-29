@@ -7,6 +7,10 @@
 pub mod app;
 pub mod chat;
 pub mod density;
+pub mod dialog;
+pub mod files;
+pub mod format;
+pub mod locale;
 pub mod grid;
 pub mod icons;
 pub mod logs;
@@ -48,12 +52,15 @@ pub struct Orba {
     menus: Option<Vec<gpui_kit::Menu>>,
     version: Option<SharedString>,
     density: Option<density::Density>,
+    translations: Vec<(String, String)>,
+    language: Option<String>,
+    menu_builder: Option<app::BuildMenus>,
     keep_running: bool,
 }
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, menu_builder: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -112,6 +119,32 @@ impl Orba {
         self
     }
 
+    /// Like [`Self::menus`], but built again whenever the language changes,
+    /// so menus whose names come from [`locale::t`] follow it.
+    pub fn menus_with(mut self, build: impl Fn(&gpui_kit::App) -> Vec<gpui_kit::Menu> + 'static) -> Self {
+        self.menu_builder = Some(std::rc::Rc::new(build));
+        self
+    }
+
+    /// Offers the app in another language, and gives its strings: a TOML
+    /// file of keys and text (see [`locale`]). Call it for English too, to
+    /// add the app's own English strings. Orba's own text is already
+    /// translated into the languages in [`locale::BUILT_IN`].
+    ///
+    /// With more than one language the app starts in the system's, if it
+    /// has it, and the settings page lets the user choose.
+    pub fn translations(mut self, language: impl Into<String>, strings: impl Into<String>) -> Self {
+        self.translations.push((language.into(), strings.into()));
+        self
+    }
+
+    /// The language to start in, instead of the system's, until the user
+    /// chooses one on the settings page.
+    pub fn language(mut self, language: impl Into<String>) -> Self {
+        self.language = Some(language.into());
+        self
+    }
+
     /// Lets the app go on running after its last window closes, as a
     /// background or menu-bar app does. It then ends only when told to,
     /// from the Quit menu item or by calling `cx.quit()`.
@@ -162,7 +195,7 @@ let folder = orba_data::app_data_dir(app_name)?;
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, density, keep_running } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, density, translations, language, menu_builder, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
@@ -206,7 +239,22 @@ let folder = orba_data::app_data_dir(app_name)?;
                 if let Some(density) = density {
                     cx.set_global(density::DefaultDensity(density));
                 }
-                cx.set_menus(menus.unwrap_or_else(|| app::default_menus(title.clone())));
+                for (language, strings) in &translations {
+                    if let Err(error) = locale::add(language, strings) {
+                        eprintln!("orba: {error:#}");
+                    }
+                }
+                // A fixed list of menus is set once; menus that are built
+                // are built again by `locale` each time the language is set.
+                match (menu_builder, menus) {
+                    (Some(build), _) => cx.set_global(app::Menus(build)),
+                    (None, Some(menus)) => cx.set_menus(menus),
+                    (None, None) => {
+                        let title = title.clone();
+                        cx.set_global(app::Menus(std::rc::Rc::new(move |_| app::default_menus(title.clone()))));
+                    }
+                }
+                locale::start(language, cx);
                 // Closing the last window ends the app, unless it was asked to stay.
                 cx.on_window_closed(move |cx, _| {
                     if cx.windows().is_empty() && !keep_running {

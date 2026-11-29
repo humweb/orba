@@ -16,7 +16,7 @@ use orba::{Plugin, Registry};
 use orba::settings::{SettingsPage, THEME_SETTING};
 use futures::StreamExt as _;
 use gpui_kit::test::TestWindowExt as _;
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Entity, TestAppContext, Window, WindowOptions};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext, Window, WindowOptions};
 
 fn choice(provider: &str, model: &str, address: &str) -> ModelChoice {
     ModelChoice { provider: provider.into(), model: model.into(), address: address.into() }
@@ -175,9 +175,27 @@ impl Fixture {
         .unwrap()
     }
 
-    fn click(&self, cx: &mut TestAppContext, id: &'static str) {
+    fn click(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
         self.in_window(cx, |window, cx| window.click(id, cx));
         cx.run_until_parked();
+    }
+
+    /// Goes to one of the settings pages.
+    fn show(&self, cx: &mut TestAppContext, page: &'static str) {
+        self.page.update(cx, |settings, cx| settings.open(page, cx));
+        cx.run_until_parked();
+    }
+
+    /// Opens a dropdown and picks the option at a place in its list.
+    fn pick(&self, cx: &mut TestAppContext, dropdown: &'static str, index: usize) {
+        self.click(cx, dropdown);
+        self.click(cx, (dropdown, index));
+    }
+
+    /// Picks a model provider by its id.
+    fn provider(&self, cx: &mut TestAppContext, id: &str) {
+        let index = cx.read(orba::models::providers).iter().position(|spec| spec.id == id).expect("the provider is offered");
+        self.pick(cx, "orba-settings-provider", index);
     }
 
     fn type_into(&self, cx: &mut TestAppContext, id: &'static str, text: &str) {
@@ -229,12 +247,12 @@ fn entering_a_key_saves_it_to_the_credential_store_and_switches_the_model(cx: &m
 #[gpui_kit::test]
 fn a_choice_that_cannot_work_is_refused_and_nothing_changes(cx: &mut TestAppContext) {
     let fixture = fresh(cx);
-    fixture.click(cx, "orba-settings-provider-offline");
+    fixture.provider(cx, "offline");
     fixture.click(cx, "orba-settings-save");
     assert_eq!(fixture.label(cx, "orba-settings-status"), "Saved. Now using mock.");
 
     // OpenAI with a model named but no key.
-    fixture.click(cx, "orba-settings-provider-openai");
+    fixture.provider(cx, "openai");
     fixture.type_into(cx, "orba-settings-model", "some-model");
     fixture.click(cx, "orba-settings-save");
 
@@ -264,9 +282,9 @@ fn a_saved_key_can_be_replaced_or_removed_and_each_provider_keeps_its_own(cx: &m
     assert_eq!(fixture.secrets.get("anthropic-credential").unwrap().as_deref(), Some("second-key"));
 
     // Another provider has no key of its own yet.
-    fixture.click(cx, "orba-settings-provider-openai");
+    fixture.provider(cx, "openai");
     assert_eq!(fixture.label(cx, "orba-settings-secret-state"), "none");
-    fixture.click(cx, "orba-settings-provider-anthropic");
+    fixture.provider(cx, "anthropic");
     assert_eq!(fixture.label(cx, "orba-settings-secret-state"), "saved");
 
     fixture.click(cx, "orba-settings-forget");
@@ -278,13 +296,14 @@ fn a_saved_key_can_be_replaced_or_removed_and_each_provider_keeps_its_own(cx: &m
 #[gpui_kit::test]
 fn the_choice_and_the_appearance_are_there_the_next_time_the_app_opens(cx: &mut TestAppContext) {
     let fixture = fresh(cx);
-    fixture.click(cx, "orba-settings-provider-ollama");
+    fixture.provider(cx, "ollama");
     fixture.type_into(cx, "orba-settings-model", "llama-local");
     fixture.click(cx, "orba-settings-save");
-    fixture.click(cx, "orba-settings-dark");
+    fixture.show(cx, "appearance");
+    fixture.click(cx, ("orba-settings-mode", 2usize));
     assert_eq!(fixture.settings.get::<String>(THEME_SETTING).unwrap().as_deref(), Some("dark"));
     // Leave the shared theme as other tests expect to find it.
-    fixture.click(cx, "orba-settings-light");
+    fixture.click(cx, ("orba-settings-mode", 1usize));
     fixture.settings.set(THEME_SETTING, &"dark").unwrap();
 
     // A second launch over the same stores, before anything is clicked.
@@ -321,7 +340,7 @@ fn a_plugin_can_add_a_provider_that_then_works_like_the_built_in_ones(cx: &mut T
     let fixture = fresh(cx);
 
     // It is offered next to the built-in providers, with a key of its own.
-    fixture.click(cx, "orba-settings-provider-grok");
+    fixture.provider(cx, "grok");
     assert_eq!(fixture.label(cx, "orba-settings-secret-state"), "none");
     fixture.type_into(cx, "orba-settings-secret", "xai-key-1");
     fixture.click(cx, "orba-settings-save");
@@ -355,17 +374,18 @@ fn the_app_can_be_light_dark_or_follow_the_system_and_remembers_which(cx: &mut T
     // Until the user chooses, the app follows the system.
     fixture.page.read_with(cx, |_, cx| assert_eq!(theme::appearance(cx), Appearance::System));
 
-    fixture.click(cx, "orba-settings-dark");
+    fixture.show(cx, "appearance");
+    fixture.click(cx, ("orba-settings-mode", 2usize));
     fixture.page.read_with(cx, |_, cx| {
         assert_eq!(theme::appearance(cx), Appearance::Dark);
         assert!(gpui_kit::component::Theme::global(cx).is_dark());
     });
     assert_eq!(fixture.settings.get::<Appearance>(THEME_SETTING).unwrap(), Some(Appearance::Dark));
 
-    fixture.click(cx, "orba-settings-light");
+    fixture.click(cx, ("orba-settings-mode", 1usize));
     fixture.page.read_with(cx, |_, cx| assert!(!gpui_kit::component::Theme::global(cx).is_dark()));
 
-    fixture.click(cx, "orba-settings-system");
+    fixture.click(cx, ("orba-settings-mode", 0usize));
     assert_eq!(fixture.settings.get::<Appearance>(THEME_SETTING).unwrap(), Some(Appearance::System));
 }
 
@@ -375,7 +395,8 @@ fn an_apps_own_themes_can_be_chosen_one_for_light_and_one_for_dark(cx: &mut Test
     use gpui_kit::component::{ActiveTheme as _, Theme};
     let fixture = fresh(cx);
     // With only the built-in pair there is nothing to choose between.
-    assert!(fixture.in_window(cx, |window, _| window.find_all("orba-settings-theme-Default Dark").is_empty()));
+    fixture.show(cx, "appearance");
+    assert!(fixture.in_window(cx, |window, _| window.find_all("orba-settings-dark-theme").is_empty()));
 
     let added = cx.update(|cx| theme::register(BRAND_THEMES, cx)).unwrap();
     assert_eq!(added, ["Acme Dark", "Acme Paper"]);
@@ -384,9 +405,9 @@ fn an_apps_own_themes_can_be_chosen_one_for_light_and_one_for_dark(cx: &mut Test
     assert!(cx.update(|cx| theme::register("not json", cx)).is_err());
     cx.run_until_parked();
 
-    fixture.click(cx, "orba-settings-dark");
+    fixture.click(cx, ("orba-settings-mode", 2usize));
     let default_background = fixture.page.read_with(cx, |_, cx| cx.theme().background);
-    fixture.click(cx, "orba-settings-theme-Acme Dark");
+    fixture.pick(cx, "orba-settings-dark-theme", 0);
 
     fixture.page.read_with(cx, |_, cx| {
         assert_eq!(cx.theme().theme_name().as_ref(), "Acme Dark");
@@ -399,11 +420,11 @@ fn an_apps_own_themes_can_be_chosen_one_for_light_and_one_for_dark(cx: &mut Test
     assert_eq!(fixture.settings.get::<String>(theme::DARK_THEME_SETTING).unwrap().as_deref(), Some("Acme Dark"));
 
     // Switching to light shows the light theme; back to dark, the chosen one.
-    fixture.click(cx, "orba-settings-light");
+    fixture.click(cx, ("orba-settings-mode", 1usize));
     fixture.page.read_with(cx, |_, cx| assert_eq!(cx.theme().theme_name().as_ref(), "Default Light"));
-    fixture.click(cx, "orba-settings-theme-Acme Paper");
+    fixture.pick(cx, "orba-settings-light-theme", 0);
     fixture.page.read_with(cx, |_, cx| assert_eq!(cx.theme().theme_name().as_ref(), "Acme Paper"));
-    fixture.click(cx, "orba-settings-dark");
+    fixture.click(cx, ("orba-settings-mode", 2usize));
     fixture.page.read_with(cx, |_, cx| {
         assert_eq!(cx.theme().theme_name().as_ref(), "Acme Dark");
         assert_eq!(theme::appearance(cx), Appearance::Dark);
@@ -431,10 +452,11 @@ fn density_is_chosen_on_the_settings_page_and_kept(cx: &mut TestAppContext) {
     use orba::density::{self, DENSITY_SETTING, Density};
     let fixture = fresh(cx);
     assert_eq!(cx.read(density::current), Density::Comfortable);
-    fixture.click(cx, "orba-settings-density-relaxed");
+    fixture.show(cx, "appearance");
+    fixture.click(cx, ("orba-settings-density", 2usize));
     assert_eq!(cx.read(density::current), Density::Relaxed);
     assert_eq!(fixture.settings.get::<Density>(DENSITY_SETTING).unwrap(), Some(Density::Relaxed));
     assert_eq!(cx.read(density::spacing).row, gpui_kit::px(36.));
-    fixture.click(cx, "orba-settings-density-compact");
+    fixture.click(cx, ("orba-settings-density", 0usize));
     assert_eq!(cx.read(density::spacing).table, gpui_kit::component::Size::XSmall);
 }

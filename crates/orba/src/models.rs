@@ -114,9 +114,9 @@ impl ProviderSpec {
             model_optional: false,
             address_required: false,
             model_hint: String::new(),
-            address_hint: "Leave empty unless you use a gateway.".into(),
-            model_label: "Model name".into(),
-            address_label: "Address".into(),
+            address_hint: crate::locale::t("orba.settings.model.address_hint").into(),
+            model_label: crate::locale::t("orba.settings.model.model_name").into(),
+            address_label: crate::locale::t("orba.settings.model.address").into(),
             uses_model: true,
             build: Arc::new(build),
         }
@@ -128,7 +128,7 @@ impl ProviderSpec {
     pub fn openai_compatible(id: impl Into<String>, label: impl Into<String>, base_url: impl Into<String>) -> Self {
         let base_url = base_url.into();
         let label = label.into();
-        let hint = format!("The model's name as {label} lists it.");
+        let hint = crate::t!("orba.settings.model.model_hint", provider = label);
         Self::new(id, label, move |input| {
             let address = input.address.unwrap_or_else(|| base_url.clone());
             let model = OpenAiCompatible::new(address, input.model);
@@ -137,7 +137,7 @@ impl ProviderSpec {
                 None => model,
             }))
         })
-        .credential("API key")
+        .credential(crate::locale::t("orba.settings.model.api_key"))
         .model_hint(hint)
     }
 
@@ -180,7 +180,7 @@ impl ProviderSpec {
 
     /// Whether the provider has nothing to configure at all.
     pub fn needs_nothing(&self) -> bool {
-        self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty() && self.address_label == "Address"
+        self.credential.is_none() && self.model_optional && !self.address_required && self.default_model.is_empty() && self.address_label == crate::locale::t("orba.settings.model.address").as_ref()
     }
 
     #[cfg(feature = "agents")]
@@ -200,10 +200,10 @@ impl ProviderSpec {
             }))
         })
         .model_optional()
-        .model_hint(format!("Leave empty for {label}'s own choice. Otherwise a model as {label} names it; if it has none by that name, the first message says which it has."))
-        .address_hint(format!("The folder {label} reads, changes and runs things in. Leave empty for your home folder."));
-        spec.model_label = "Model".into();
-        spec.address_label = "Working folder".into();
+        .model_hint(crate::t!("orba.settings.model.agent_model_hint", provider = label))
+        .address_hint(crate::t!("orba.settings.model.agent_folder_hint", provider = label));
+        spec.model_label = crate::locale::t("orba.settings.model.agent_model").into();
+        spec.address_label = crate::locale::t("orba.settings.model.working_folder").into();
         spec
     }
 
@@ -235,17 +235,17 @@ impl ProviderSpec {
     /// Any other agent that speaks the Agent Client Protocol, started by
     /// a command the user gives.
     pub fn other_agent() -> Self {
-        let mut spec = Self::new("acp", "Other agent", |input| {
+        let mut spec = Self::new("acp", crate::locale::t("orba.settings.model.other_agent"), |input| {
             let agent = AcpAgent::command_line("Agent", input.model);
             Ok(Arc::new(match input.address {
                 Some(folder) => agent.cwd(folder),
                 None => agent,
             }))
         })
-        .model_hint("The command that starts the agent speaking the Agent Client Protocol, such as `opencode acp`.")
-        .address_hint("The folder the agent works in. Leave empty for your home folder.");
-        spec.model_label = "Command".into();
-        spec.address_label = "Working folder".into();
+        .model_hint(crate::locale::t("orba.settings.model.other_agent_command_hint"))
+        .address_hint(crate::locale::t("orba.settings.model.other_agent_folder_hint"));
+        spec.model_label = crate::locale::t("orba.settings.model.command").into();
+        spec.address_label = crate::locale::t("orba.settings.model.working_folder").into();
         spec
     }
 
@@ -276,9 +276,9 @@ impl ProviderSpec {
                 None => claude,
             }))
         })
-        .credential("API key")
+        .credential(crate::locale::t("orba.settings.model.api_key"))
         .default_model("claude-opus-5-5")
-        .model_hint("Leave empty for claude-opus-5-5.")
+        .model_hint(crate::t!("orba.settings.model.anthropic_hint", model = "claude-opus-5-5"))
     }
 
     /// OpenAI's API with the user's own key.
@@ -288,19 +288,19 @@ impl ProviderSpec {
 
     /// A model running on this machine through Ollama. Works offline.
     pub fn ollama() -> Self {
-        Self::new("ollama", "Ollama (local)", |input| {
+        Self::new("ollama", crate::locale::t("orba.settings.model.ollama"), |input| {
             Ok(Arc::new(match input.address {
                 Some(address) => OpenAiCompatible::new(address, input.model),
                 None => OpenAiCompatible::ollama(input.model),
             }))
         })
-        .model_hint("A model you have pulled, as shown by `ollama list`.")
-        .address_hint("Leave empty for Ollama on this computer.")
+        .model_hint(crate::locale::t("orba.settings.model.ollama_model_hint"))
+        .address_hint(crate::locale::t("orba.settings.model.ollama_address_hint"))
     }
 
     /// An Orba server, which holds the provider keys itself.
     pub fn orba_server() -> Self {
-        Self::new("server", "Orba server", |input| {
+        Self::new("server", crate::locale::t("orba.settings.model.server"), |input| {
             let server = RemoteModel::new(input.address.context("no address")?);
             let server = match input.credential {
                 Some(token) => server.token(token),
@@ -308,16 +308,16 @@ impl ProviderSpec {
             };
             Ok(Arc::new(if input.model.is_empty() { server } else { server.model(input.model) }))
         })
-        .credential("access token")
+        .credential(crate::locale::t("orba.settings.model.access_token"))
         .model_optional()
         .address_required()
-        .model_hint("Leave empty for the server's default.")
-        .address_hint("Where the server is, such as https://api.example.com.")
+        .model_hint(crate::locale::t("orba.settings.model.server_model_hint"))
+        .address_hint(crate::locale::t("orba.settings.model.server_address_hint"))
     }
 
     /// The built-in stand-in that needs no model at all.
     pub fn offline() -> Self {
-        Self::new("offline", "Offline demo", |_| Ok(Arc::new(MockModel::default()))).model_optional()
+        Self::new("offline", crate::locale::t("orba.settings.model.offline"), |_| Ok(Arc::new(MockModel::default()))).model_optional()
     }
 
     /// The providers every Orba app offers.

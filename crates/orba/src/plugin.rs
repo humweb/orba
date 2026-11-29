@@ -41,6 +41,8 @@ pub struct Registry {
     mcp_servers: Vec<McpServer>,
     commands: Vec<Command>,
     providers: Vec<crate::models::ProviderSpec>,
+    settings_pages: Vec<crate::settings::BuildPage>,
+    general_settings: Vec<crate::settings::BuildGroup>,
 }
 
 impl Global for Registry {}
@@ -95,6 +97,31 @@ impl Registry {
             run: Rc::new(run),
         });
         self
+    }
+
+    /// Adds a page to the app's settings, after Orba's own. `name` is what
+    /// `orba::app::navigate("settings", Some(name), cx)` opens it by. The
+    /// page is built each time settings are drawn, so text from
+    /// [`locale::t`](crate::locale::t) follows the language. See
+    /// [`settings`](crate::settings).
+    pub fn settings_page(&mut self, name: impl Into<SharedString>, build: impl Fn(&App) -> crate::settings::SettingPage + 'static) -> &mut Self {
+        self.settings_pages.push((name.into(), Rc::new(build)));
+        self
+    }
+
+    /// Adds a group of rows to the General page of the app's settings: the
+    /// place for a few preferences that do not need a page of their own.
+    pub fn general_settings(&mut self, build: impl Fn(&App) -> crate::settings::SettingGroup + 'static) -> &mut Self {
+        self.general_settings.push(Rc::new(build));
+        self
+    }
+
+    pub(crate) fn settings_pages(&self) -> &[crate::settings::BuildPage] {
+        &self.settings_pages
+    }
+
+    pub(crate) fn general_settings_built(&self) -> &[crate::settings::BuildGroup] {
+        &self.general_settings
     }
 
     pub fn models(&self) -> &[Arc<dyn ChatModel>] {

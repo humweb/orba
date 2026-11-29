@@ -123,10 +123,10 @@ fn usage_label(usage: &Usage) -> Option<String> {
     if prompt + usage.output_tokens == 0 {
         return None;
     }
-    let mut label = format!("{} tokens in \u{b7} {} out", compact(prompt), compact(usage.output_tokens));
+    let mut label = crate::t!("orba.chat.usage", input = compact(prompt), output = compact(usage.output_tokens)).to_string();
     // Cached input costs a fraction of the rest, so a high share is good news.
     if usage.cache_read_tokens > 0 {
-        label.push_str(&format!(" \u{b7} {}% from cache", usage.cache_read_tokens * 100 / prompt));
+        label.push_str(&crate::t!("orba.chat.usage_cached", percent = usage.cache_read_tokens * 100 / prompt));
     }
     Some(label)
 }
@@ -135,7 +135,7 @@ fn usage_label(usage: &Usage) -> Option<String> {
 /// same line. Agents that run their own turns report this instead of
 /// token counts.
 fn context_label(context: &ContextUse) -> String {
-    let mut label = format!("{} of {} tokens of context", compact(context.used), compact(context.size));
+    let mut label = crate::t!("orba.chat.context", used = compact(context.used), size = compact(context.size)).to_string();
     if context.size > 0 {
         label.push_str(&format!(" ({}%)", context.used * 100 / context.size));
     }
@@ -284,7 +284,7 @@ impl ChatShell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder("Message…"));
+        let input = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::t("orba.chat.placeholder")));
         let scroller = cx.new(|cx| MessageScrollerState::new(0, cx));
         let subscription =
             cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| {
@@ -311,7 +311,7 @@ impl ChatShell {
                             this.pending_writes = this.pending_writes.saturating_sub(1);
                             match result {
                                 Err(_) if this.deleted.contains(&conversation) => {}
-                                Err(error) => this.storage_error = Some(format!("Could not save history: {error:#}").into()),
+                                Err(error) => this.storage_error = Some(crate::t!("orba.chat.save_failed", error = format!("{error:#}"))),
                                 // Saving reorders the list.
                                 Ok(()) => this.refresh_conversations(),
                             }
@@ -368,7 +368,7 @@ impl ChatShell {
         let Some(store) = &self.store else { return };
         match store.conversations() {
             Ok(conversations) => self.conversations = conversations,
-            Err(error) => self.storage_error = Some(format!("Could not load history: {error:#}").into()),
+            Err(error) => self.storage_error = Some(crate::t!("orba.chat.load_failed", error = format!("{error:#}"))),
         }
     }
 
@@ -407,7 +407,7 @@ impl ChatShell {
                     }
                 }
             }
-            Err(error) => self.storage_error = Some(format!("Could not load history: {error:#}").into()),
+            Err(error) => self.storage_error = Some(crate::t!("orba.chat.load_failed", error = format!("{error:#}"))),
         }
     }
 
@@ -443,7 +443,7 @@ impl ChatShell {
             Some(id) => id,
             None => {
                 // A message that is only files is titled by the first of them.
-                let named = message.files().next().and_then(|file| file.name.clone()).unwrap_or_else(|| "Attachment".into());
+                let named = message.files().next().and_then(|file| file.name.clone()).unwrap_or_else(|| crate::locale::t("orba.chat.attachment").to_string());
                 let title: String = if text.trim().is_empty() { named } else { text.chars().take(TITLE_LENGTH).collect() };
                 match store.create_conversation(title.trim()) {
                     Ok(created) => {
@@ -452,7 +452,7 @@ impl ChatShell {
                         created.id
                     }
                     Err(error) => {
-                        self.storage_error = Some(format!("Could not save history: {error:#}").into());
+                        self.storage_error = Some(crate::t!("orba.chat.save_failed", error = format!("{error:#}")));
                         return;
                     }
                 }
@@ -659,7 +659,7 @@ impl ChatShell {
         if let (Some((id, _)), Some(store), false) = (self.renaming.take(), &self.store, title.is_empty()) {
             match store.rename_conversation(id, title) {
                 Ok(()) => self.refresh_conversations(),
-                Err(error) => self.storage_error = Some(format!("Could not rename the chat: {error:#}").into()),
+                Err(error) => self.storage_error = Some(crate::t!("orba.chat.rename_failed", error = format!("{error:#}"))),
             }
         }
         self.cancel_rename(cx);
@@ -679,7 +679,7 @@ impl ChatShell {
         self.deleted.insert(id);
         match store.delete_conversation(id) {
             Ok(()) => self.refresh_conversations(),
-            Err(error) => self.storage_error = Some(format!("Could not delete the chat: {error:#}").into()),
+            Err(error) => self.storage_error = Some(crate::t!("orba.chat.delete_failed", error = format!("{error:#}"))),
         }
         cx.notify();
     }
@@ -831,7 +831,7 @@ impl ChatShell {
             // Shown under the reply without becoming part of the conversation,
             // so it is neither saved nor sent back to the model.
             Err(error) => {
-                let note = format!("\n\n**Error:** {error:#}");
+                let note = format!("\n\n**{}** {error:#}", crate::locale::t("orba.chat.error"));
                 let text = self.reply_row(cx).0.clone();
                 text.update(cx, |text, cx| text.push_str(&note, cx));
             }
@@ -967,11 +967,11 @@ impl ChatShell {
 fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> impl IntoElement {
     let theme = cx.theme();
     let (status, status_color) = match &tool.result {
-        None if tool.awaiting_approval => ("Needs approval", theme.foreground),
-        None if tool.stopped => ("Stopped", theme.muted_foreground),
-        None => ("Running…", theme.muted_foreground),
-        Some((_, false)) => ("Done", theme.muted_foreground),
-        Some((_, true)) => ("Failed", theme.danger),
+        None if tool.awaiting_approval => (crate::locale::t("orba.chat.tool.needs_approval"), theme.foreground),
+        None if tool.stopped => (crate::locale::t("orba.chat.tool.stopped"), theme.muted_foreground),
+        None => (crate::locale::t("orba.chat.tool.running"), theme.muted_foreground),
+        Some((_, false)) => (crate::locale::t("orba.chat.tool.done"), theme.muted_foreground),
+        Some((_, true)) => (crate::locale::t("orba.chat.tool.failed"), theme.danger),
     };
     let decide = |approved: bool| {
         let shell = shell.clone();
@@ -1013,12 +1013,12 @@ fn tool_card(tool: &ToolRow, shell: &WeakEntity<ChatShell>, cx: &App) -> impl In
                     .child(
                         Button::new(SharedString::from(format!("approve-{}", tool.id)))
                             .primary()
-                            .label("Allow")
+                            .label(crate::locale::t("orba.chat.allow"))
                             .on_click(decide(true)),
                     )
                     .child(
                         Button::new(SharedString::from(format!("decline-{}", tool.id)))
-                            .label("Decline")
+                            .label(crate::locale::t("orba.chat.decline"))
                             .on_click(decide(false)),
                     ),
             )
@@ -1092,7 +1092,7 @@ impl Render for ChatShell {
                                 .id(("orba-chat-thinking", ix as u64))
                                 .test_support()
                                 .role(gpui_kit::Role::Button)
-                                .aria_label("Thinking")
+                                .aria_label(crate::locale::t("orba.chat.thinking"))
                                 .cursor_pointer()
                                 .text_xs()
                                 .child(if *open { "\u{25be} Thinking" } else { "\u{25b8} Thinking" })
@@ -1119,12 +1119,12 @@ impl Render for ChatShell {
 
         let action = if streaming {
             Button::new("orba-chat-stop")
-                .label("Stop")
+                .label(crate::locale::t("orba.chat.stop"))
                 .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
         } else {
             Button::new("orba-chat-send")
                 .primary()
-                .label("Send")
+                .label(crate::locale::t("orba.chat.send"))
                 .on_click(cx.listener(|this, _, window, cx| this.send(window, cx)))
         };
 
@@ -1147,7 +1147,7 @@ impl Render for ChatShell {
             })))
             .child(
                 Button::new("orba-chat-new")
-                    .label("New chat")
+                    .label(crate::locale::t("orba.chat.new"))
                     .on_click(cx.listener(|this, _, window, cx| this.new_chat(window, cx))),
             );
 
@@ -1201,7 +1201,7 @@ impl Render for ChatShell {
                                     Button::new("orba-chat-delete-confirm")
                                         .danger()
                                         .xsmall()
-                                        .label("Delete for good")
+                                        .label(crate::locale::t("orba.chat.delete_for_good"))
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
                                             this.delete_conversation(id, cx);
@@ -1226,7 +1226,7 @@ impl Render for ChatShell {
                                     Button::new("orba-chat-rename")
                                         .ghost()
                                         .xsmall()
-                                        .label("Rename")
+                                        .label(crate::locale::t("orba.chat.rename"))
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             cx.stop_propagation();
                                             this.start_rename(id, window, cx);
@@ -1330,7 +1330,7 @@ impl Render for ChatShell {
                     .border_color(cx.theme().border)
                     .child(
                         Button::new("orba-chat-attach")
-                            .label("Attach")
+                            .label(crate::locale::t("orba.chat.attach"))
                             .disabled(streaming)
                             .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx))),
                     )

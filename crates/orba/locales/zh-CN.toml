@@ -1,0 +1,214 @@
+# Orba's own text, in English. Every other file in this folder has the same
+# keys; a test fails when one falls behind. `{name}` is replaced when the
+# text is shown, and must be kept in translations.
+#
+# Wording: sentence case; an action is named by its verb ("Save", "Delete");
+# a message says what happened and, if something went wrong, what to do.
+
+[language]
+# This language's own name, as shown in the list of languages.
+name = "简体中文"
+
+[orba.count]
+# Used by Orba's tests of plural forms; not shown in an app.
+items.one = "{count} item"
+items.other = "{count} items"
+
+[orba.action]
+cancel = "Cancel"
+ok = "OK"
+save = "Save"
+delete = "Delete"
+remove = "Remove"
+close = "Close"
+retry = "Try again"
+choose = "Choose…"
+copy = "Copy"
+reset = "Reset"
+
+[orba.menu]
+about = "About {app}"
+settings = "Settings…"
+services = "Services"
+hide = "Hide {app}"
+hide_others = "Hide Others"
+show_all = "Show All"
+quit = "Quit {app}"
+close_window = "Close Window"
+exit = "Exit"
+file = "File"
+edit = "Edit"
+undo = "Undo"
+redo = "Redo"
+cut = "Cut"
+copy = "Copy"
+paste = "Paste"
+select_all = "Select All"
+command_palette = "Command Palette…"
+toggle_sidebar = "Toggle Sidebar"
+full_screen = "Full Screen"
+view = "View"
+window = "Window"
+minimize = "Minimize"
+zoom = "Zoom"
+search_commands = "Search Commands…"
+help = "Help"
+
+[orba.about]
+version = "Version {version}"
+made_with = "Made with Orba"
+
+[orba.shell]
+go_to = "Go to {page}"
+palette_placeholder = "Type a command or a page…"
+hide_sidebar = "Hide the sidebar"
+show_sidebar = "Show the sidebar"
+search_commands = "Search commands"
+search = "Search"
+model = "Model: {model}"
+no_model = "No model chosen"
+no_match = "Nothing matches."
+
+[orba.logs]
+filter = "Filter lines…"
+follow = "Follow"
+following = "Following"
+clear = "Clear"
+lines.one = "{count} line"
+lines.other = "{count} lines"
+lines_dropped.one = "{count} line, {dropped} older dropped"
+lines_dropped.other = "{count} lines, {dropped} older dropped"
+lines_shown.one = "{shown} of {count} line"
+lines_shown.other = "{shown} of {count} lines"
+
+[orba.grid]
+rows.one = "{count} row"
+rows.other = "{count} rows"
+rows_shown.one = "{shown} of {count} row"
+rows_shown.other = "{shown} of {count} rows"
+set_null = "Set to NULL"
+duplicate_row = "Duplicate row"
+keep_row = "Keep row"
+delete_row = "Delete row"
+
+[orba.density]
+compact = "Compact"
+comfortable = "Comfortable"
+relaxed = "Relaxed"
+
+[orba.chat]
+placeholder = "Message…"
+usage = "{input} tokens in · {output} out"
+usage_cached = " · {percent}% from cache"
+context = "{used} of {size} tokens of context"
+save_failed = "Could not save history: {error}"
+load_failed = "Could not load history: {error}"
+rename_failed = "Could not rename the chat: {error}"
+delete_failed = "Could not delete the chat: {error}"
+attachment = "Attachment"
+error = "Error:"
+allow = "Allow"
+decline = "Decline"
+thinking = "Thinking"
+stop = "Stop"
+send = "Send"
+new = "New chat"
+delete_for_good = "Delete for good"
+rename = "Rename"
+attach = "Attach"
+
+[orba.chat.tool]
+needs_approval = "Needs approval"
+stopped = "Stopped"
+running = "Running…"
+done = "Done"
+failed = "Failed"
+
+[orba.settings]
+title = "Settings"
+
+[orba.settings.general]
+title = "General"
+language = "Language"
+language_help = "Menus and most text change right away. The rest changes when the app next starts."
+language_system = "Same as the system"
+
+[orba.settings.appearance]
+title = "Appearance"
+theme = "Theme"
+mode = "Mode"
+mode_help = "Light, dark, or whichever the system is using."
+system = "Match system"
+light = "Light"
+dark = "Dark"
+light_theme = "Light theme"
+dark_theme = "Dark theme"
+layout = "Layout"
+density = "Density"
+density_help = "How much room lists and tables give each row."
+
+[orba.settings.model]
+title = "Model"
+group = "Model provider"
+provider = "Provider"
+provider_help = "Who answers when the assistant is asked something."
+nothing_needed = "Nothing to set up. Nothing leaves this computer."
+model_name = "Model name"
+address = "Address"
+address_hint = "Leave empty unless you use a gateway."
+model_hint = "The model's name as {provider} lists it."
+credential_saved = "One is saved in this computer's credential store. Type a new one to replace it."
+credential_none = "Kept in this computer's credential store, never in the app's files."
+saved = "Saved. Now using {model}."
+credential_removed = "Your {provider} {credential} was removed from this computer."
+api_key = "API key"
+access_token = "access token"
+agent_model = "Model"
+working_folder = "Working folder"
+command = "Command"
+agent_model_hint = "Leave empty for {provider}'s own choice. Otherwise a model as {provider} names it; if it has none by that name, the first message says which it has."
+agent_folder_hint = "The folder {provider} reads, changes and runs things in. Leave empty for your home folder."
+other_agent = "Other agent"
+other_agent_command_hint = "The command that starts the agent speaking the Agent Client Protocol, such as `opencode acp`."
+other_agent_folder_hint = "The folder the agent works in. Leave empty for your home folder."
+anthropic_hint = "Leave empty for {model}."
+ollama = "Ollama (local)"
+ollama_model_hint = "A model you have pulled, as shown by `ollama list`."
+ollama_address_hint = "Leave empty for Ollama on this computer."
+server = "Orba server"
+server_model_hint = "Leave empty for the server's default."
+server_address_hint = "Where the server is, such as https://api.example.com."
+offline = "Offline demo"
+
+[orba.confirm]
+delete_title = "Delete {name}?"
+delete_body = "This cannot be undone."
+discard_title = "Discard your changes?"
+discard_body = "What you changed since the last save will be lost."
+discard = "Discard"
+keep_editing = "Keep editing"
+
+[orba.state]
+loading = "Loading…"
+failed = "Something went wrong"
+
+[orba.files]
+saved = "Saved {name}"
+save_failed = "Could not save {name}: {error}"
+read_failed = "Could not read {name}: {error}"
+
+[orba.format]
+bytes = "{value} B"
+kilobytes = "{value} KB"
+megabytes = "{value} MB"
+gigabytes = "{value} GB"
+milliseconds = "{value} ms"
+seconds = "{value} s"
+minutes_seconds = "{minutes} min {seconds} s"
+just_now = "just now"
+minutes_ago.one = "{count} minute ago"
+minutes_ago.other = "{count} minutes ago"
+hours_ago.one = "{count} hour ago"
+hours_ago.other = "{count} hours ago"
+days_ago.one = "{count} day ago"
+days_ago.other = "{count} days ago"

@@ -9,8 +9,16 @@
 
 mod aspect_ratio;
 mod card;
+mod choice;
+pub mod layout;
+mod page;
+mod state;
 pub mod typography;
 
 pub use aspect_ratio::AspectRatio;
 pub use card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle};
+pub use choice::{segmented, select};
+pub use layout::{height, space, width};
+pub use page::{Page, Section};
+pub use state::{EmptyState, Loading, Stat, Tone, dot, error_text};
 pub use gpui_kit::component::*;
