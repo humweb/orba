@@ -70,6 +70,9 @@ pub struct AppShell {
     views: HashMap<usize, AnyView>,
     active: usize,
     collapsed: bool,
+    /// The pointer is over the collapsed sidebar's mark, which then shows
+    /// the icon for opening the sidebar.
+    mark_hovered: bool,
     palette: Option<Palette>,
     status: Option<SharedString>,
     focus: FocusHandle,
@@ -94,6 +97,7 @@ impl AppShell {
             views: HashMap::new(),
             active: 0,
             collapsed: false,
+            mark_hovered: false,
             palette: None,
             status: None,
             focus: cx.focus_handle(),
@@ -317,6 +321,27 @@ impl Render for AppShell {
             .gap_1()
             .children(self.pages.iter().enumerate().filter(|(_, page)| page.pinned).map(|(index, page)| self.nav_item(index, page, cx)));
 
+        // The app's mark: its initial on its accent colour.
+        let initial: String = self.title.chars().next().map(|initial| initial.to_uppercase().collect()).unwrap_or_default();
+        let make_mark = |id: &'static str| {
+            div()
+                .id(id)
+                .test_support()
+                .flex_none()
+                .size(px(22.))
+                .rounded(px(6.))
+                .bg(cx.theme().primary)
+                .text_color(cx.theme().primary_foreground)
+                .text_xs()
+                .font_bold()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(initial.clone())
+        };
+        let mark = make_mark("orba-shell-mark");
+        let mark_collapsed = make_mark("orba-shell-mark");
+
         let sidebar = div()
             .id("orba-shell-sidebar")
             .v_flex()
@@ -337,28 +362,42 @@ impl Render for AppShell {
                     .px_1()
                     .py_1()
                     .when(!self.collapsed, |this| {
-                        // The app's mark: its initial on its accent colour.
-                        let initial: String = self.title.chars().next().map(|initial| initial.to_uppercase().collect()).unwrap_or_default();
-                        this.child(
-                            div()
-                                .h_flex()
-                                .min_w_0()
-                                .gap_2()
-                                .items_center()
-                                .child(div().flex_none().size(px(22.)).rounded(px(6.)).bg(cx.theme().primary).text_color(cx.theme().primary_foreground).text_xs().font_bold().flex().items_center().justify_center().child(initial))
-                                .child(div().text_sm().font_semibold().truncate().child(self.title.clone())),
-                        )
-                    })
-                    .child(
-                        Button::new("orba-shell-collapse")
-                            .ghost()
-                            .xsmall()
-                            .icon(if self.collapsed { Lucide::PanelLeftOpen } else { Lucide::PanelLeftClose })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.collapsed = !this.collapsed;
+                        this.child(div().h_flex().min_w_0().gap_2().items_center().child(mark).child(div().text_sm().font_semibold().truncate().child(self.title.clone()))).child(
+                            Button::new("orba-shell-collapse").ghost().xsmall().icon(Lucide::PanelLeftClose).tooltip("Hide the sidebar").on_click(cx.listener(|this, _, _, cx| {
+                                this.collapsed = true;
                                 cx.notify();
                             })),
-                    ),
+                        )
+                    })
+                    .when(self.collapsed, |this| {
+                        // Collapsed, the mark stays where it was and opens
+                        // the sidebar; under the pointer it shows that icon.
+                        let hovered = self.mark_hovered;
+                        this.justify_center().child(
+                            div()
+                                .id("orba-shell-collapse")
+                                .test_support()
+                                .role(gpui_kit::Role::Button)
+                                .aria_label("Show the sidebar")
+                                .size(px(28.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .rounded(px(6.))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(cx.theme().sidebar_accent))
+                                .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                                    this.mark_hovered = *hovered;
+                                    cx.notify();
+                                }))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.collapsed = false;
+                                    this.mark_hovered = false;
+                                    cx.notify();
+                                }))
+                                .child(if hovered { Icon::new(Lucide::PanelLeftOpen).small().into_any_element() } else { mark_collapsed.into_any_element() }),
+                        )
+                    }),
             )
             .when(!self.collapsed, |this| {
                 // Looks like a search field, as that is what it opens.

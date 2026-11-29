@@ -234,6 +234,9 @@ fn the_sidebar_collapses_and_still_navigates(cx: &mut TestAppContext) {
     assert!(fixture.shown(cx, "orba-shell-palette"));
     fixture.click(cx, "orba-shell-collapse");
     assert!(!fixture.shown(cx, "orba-shell-palette"));
+    // The app's mark stays, and is what opens the sidebar again.
+    assert!(fixture.shown(cx, "orba-shell-mark"), "the collapsed sidebar lost the app's mark");
+    assert_eq!(fixture.label(cx, "orba-shell-collapse"), "Show the sidebar");
     fixture.click(cx, "orba-nav-files");
     assert_eq!(fixture.active(cx), "files");
     fixture.click(cx, "orba-shell-collapse");
