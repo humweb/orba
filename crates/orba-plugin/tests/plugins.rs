@@ -31,7 +31,7 @@ import { View, div } from "gpui-kit";
 import { readFile } from "fs/promises";
 import { record } from "host";
 record("reader: ran");
-readFile("__DIR__/data.txt", "utf8")
+readFile(__DATA__, "utf8")
   .then((text) => record(`reader: read ${text.trim()}`))
   .catch((error) => record(`reader: refused ${error.message}`));
 export default class Reader extends View {
@@ -54,7 +54,11 @@ fn write_plugin(plugins: &Path, id: &str, capabilities: &str, script: &str) {
         r#"{{ "id": "com.example.{id}", "name": "{id}", "version": "1.0.0", "entry": "main.js", "capabilities": {capabilities} }}"#
     );
     std::fs::write(dir.join("gpui-shell.json"), manifest).unwrap();
-    std::fs::write(dir.join("main.js"), script.replace("__DIR__", dir.to_str().unwrap())).unwrap();
+    // The path goes into the script as a JavaScript string, so Windows'
+    // backslashes are escaped, and it is joined by the OS rather than with
+    // `/`, which a `\\?\` path does not take as a separator.
+    let data = serde_json::to_string(dir.join("data.txt").to_str().unwrap()).unwrap();
+    std::fs::write(dir.join("main.js"), script.replace("__DATA__", &data)).unwrap();
 }
 
 impl Sandbox {

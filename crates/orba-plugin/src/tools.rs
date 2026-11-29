@@ -69,8 +69,6 @@ type Answer = oneshot::Sender<Result<String, String>>;
 struct PluginTools {
     registered: Vec<Registered>,
     calls: mpsc::UnboundedSender<Call>,
-    /// Shared with the script's `next_call`, which takes one call at a time.
-    queue: Arc<futures::lock::Mutex<mpsc::UnboundedReceiver<Call>>>,
     /// Calls the script has not answered yet. Dropping one fails its caller.
     pending: HashMap<u64, Answer>,
 }
@@ -115,7 +113,7 @@ impl ToolBridge {
         let queue = Arc::new(futures::lock::Mutex::new(queue));
         self.lock().insert(
             plugin.to_owned(),
-            PluginTools { registered: Vec::new(), calls, queue: queue.clone(), pending: HashMap::new() },
+            PluginTools { registered: Vec::new(), calls, pending: HashMap::new() },
         );
 
         let (for_register, for_finish) = (self.clone(), self.clone());

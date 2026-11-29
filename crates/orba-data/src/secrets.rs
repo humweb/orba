@@ -108,6 +108,8 @@ struct Bundled<S> {
     state: Mutex<BundleState>,
 }
 
+// Only macOS keeps secrets in one bundle; elsewhere this is used by the tests alone.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Default)]
 struct BundleState {
     /// `None` until the bundle has been read.
