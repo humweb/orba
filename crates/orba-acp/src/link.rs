@@ -145,24 +145,9 @@ impl Link {
             _child: Mutex::new(child),
         });
 
-        // The listeners hold the link only while they use it: when the
-        // last agent using the program is dropped, so is the program.
-        let listening = Arc::downgrade(&link);
-        tokio::spawn(async move {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                let Some(link) = listening.upgrade() else { return };
-                // Anything that is not a message, such as a banner, is passed over.
-                if let Ok(message) = serde_json::from_str::<Value>(&line) {
-                    link.receive(message).await;
-                }
-            }
-            if let Some(link) = listening.upgrade() {
-                link.ended();
-            }
-        });
         let noting = Arc::downgrade(&link);
-        tokio::spawn(async move {
+        // What the program writes to its error output, kept to explain why it stopped.
+        let complaints_read = tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Some(noting) = noting.upgrade() else { return };
@@ -178,6 +163,27 @@ impl Link {
             }
         });
 
+        // The listeners hold the link only while they use it: when the
+        // last agent using the program is dropped, so is the program.
+        let listening = Arc::downgrade(&link);
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let Some(link) = listening.upgrade() else { return };
+                // Anything that is not a message, such as a banner, is passed over.
+                if let Ok(message) = serde_json::from_str::<Value>(&line) {
+                    link.receive(message).await;
+                }
+            }
+            // A program that cannot start says why on its error output and
+            // exits; that is read to the end before anyone is told it stopped,
+            // so the reason is there to give. Something the program started
+            // may hold the error output open, so this waits only a moment.
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), complaints_read).await;
+            if let Some(link) = listening.upgrade() {
+                link.ended();
+            }
+        });
         // The newest version this app is willing to speak is asked for, and
         // the agent answers with that or an older one it has. Each version
         // names the parts of the greeting differently; an agent reads the

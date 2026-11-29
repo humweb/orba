@@ -212,6 +212,15 @@ fn what_the_agent_may_not_do_and_what_goes_wrong_are_said_plainly() {
     let error = run(&Agent::new(Arc::new(missing)), vec![ChatMessage::user("hello")]).1.expect("an error");
     assert!(error.contains("Nowhere") && (error.contains("not installed") || error.contains("could not start")), "{error}");
 
+    // Why it could not start is given even when the program says so only
+    // after its output has closed, as a login shell can.
+    #[cfg(unix)]
+    {
+        let slow = AcpAgent::command_line("Late", "exec 1>&-; sleep 0.3; echo 'late: command not found' >&2").cwd(std::env::temp_dir());
+        let error = run(&Agent::new(Arc::new(slow)), vec![ChatMessage::user("hello")]).1.expect("an error");
+        assert!(error.contains("not installed") && error.contains("late: command not found"), "{error}");
+    }
+
     // One that falls over mid-reply says what it said, and is started
     // afresh for the next message.
     let model = fake("normal");
