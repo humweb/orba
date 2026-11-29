@@ -142,6 +142,16 @@ impl<T: Send + 'static> Loader<T> {
         cx.notify();
     }
 
+    /// Puts the loader in its failed state with this message, for a
+    /// failure found before there was any work to start, such as a file
+    /// that could not be chosen.
+    pub fn fail(&mut self, message: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.cancel(cx);
+        self.error = Some(message.into());
+        cx.emit(Finished::Failed);
+        cx.notify();
+    }
+
     /// Takes the value out, leaving the loader empty: for a view that
     /// keeps what was loaded itself, so it is not held twice.
     pub fn take(&mut self) -> Option<T> {
@@ -218,6 +228,7 @@ pub struct Job<T> {
     result: Option<T>,
     error: Option<SharedString>,
     running: bool,
+    doing: Option<SharedString>,
 }
 
 impl<T: 'static> EventEmitter<Finished> for Job<T> {}
@@ -226,7 +237,7 @@ impl<T: Send + 'static> Job<T> {
     /// A job that has not run, which redraws the view that made it
     /// whenever it changes.
     pub fn new<V: 'static>(cx: &mut Context<V>) -> Entity<Self> {
-        let job = cx.new(|_| Self { result: None, error: None, running: false });
+        let job = cx.new(|_| Self { result: None, error: None, running: false, doing: None });
         cx.observe(&job, |_, _, cx| cx.notify()).detach();
         job
     }
@@ -236,9 +247,17 @@ impl<T: Send + 'static> Job<T> {
     /// the view that started it is closed meanwhile: nothing but the app
     /// quitting stops it.
     pub fn start(&mut self, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
+        self.start_as(None::<SharedString>, cx, work)
+    }
+
+    /// [`Self::start`], saying what is being done ("Pulling…"), for a job
+    /// that does several kinds of thing: [`Self::doing`] gives it back
+    /// while the job runs.
+    pub fn start_as(&mut self, doing: impl Into<Option<SharedString>>, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
         if self.running {
             return false;
         }
+        self.doing = doing.into();
         self.error = None;
         self.result = None;
         self.running = true;
@@ -249,6 +268,7 @@ impl<T: Send + 'static> Job<T> {
             let outcome = work.await;
             let _ = this.update(cx, |this, cx| {
                 this.running = false;
+                this.doing = None;
                 match outcome {
                     Ok(result) => {
                         this.result = Some(result);
@@ -283,6 +303,11 @@ impl<T> Job<T> {
     /// Why the last run failed. `None` once another is started.
     pub fn error(&self) -> Option<&SharedString> {
         self.error.as_ref()
+    }
+
+    /// What the job under way said it is doing, if it said.
+    pub fn doing(&self) -> Option<&SharedString> {
+        self.doing.as_ref()
     }
 }
 

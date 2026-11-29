@@ -347,3 +347,57 @@ fn an_action_goes_on_to_its_end_after_its_view_is_closed(cx: &mut TestAppContext
     cx.run_until_parked();
     assert!(done.load(Ordering::SeqCst));
 }
+
+struct Chooser {
+    zone: Option<String>,
+}
+
+impl Render for Chooser {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use orba::ui::{Notice, Sizable as _};
+        let zones = ["UTC", "Asia/Tokyo"].map(|zone| (Some(zone.to_string()), zone));
+        div()
+            .child(select("zone", zones, &self.zone, cx.listener(|chooser, zone: &Option<String>, _, cx| {
+                chooser.zone = zone.clone();
+                cx.notify();
+            })).placeholder("Choose a zone…").small().fill())
+            .child(Notice::warning("skipped", "Two rows were skipped.").children(["Row 3: no name", "Row 9: no name"].map(|line| div().child(line))))
+    }
+}
+
+#[gpui_kit::test]
+fn a_dropdown_says_its_placeholder_until_something_is_chosen(cx: &mut TestAppContext) {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Chooser { zone: None })).unwrap();
+        (AnyWindowHandle::from(window), view)
+    });
+    let chooser = Fixture { window, view };
+    let label = |cx: &mut TestAppContext| chooser.in_window(cx, |window, _| window.find("zone").label().map(str::to_owned)).unwrap();
+    assert_eq!(label(cx), "Choose a zone…");
+    chooser.click(cx, "zone");
+    chooser.click(cx, ("zone", 1usize));
+    assert_eq!(label(cx), "Asia/Tokyo");
+    assert!(chooser.shown(cx, "skipped"));
+}
+
+#[gpui_kit::test]
+fn a_job_says_what_it_is_doing_and_a_loader_can_be_failed_outright(cx: &mut TestAppContext) {
+    use futures::channel::oneshot;
+    use orba::task::{Job, Loader};
+    struct Owner {
+        job: Entity<Job<()>>,
+        list: Entity<Loader<usize>>,
+    }
+    let owner = cx.new(|cx| Owner { job: Job::new(cx), list: Loader::new(cx) });
+    let (job, list) = owner.read_with(cx, |owner, _| (owner.job.clone(), owner.list.clone()));
+    let (finish, finished) = oneshot::channel::<()>();
+    job.update(cx, |job, cx| job.start_as(gpui_kit::SharedString::from("Pulling…"), cx, async move { Ok(finished.await?) }));
+    assert_eq!(job.read_with(cx, |job, _| job.doing().cloned()).as_deref(), Some("Pulling…"));
+    finish.send(()).unwrap();
+    cx.run_until_parked();
+    assert!(job.read_with(cx, |job, _| job.doing().is_none() && !job.is_running()));
+
+    list.update(cx, |list, cx| list.fail("The file could not be read.", cx));
+    list.read_with(cx, |list, _| assert_eq!(list.error().unwrap(), "The file could not be read."));
+}

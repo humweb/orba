@@ -182,7 +182,8 @@ For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, 
 - `segmented("unit", ..)` gives each option the id `("unit", index)`: `window.click(("unit", 1usize), cx)`.
 - `select("zone", ..)` must be opened first: `window.click("zone", cx)`, then `window.click(("zone", 2usize), cx)`.
 - A `Notice` is found by its id; its title and message are its label. Its close button is the id with `-dismiss` after it: `window.click("offline-dismiss", cx)`.
-- A confirmation's buttons are `"ok"` and `"cancel"`.
+- A confirmation's buttons are `"ok"` and `"cancel"`, and it works in a bare test window.
+- `Loading`'s Cancel button is `"orba-loading-cancel"`.
 - Code behind a `Debounce`, and anything else that waits on a timer, runs once the clock is moved: `cx.executor().advance_clock(Duration::from_millis(300)); cx.run_until_parked();`
 - To check the app's own settings page, open `orba::settings::SettingsPage` in a test window with the app's plugin registered (`let mut registry = Registry::default(); MyPlugin.register(&mut registry); cx.set_global(registry);`), go to the page with `page.update(cx, |page, cx| page.open("name", cx))`, and click its controls. A switch in a row has the id `"check"`.
 

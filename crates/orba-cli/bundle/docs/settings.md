@@ -89,7 +89,12 @@ The control for each kind of setting:
 
 `SettingItem::new(name, control)` takes `.description(help)` and `.keywords([..])`, which the search box also matches. A row built with one of the methods above can be reset to its default from the page.
 
-A row that is not a setting, such as a button that opens a folder or a paragraph of explanation, is `SettingItem::render(|_, window, cx| ..)`.
+A row that is not a setting, such as a button that opens a folder or a paragraph of explanation, is `SettingItem::render(|_, window, cx| ..)`. `SettingGroup::new().description("..")` puts a line of help under a group's title.
+
+Rows backed by something other than a `Setting` (the app's own database, say):
+
+- After changing the value, call `cx.refresh_windows()` so the page draws it; `Setting::set` does this itself.
+- The page is built from `&App` each time it is drawn, so a row cannot own a text box. Make the entities once (an `Entity<InputState>` per box), keep them in a global the app sets when it starts, and have the row's `SettingField::render` read them from there.
 
 ## Opening a page from elsewhere
 

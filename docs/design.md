@@ -9,7 +9,7 @@ The rules are the ones the desktop platforms publish for their own apps (Apple's
 ## The rules in one page
 
 1. **One page, one job.** A page has a title, one line saying what it is for, and at most one primary button.
-2. **Measure with the scale.** Gaps and padding come from `orba::ui::space`, never from a number typed in a view.
+2. **Measure with the scale.** Gaps and padding come from `orba::ui::space` or the kit's named steps (`gap_2`, `p_4`: each step is 4 pixels, so they are the same scale), never from a size made up in a view such as `px(13.)`.
 3. **Colour comes from the theme and means something.** Red is failure or destruction, green is success, amber needs attention. Never colour alone: a word or an icon goes with it.
 4. **Forms are one column, labels above.** Help is under the field. An error is under the field it is about, says what is wrong and how to put it right, and appears after the user has tried, not while they type.
 5. **Settings apply at once.** No Save button, except where saving can fail or handles a secret.
@@ -147,7 +147,9 @@ Two short fields that belong together (a host and its port, a first and last nam
 
 A switch carries its own label when it is not in a `field`: `Switch::new("notify").label("Keep me posted")`. So does `Checkbox`.
 
-`segmented` returns the kit's `ButtonGroup`; in a toolbar make it smaller with `.small()` (import `orba::ui::Sizable as _`).
+`segmented` returns the kit's `ButtonGroup` and `select` returns a `Select`; in a toolbar make either smaller with `.small()` (import `orba::ui::Sizable as _`). A `select` is as wide as its text; `.fill()` makes it as wide as the form's text boxes, and `.placeholder("Choose…")` is what it says while nothing is chosen.
+
+A dense editor with many short fields (an inspector, a side panel) may put labels beside fields instead: `h_form().label_width(orba::ui::width::LABEL)` in place of `v_form()`. Keep one way per form.
 
 An error message says what is wrong and what to do: "Enter a name.", "This does not look like an email address." Not "Invalid input", and not blame.
 
@@ -217,7 +219,7 @@ fn offline() -> impl IntoElement {
 }
 ```
 
-`.banner()` draws it edge to edge, for the very top of a view or under a toolbar. `Notice::warning`, `info` and `success` are the other tones.
+`.banner()` draws it edge to edge, for the very top of a view or under a toolbar. Children go under the message: `Notice::warning(..).children(skipped_lines)` for a list of what was skipped. `Notice::warning`, `info` and `success` are the other tones.
 
 Use `orba::ui::error_text(&error)` to turn an `anyhow::Error` into the line to show.
 
@@ -272,4 +274,4 @@ orba::files::save_as("report.csv", move || rows.join("\n"), window, cx);
 
 - `save_with(name, window, cx, |path| ..)` hands the chosen path to the code that writes, which may fail and returns what to tell the user. Use it when what is written depends on the name, such as its extension.
 - `pick_new_file` asks where a file the app will make later should go.
-- `pick_file_to("Import", ..)` puts that word on the dialog's button.
+- `pick_file_to("Import", ..)`, `pick_files_to` and `pick_folder_to` put that word on the dialog's button.

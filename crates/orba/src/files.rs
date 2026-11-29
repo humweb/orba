@@ -124,6 +124,20 @@ pub fn pick_files(window: &mut Window, cx: &mut App, then: impl FnOnce(Vec<PathB
     pick(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None }, window, cx, then);
 }
 
+/// [`pick_files`], with the word on the dialog's button.
+pub fn pick_files_to(button: &str, window: &mut Window, cx: &mut App, then: impl FnOnce(Vec<PathBuf>, &mut Window, &mut App) + 'static) {
+    pick(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(button.to_string().into()) }, window, cx, then);
+}
+
+/// [`pick_folder`], with the word on the dialog's button: "Clone here".
+pub fn pick_folder_to(button: &str, window: &mut Window, cx: &mut App, then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static) {
+    pick(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(button.to_string().into()) }, window, cx, |mut paths, window, cx| {
+        if let Some(path) = paths.pop() {
+            then(path, window, cx);
+        }
+    });
+}
+
 /// Asks the user to choose a folder.
 pub fn pick_folder(window: &mut Window, cx: &mut App, then: impl FnOnce(PathBuf, &mut Window, &mut App) + 'static) {
     pick(PathPromptOptions { files: false, directories: true, multiple: false, prompt: None }, window, cx, |mut paths, window, cx| {

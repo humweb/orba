@@ -18,7 +18,7 @@ pub mod typography;
 
 pub use aspect_ratio::AspectRatio;
 pub use card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle};
-pub use choice::{segmented, select};
+pub use choice::{Select, segmented, select};
 pub use layout::{height, space, width};
 pub use notice::Notice;
 pub use page::{Page, Section};

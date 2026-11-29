@@ -3,7 +3,7 @@
 use gpui_kit::TestSupportExt as _;
 use gpui_kit::component::button::{Button, ButtonGroup};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::Selectable as _;
+use gpui_kit::component::{Selectable as _, Sizable, Size};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -78,29 +78,96 @@ pub fn select<T, L>(
     options: impl IntoIterator<Item = (T, L)>,
     current: &T,
     on_change: impl Fn(&T, &mut Window, &mut App) + 'static,
-) -> AnyElement
+) -> Select
 where
     T: PartialEq + 'static,
     L: Into<SharedString>,
 {
-    let id: SharedString = id.into();
-    let options: Rc<Vec<(T, SharedString)>> = Rc::new(options.into_iter().map(|(value, label)| (value, label.into())).collect());
+    let options: Vec<(T, SharedString)> = options.into_iter().map(|(value, label)| (value, label.into())).collect();
     let selected = options.iter().position(|(value, _)| value == current);
-    let label = selected.map(|index| options[index].1.clone()).unwrap_or_default();
-    let on_change = Rc::new(on_change);
-    Button::new(id.clone()).outline().label(label).dropdown_caret(true).dropdown_menu(move |mut menu, _, _| {
-        for index in 0..options.len() {
-            let (options, on_change) = (options.clone(), on_change.clone());
-            let (label, id) = (options[index].1.clone(), id.clone());
-            // Each option's id is the control's id with the option's place
-            // in the list, so a test can click `("zone", 2)` once the
-            // list is open.
-            let item = PopupMenuItem::element(move |_, _| div().id(ElementId::NamedInteger(id.clone(), index as u64)).test_support().aria_label(label.clone()).child(label.clone()));
-            menu = menu.item(item.checked(Some(index) == selected).on_click(move |_, window, cx| {
-                on_change(&options[index].0, window, cx);
-            }));
-        }
-        menu
-    })
-    .into_any_element()
+    let (values, labels): (Vec<T>, Vec<SharedString>) = options.into_iter().unzip();
+    let values = Rc::new(values);
+    Select {
+        id: id.into(),
+        labels: Rc::new(labels),
+        selected,
+        placeholder: None,
+        size: Size::default(),
+        fill: false,
+        style: StyleRefinement::default(),
+        on_change: Rc::new(move |index, window, cx| {
+            if let Some(value) = values.get(index) {
+                on_change(value, window, cx);
+            }
+        }),
+    }
+}
+
+/// The dropdown [`select`] makes. It is as wide as its text unless told
+/// otherwise, and can be made smaller for a toolbar:
+/// `select(..).small()`, `select(..).fill()`, `select(..).placeholder("Choose…")`.
+#[derive(IntoElement)]
+pub struct Select {
+    id: SharedString,
+    labels: Rc<Vec<SharedString>>,
+    selected: Option<usize>,
+    placeholder: Option<SharedString>,
+    size: Size,
+    fill: bool,
+    style: StyleRefinement,
+    on_change: Rc<dyn Fn(usize, &mut Window, &mut App)>,
+}
+
+impl Select {
+    /// What the dropdown says while the current value is none of its
+    /// options, such as "Choose a collection…".
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// Makes the dropdown as wide as the room it is given, to line up
+    /// with the text boxes of a form.
+    pub fn fill(mut self) -> Self {
+        self.fill = true;
+        self
+    }
+}
+
+impl Sizable for Select {
+    fn with_size(mut self, size: impl Into<Size>) -> Self {
+        self.size = size.into();
+        self
+    }
+}
+
+impl Styled for Select {
+    fn style(&mut self) -> &mut StyleRefinement {
+        &mut self.style
+    }
+}
+
+impl RenderOnce for Select {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self { id, labels, selected, placeholder, size, fill, style, on_change } = self;
+        let label = selected.map(|index| labels[index].clone()).or(placeholder).unwrap_or_default();
+        let base = Button::new(id.clone()).outline().with_size(size).label(label).dropdown_caret(true);
+        let base = if fill { base.w_full() } else { base };
+        let button = base.dropdown_menu(move |mut menu, _, _| {
+            for index in 0..labels.len() {
+                let (label, id, on_change) = (labels[index].clone(), id.clone(), on_change.clone());
+                // Each option's id is the control's id with the option's place
+                // in the list, so a test can click `("zone", 2)` once the
+                // list is open.
+                let item = PopupMenuItem::element(move |_, _| div().id(ElementId::NamedInteger(id.clone(), index as u64)).test_support().aria_label(label.clone()).child(label.clone()));
+                menu = menu.item(item.checked(Some(index) == selected).on_click(move |_, window, cx| on_change(index, window, cx)));
+            }
+            menu
+        });
+        // In a column a button stretches to the column's width; a
+        // dropdown should not unless asked to.
+        let mut frame = if fill { div().w_full().child(button) } else { div().flex().child(button) };
+        frame.style().refine(&style);
+        frame
+    }
 }

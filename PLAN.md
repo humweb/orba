@@ -164,7 +164,10 @@ Both apps built these for themselves, each differently:
 
 - Document tabs: one tab per open item, a mark for unsaved changes, close, close others, and refusing to close unsaved work.
 - A tree for a sidebar with a filter that keeps matches' parents open, remembered expansion, and data on each row.
-- A segmented control whose options carry a mark or a colour as well as text.
+- A segmented control whose options carry a mark or a colour as well as text, or can be disabled one by one; a dropdown with group headings, a trailing item or a styled label.
+- A page whose title can be edited in place, and a header for a document inside a tab.
+- Times of day and dates written for people, a time still to come ("expires in 5 minutes"), and durations at a fixed unit so a column lines up.
+- Remembering something per item (the tab last shown for each of a thousand requests) without the store growing for ever.
 - A form helper that reads and fills a set of inputs, and submits on Enter in any of them.
 - A key and value editor (enabled, key, value, optional secret, an empty row at the end).
 - One declaration that puts a command in a menu, binds its shortcut, lists it in the palette and gives its hint text.

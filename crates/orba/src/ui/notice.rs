@@ -36,6 +36,14 @@ pub struct Notice {
     on_dismiss: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
     banner: bool,
     style: StyleRefinement,
+    children: Vec<AnyElement>,
+}
+
+/// Children go under the message: a list of what was skipped, say.
+impl ParentElement for Notice {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
 }
 
 impl Styled for Notice {
@@ -46,7 +54,7 @@ impl Styled for Notice {
 
 impl Notice {
     pub fn new(id: impl Into<ElementId>, tone: Tone, message: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), tone, title: None, message: message.into(), actions: Vec::new(), on_dismiss: None, banner: false, style: StyleRefinement::default() }
+        Self { id: id.into(), tone, title: None, message: message.into(), actions: Vec::new(), on_dismiss: None, banner: false, style: StyleRefinement::default(), children: Vec::new() }
     }
 
     /// Something worth knowing.
@@ -138,7 +146,8 @@ impl RenderOnce for Notice {
                     .v_flex()
                     .gap(px(2.))
                     .when_some(self.title, |this, title| this.child(div().font_semibold().child(title)))
-                    .child(div().child(self.message)),
+                    .child(div().child(self.message))
+                    .children(self.children),
             )
             .when(!self.actions.is_empty(), |this| this.child(div().flex_none().h_flex().items_center().gap(space::SM).children(self.actions)))
             .when_some(self.on_dismiss, |this, on_dismiss| {
