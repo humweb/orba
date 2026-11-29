@@ -219,7 +219,7 @@ fn offline() -> impl IntoElement {
 }
 ```
 
-`.banner()` draws it edge to edge, for the very top of a view or under a toolbar. Children go under the message: `Notice::warning(..).children(skipped_lines)` for a list of what was skipped. `Notice::warning`, `info` and `success` are the other tones.
+`.banner()` draws it edge to edge, for the very top of a view or under a toolbar. Children go under the message: `Notice::warning(..).children(skipped_lines)` for a list of what was skipped. A long list needs a box of its own that scrolls: `div().id("skipped").max_h(px(120.)).overflow_y_scroll().children(lines)`. `Notice::warning`, `info` and `success` are the other tones.
 
 Use `orba::ui::error_text(&error)` to turn an `anyhow::Error` into the line to show.
 

@@ -392,7 +392,7 @@ fn a_job_says_what_it_is_doing_and_a_loader_can_be_failed_outright(cx: &mut Test
     let owner = cx.new(|cx| Owner { job: Job::new(cx), list: Loader::new(cx) });
     let (job, list) = owner.read_with(cx, |owner, _| (owner.job.clone(), owner.list.clone()));
     let (finish, finished) = oneshot::channel::<()>();
-    job.update(cx, |job, cx| job.start_as(gpui_kit::SharedString::from("Pulling…"), cx, async move { Ok(finished.await?) }));
+    job.update(cx, |job, cx| job.start_as("Pulling…", cx, async move { Ok(finished.await?) }));
     assert_eq!(job.read_with(cx, |job, _| job.doing().cloned()).as_deref(), Some("Pulling…"));
     finish.send(()).unwrap();
     cx.run_until_parked();

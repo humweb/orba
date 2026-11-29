@@ -247,17 +247,21 @@ impl<T: Send + 'static> Job<T> {
     /// the view that started it is closed meanwhile: nothing but the app
     /// quitting stops it.
     pub fn start(&mut self, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
-        self.start_as(None::<SharedString>, cx, work)
+        self.begin(None, cx, work)
     }
 
     /// [`Self::start`], saying what is being done ("Pulling…"), for a job
     /// that does several kinds of thing: [`Self::doing`] gives it back
     /// while the job runs.
-    pub fn start_as(&mut self, doing: impl Into<Option<SharedString>>, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
+    pub fn start_as(&mut self, doing: impl Into<SharedString>, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
+        self.begin(Some(doing.into()), cx, work)
+    }
+
+    fn begin(&mut self, doing: Option<SharedString>, cx: &mut Context<Self>, work: impl Future<Output = anyhow::Result<T>> + Send + 'static) -> bool {
         if self.running {
             return false;
         }
-        self.doing = doing.into();
+        self.doing = doing;
         self.error = None;
         self.result = None;
         self.running = true;

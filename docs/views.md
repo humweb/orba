@@ -204,7 +204,8 @@ impl Render for Customers {
 - To do more than draw the result, subscribe: `cx.subscribe(&self.list, |this, _, event: &orba::task::Finished, cx| ..)`. When the handler needs the window (to show a notification, to move focus), use `cx.subscribe_in(&self.list, window, |this, _, event: &orba::task::Finished, window, cx| ..)`.
 - A view that keeps what was loaded itself takes it out with `list.update(cx, |list, _| list.take())`, so it is not held twice.
 - `list.update(cx, |list, cx| list.fail("..", cx))` puts a loader in its failed state for a failure found before there was work to start.
-- A job that does several kinds of thing says which with `start_as("Pulling…".into(), cx, work)`; `job.read(cx).doing()` gives it back for the button or status line.
+- A job that does several kinds of thing says which with `start_as("Pulling…", cx, work)`; `job.read(cx).doing()` gives it back for the button or status line.
+- In a `cx.subscribe` handler the loader or job arrives as an owned `Entity`; in a `cx.subscribe_in` handler it arrives as `&Entity`. To run something with the window when a job ends, use `subscribe_in` and take the result there with `job.update(cx, |job, _| job.take())`.
 - An action that must not be replaced or run twice (saving, importing, sending) is an `orba::task::Job`, not a `Loader`: `job.update(cx, |job, cx| job.start(cx, work))` refuses while one is running, and `job.read(cx).is_running()` is the button's `.loading(..)`.
 - `orba::task::Debounce` runs something a moment after the last of a run of events: `self.typed.after(Duration::from_millis(250), cx, |this, cx| this.search(..))` searches once the user stops typing.
 
