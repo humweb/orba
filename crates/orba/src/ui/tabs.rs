@@ -358,17 +358,25 @@ pub struct TabLabel {
     accent: Option<Hsla>,
     badge: Option<(SharedString, Option<Hsla>)>,
     pinned: bool,
+    copyable: bool,
 }
 
 impl TabLabel {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), icon: None, unsaved: false, accent: None, badge: None, pinned: false }
+        Self { title: title.into(), icon: None, unsaved: false, accent: None, badge: None, pinned: false, copyable: true }
     }
 
     /// Marks the tab as pinned: a pin takes the close button's place, and
     /// its menu offers Unpin. Pass [`Tabs::is_pinned`].
     pub fn pinned(mut self, pinned: bool) -> Self {
         self.pinned = pinned;
+        self
+    }
+
+    /// Leaves Copy Path out of this tab's menu, for a document with no
+    /// path or address, in a strip that offers it for the others.
+    pub fn no_path(mut self) -> Self {
+        self.copyable = false;
         self
     }
 
@@ -578,6 +586,7 @@ impl RenderOnce for TabStrip {
         let tabs = labels.into_iter().enumerate().map(|(index, label)| {
             let selected = active == Some(index);
             let pinned = label.pinned;
+            let copy_path = copy_path && label.copyable;
             let group: SharedString = format!("{id}-tab-{index}").into();
             let mut tab = div()
                 .id(ElementId::NamedInteger(id.clone(), index as u64))

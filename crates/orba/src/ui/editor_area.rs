@@ -218,6 +218,18 @@ impl<K: PartialEq + Clone> EditorArea<K> {
         }
     }
 
+    /// [`Self::open`], but a new tab goes after the active group's others
+    /// instead of beside the one showing.
+    pub fn open_at_end(&mut self, key: K) {
+        if self.is_open(&key) {
+            return self.open(key);
+        }
+        let active = self.active;
+        if let Some(tabs) = self.tabs_mut(active) {
+            tabs.open_at_end(key);
+        }
+    }
+
     /// Does what a group's tab strip asks, including the splits and tabs
     /// dragged from one group to another, and returns the documents that
     /// are no longer open in any group. `may_close` and `modified` are as
@@ -448,7 +460,15 @@ impl<K: PartialEq + Clone + Serialize + DeserializeOwned> EditorArea<K> {
     pub fn recall(id: impl Into<SharedString>, key: &str, cx: &App) -> Self {
         let mut area = Self::new(id);
         area.memory_key = Some(key.to_string());
-        let Some(kept) = crate::memory::recall::<Kept<K>>(key, cx) else { return area };
+        let Some(kept) = crate::memory::recall::<Kept<K>>(key, cx) else {
+            // Tabs kept under this key by `Tabs::remember`, before the app
+            // had groups, come back as the first group.
+            let tabs = Tabs::<K>::recall(key, cx);
+            if !tabs.is_empty() {
+                area.groups = vec![(GroupId(0), tabs)];
+            }
+            return area;
+        };
         let groups: Vec<(GroupId, Tabs<K>)> = kept
             .groups
             .into_iter()
@@ -477,6 +497,14 @@ impl<K: PartialEq + Clone + Serialize + DeserializeOwned> EditorArea<K> {
         area.active = if area.layout.contains(kept.active) { kept.active } else { area.layout.first() };
         area.drop_empty_groups();
         area
+    }
+
+    /// Forgets everything kept under `key`: the groups and the sizes of
+    /// the splits. For the area of a record the user deleted.
+    pub fn forget(key: &str, cx: &mut App) {
+        // Not a bare prefix: forgetting `tabs.7` must leave `tabs.70`.
+        crate::memory::forget(key, cx);
+        crate::memory::forget_prefix(&format!("{key}."), cx);
     }
 
     /// Keeps the groups, their tabs and which are pinned under `key` for

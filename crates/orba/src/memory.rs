@@ -129,6 +129,21 @@ pub fn remember_for<T: Serialize>(key: &str, item: &str, value: &T, limit: usize
     remember(key, &kept, cx);
 }
 
+/// Forgets everything remembered under keys that start with `prefix`:
+/// what was kept beside a record the user deleted, such as
+/// `forget_prefix("workspace.tabs.7.", cx)`. End the prefix with a `.`
+/// so that record 70 is left alone.
+pub fn forget_prefix(prefix: &str, cx: &mut App) {
+    let memory = cx.default_global::<Memory>();
+    memory.values.retain(|key, _| !key.starts_with(prefix));
+    memory.unwritten.retain(|key| !key.starts_with(prefix));
+    if let Some(settings) = cx.try_global::<AppSettings>() {
+        for key in settings.0.keys(&stored_as(prefix)).unwrap_or_default() {
+            let _ = settings.0.remove(&key);
+        }
+    }
+}
+
 /// Forgets what was remembered under `key`.
 pub fn forget(key: &str, cx: &mut App) {
     let memory = cx.default_global::<Memory>();

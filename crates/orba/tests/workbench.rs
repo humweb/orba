@@ -498,3 +498,29 @@ fn a_tool_window_can_show_an_existing_view_with_buttons_in_its_header(cx: &mut T
     assert!(shown(cx, window, "console-view") && shown(cx, window, "console-clear"));
     tools.read_with(cx, |tools, _| assert!(!tools.recalled()));
 }
+
+#[gpui_kit::test]
+fn tabs_kept_before_groups_come_back_and_a_deleted_records_area_is_forgotten(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        cx.set_global(AppSettings(Settings::in_memory()));
+        let mut old: Tabs<String> = Tabs::new();
+        old.open_at_end("a.rs".into());
+        old.open_at_end("b.rs".into());
+        old.set_pinned(1, true);
+        old.remember("conn.tabs.7", cx);
+        let mut area: EditorArea<String> = EditorArea::recall("editor", "conn.tabs.7", cx);
+        assert_eq!(area.tabs(GroupId(0)).unwrap().keys(), ["b.rs", "a.rs"]);
+        assert!(area.tabs(GroupId(0)).unwrap().is_pinned(0));
+        area.select(GroupId(0), 0);
+        area.open_at_end("c.rs".into());
+        assert_eq!(area.tabs(GroupId(0)).unwrap().keys(), ["b.rs", "a.rs", "c.rs"]);
+        area.remember("conn.tabs.7", cx);
+        memory::remember("conn.tabs.7.split", &vec![300.0f32], cx);
+        memory::remember("conn.tabs.70", &1u8, cx);
+        memory::flush(cx);
+        EditorArea::<String>::forget("conn.tabs.7", cx);
+        assert!(memory::recall::<Vec<f32>>("conn.tabs.7.split", cx).is_none());
+        assert_eq!(memory::recall::<u8>("conn.tabs.70", cx), Some(1));
+        assert!(EditorArea::<String>::recall("editor", "conn.tabs.7", cx).tabs(GroupId(0)).unwrap().is_empty());
+    });
+}
