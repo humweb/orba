@@ -27,6 +27,9 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | A status colour | `Tone::Danger.color(cx)`, `dot(Tone::Success, cx)`, `tag::Tag::success()` |
 | A list at the side with folders | `TreeState` + `TreeItem` + `TreeView` (filter, remembered expansion, right-click menu) |
 | Documents in tabs | `Tabs<K>` (which are open, which shows) + `TabStrip` + `TabLabel::unsaved` |
+| The tab menu (close others/unmodified/left/right, pin, copy path, split) | `TabStrip::on_command` + `Tabs::apply`; `.copy_path()`, `.splits()` |
+| Groups of tabs split right or down | `EditorArea<K>`: `element(..)`, `apply(group, command, ..)` |
+| Tool windows at the edges, movable and hideable | `ToolWindows::new(key, cx).tool(ToolWindow::new(id, title, icon, Side::Left, build)).center(view)` |
 | A panel under the page; the foot of the page | `Drawer`; `status_bar::StatusBar::new().left(..).right(..)` |
 | A table of keys and values | `Pairs` (entity) with `Pair`; emits `PairsChanged` |
 | Many text boxes in one form | `Fields::new(window, cx, [Entry::text("host"), Entry::secret("password")])`: `input("host")`, `get`, `fill`, `FieldsEvent::Submitted(name)` on Enter |

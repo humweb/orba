@@ -300,6 +300,73 @@ impl Render for Notes {
 - `tabs.open_at_end(key)` puts a new tab after the others instead of beside the one showing. `TabLabel::accent(color)` draws a line of that colour along the showing tab.
 - Things remembered per record (`"workspace.tabs.<id>"`) are forgotten with `orba::memory::forget(key, cx)` when the record is deleted.
 
+### Groups of tabs and tool windows, as an IDE has
+
+For an app the user works in all day, `EditorArea` and `ToolWindows` give the layout JetBrains' IDEs have. `examples/patterns` has both on its IDE page.
+
+**The tab menu.** A `TabStrip` given `.on_command(..)` offers, on right-click: Close, Close Other Tabs, Close All Tabs, Close Unmodified Tabs, Close Tabs to the Left, Close Tabs to the Right, Pin Tab (or Unpin Tab), with `.copy_path()` Copy Path, and with `.splits()` Split Right, Split and Move Right, Split Down, Split and Move Down. It also lists every tab in a menu at its end, and its tabs can be dragged to another place or onto another strip. Each request arrives as a `TabCommand`; `Tabs::apply` does it, leaving pinned tabs alone and asking the view's own rule before closing any tab:
+
+```rust
+use orba::kit::*;
+use orba::ui::{TabCommand, TabLabel, TabStrip, Tabs};
+
+struct Docs {
+    tabs: Tabs<String>,
+    unsaved: Vec<String>,
+}
+
+impl Render for Docs {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let labels = self.tabs.keys().iter().enumerate().map(|(index, name)| TabLabel::new(name.clone()).pinned(self.tabs.is_pinned(index)).unsaved(self.unsaved.contains(name)));
+        TabStrip::new("docs", labels, self.tabs.active_index()).copy_path().on_command(cx.listener(|this, command: &TabCommand, _, cx| {
+            if let TabCommand::CopyPath(index) = command {
+                let path = this.tabs.keys()[*index].clone();
+                cx.write_to_clipboard(ClipboardItem::new_string(path));
+            }
+            let unsaved = this.unsaved.clone();
+            // A tab with unsaved work is never closed by the menu; Close
+            // Unmodified Tabs leaves those with changes.
+            this.tabs.apply(command, |name| !unsaved.contains(name), |name| unsaved.contains(name));
+            cx.notify();
+        }))
+    }
+}
+```
+
+**Groups of tabs.** `EditorArea<K>` holds groups of tabs the user splits right or down, as in an IDE. `area.element(label, body, empty, on_command, copy_path, window, cx)` draws them, and `area.apply(group, command, may_close, modified)` does what any group's strip asks, including the splits and a tab dragged from one group to another; a group whose last tab closes goes away. `area.open(key)` opens in the group worked in last, or shows the tab where it already is. `EditorArea::recall` and `remember` keep the groups between runs.
+
+**Tool windows.** `ToolWindows` puts tool windows (a project tree, a terminal, problems) at the left, right and bottom around the main content, each with a button on the strip at the window's edge:
+
+```rust
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::ui::{Side, ToolWindow, ToolWindows};
+
+struct Note(&'static str);
+
+impl Render for Note {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(self.0)
+    }
+}
+
+fn ide(window: &mut Window, cx: &mut App) -> Entity<ToolWindows> {
+    let editor = cx.new(|_| Note("The documents"));
+    cx.new(|cx| {
+        ToolWindows::new("ide", cx)
+            .tool(ToolWindow::new("project", "Project", Lucide::FolderTree, Side::Left, |_, _| Note("Files")).open_at_first())
+            .tool(ToolWindow::new("terminal", "Terminal", Lucide::SquareTerminal, Side::Bottom, |_, _| Note("$")))
+            .center(editor)
+    })
+}
+```
+
+- A tool window's button opens it, or hides it if it is the one showing; one shows on each side at a time. Its view is made the first time it opens, and kept.
+- Right-clicking the button, or the menu in its header, moves it to another side or hides it. So does dragging the button onto another strip: the left strip's top for the left, its bottom for the bottom, the right strip for the right.
+- Each side's edge can be dragged to resize it.
+- Where each tool window is, which are open and how big each side is are kept between runs.
+- `tools.toggle(id, cx)`, `show`, `hide`, `hide_all` and `move_to(id, side, cx)` do the same from code: give a tool window a shortcut with a `MenuCommand` whose action calls `toggle`.
+
 ### Options with a mark, a group or switched off
 
 A pair `(value, "Text")` is the plain option for `segmented` and `select`. `Choice` says more:

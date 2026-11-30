@@ -184,6 +184,9 @@ For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, 
 - A `Notice` is found by its id; its title and message are its label. Its close button is the id with `-dismiss` after it: `window.click("offline-dismiss", cx)`.
 - A confirmation's buttons are `"ok"` and `"cancel"`, and it works in a bare test window.
 - A `TabStrip` with id `docs`: the tab at a place is `("docs", index)`, its close button `("docs-close", index)`.
+- A `TabStrip` given `on_command`: its menu items are the strip's id with `-menu-` and the item: `"docs-menu-close_right"`, `-close_others`, `-close_all`, `-close_unmodified`, `-close_left`, `-copy_path`, `-split_right`, `-split_move_right`, `-split_down`, `-split_move_down`, `-pin`, `-unpin`. Right-click the tab first: `window.right_click(("docs", 1usize), cx)`. The list of all tabs is `"docs-all"`, its items `("docs-all", index)`. Drag a tab with `window.drag_to(("docs", 0usize), ("other", 2usize), cx)`.
+- An `EditorArea` made with the id `editor`: group 1's strip is `"editor-1"`.
+- `ToolWindows` made with the key `ide`: a tool window's button is `"ide-button-<id>-press"` (click) inside `"ide-button-<id>"` (drag), its header `"ide-panel-<id>"`, its Hide button `"ide-hide-<id>"`, and the strips `"ide-strip-left"`, `"ide-strip-right"`, `"ide-strip-bottom"`.
 - A `TreeView` with id `files`: the row of the item whose id is `src` is `"files-src"` (the tree's id, a hyphen, the item's id), and its chevron is `"files-src-toggle"`.
 - A `Pairs` editor: `("orba-pairs-key", row)`, `("orba-pairs-value", row)`, `("orba-pairs-on", row)`, `("orba-pairs-secret", row)`, `("orba-pairs-remove", row)`.
 - A `select`'s trailing items: `("<id>-item", index)`. A `Drawer`'s close button: its id with `-close`.

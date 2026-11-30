@@ -15,6 +15,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes, and the pair an app starts in; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
 | Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, `Notice` (a message with the button that puts it right), tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
 | Editor pieces | `orba::ui` | `Tabs` and `TabStrip` for open documents, `TreeState` and `TreeView` for a list with folders and a filter, `Drawer` for a panel under a page, `Pairs` for a table of keys and values, `Fields` for a form's text boxes, `Choice` for options with a mark, a group or switched off |
+| IDE layout | `orba::ui` | `TabStrip` with the full tab menu (close others, unmodified, left and right; pin; copy path; split), a list of all tabs and dragging; `EditorArea` for groups of tabs split right or down; `ToolWindows` for tool windows at the left, right and bottom that open, hide, move between sides and resize, with the layout remembered |
 | Commands | `orba::MenuCommand` | One declaration puts a command in a menu, on a shortcut and in the palette, with its hint text |
 | Memory and tasks | `orba::memory`, `orba::task` | The window's size and place, the shell's last page and sidebar, split sizes and anything a view asks to keep, remembered between runs; `Loader` for what a view loads (latest answer wins, cancel stops the work, the old value stays while reloading) and `Debounce` |
 | Languages | `orba::locale` | One catalogue of strings per language for Orba's text and the app's; plural forms; numbers written the language's way; the system's language at first, the user's choice after. Orba's text is in English, German, Spanish, French, Japanese, Brazilian Portuguese and Simplified Chinese |
@@ -165,7 +166,11 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - `TreeView` draws every row it is given; a tree of many thousands of open rows is not drawn a screenful at a time as the data grid is.
 - A tree's `count` is what the app gives it; it is not recounted for what a filter lets through.
 - What is remembered per record under a key the app builds (`workspace.tabs.<id>`) stays until the app calls `memory::forget`.
-- Tabs cannot be dragged to reorder them, and a strip with more tabs than fit scrolls sideways with no list of what is hidden.
+- Tabs are dragged within a strip and between an `EditorArea`'s groups, not out of the window. A tab dropped beside a group does not split it: splitting is from the tab menu.
+- The list at the end of a strip is always there with two or more tabs, not only when some are out of sight.
+- `EditorArea` remembers its groups and tabs but not the sizes of its splits, nor which tabs were pinned. Its groups split evenly when made.
+- Tool windows dock to three sides and one shows per side at a time. They cannot float in a window of their own, be split two to a side, or be docked to the top. Dragging a side's edge has not been tried with the pointer, only by setting the size.
+- Shortcuts for the tab menu (⌘W to close a tab) are not bound: ⌘W still closes the window.
 - `Pairs` has two columns. A table with more (a certificate's host, file and key) is still the app's own.
 - `Choice`'s mark is one of the five tones, not any colour.
 - `MenuCommand` titles and menus are read when the menus are built: at start and when the language changes. A command cannot be ticked, switched off or hidden while the app runs.

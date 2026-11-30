@@ -234,9 +234,28 @@ mark_secret = "Mark as secret"
 
 [orba.tabs]
 close = "Close"
-close_others = "Close others"
-close_all = "Close all"
+close_others = "Close Other Tabs"
+close_all = "Close All Tabs"
+close_unmodified = "Close Unmodified Tabs"
+close_left = "Close Tabs to the Left"
+close_right = "Close Tabs to the Right"
+copy_path = "Copy Path"
+split_right = "Split Right"
+split_move_right = "Split and Move Right"
+split_down = "Split Down"
+split_move_down = "Split and Move Down"
+pin = "Pin Tab"
+unpin = "Unpin Tab"
+all = "All tabs"
 
 [orba.tree]
 filter = "Filter…"
 no_matches = "No matches"
+
+[orba.workbench]
+move_left = "Move to Left"
+move_right = "Move to Right"
+move_bottom = "Move to Bottom"
+hide = "Hide"
+hide_all = "Hide All Tool Windows"
+options = "Options"
