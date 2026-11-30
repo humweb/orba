@@ -172,11 +172,106 @@ pub fn read_text(path: PathBuf, window: &mut Window, cx: &mut App, then: impl Fn
         .detach();
 }
 
+/// Writes a file so that a reader never sees it half written: the bytes
+/// go to a new file beside it, which then takes its place. For anything
+/// the app saves that another program (or the next launch) may be
+/// reading, and for saving over the user's own file.
+pub fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    // Beside the file, so the swap is within one disk.
+    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    std::fs::write(&temporary, contents)?;
+    std::fs::rename(&temporary, path).inspect_err(|_| {
+        let _ = std::fs::remove_file(&temporary);
+    })
+}
+
+/// A watch on a file or folder. Dropping it stops the watching.
+#[cfg(feature = "watch")]
+pub struct Watch {
+    _watcher: notify::RecommendedWatcher,
+    _task: gpui_kit::Task<()>,
+}
+
+/// Tells the app when a file, or anything in a folder, changes on disk:
+/// to reload a document edited elsewhere, or follow a folder the user
+/// keeps in Git. `on_change` is called on the UI thread with the paths
+/// that changed, once things have been quiet for a moment, so a save
+/// that touches a file several times is one call.
+///
+/// Keep what this returns for as long as the watching should go on.
+///
+/// ```no_run
+/// # use orba::kit::*;
+/// # struct Notes { _watch: Option<orba::files::Watch> }
+/// # impl Notes { fn follow(&mut self, folder: std::path::PathBuf, cx: &mut Context<Self>) {
+/// let this = cx.entity().downgrade();
+/// self._watch = orba::files::watch(&folder, cx, move |changed, cx| {
+///     let _ = this.update(cx, |_notes, cx| {
+///         println!("{} changed", changed.len());
+///         cx.notify();
+///     });
+/// })
+/// .ok();
+/// # } }
+/// ```
+#[cfg(feature = "watch")]
+pub fn watch(path: &Path, cx: &mut App, on_change: impl Fn(Vec<PathBuf>, &mut App) + 'static) -> anyhow::Result<Watch> {
+    use futures::StreamExt as _;
+    use notify::Watcher as _;
+    /// How long things must be quiet before the app is told.
+    const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+
+    let (send, mut changes) = futures::channel::mpsc::unbounded::<PathBuf>();
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        // Reads of a file are not changes to it.
+        if let Ok(event) = event.as_ref().map_err(|_| ()).and_then(|event| if event.kind.is_access() { Err(()) } else { Ok(event) }) {
+            for path in &event.paths {
+                let _ = send.unbounded_send(path.clone());
+            }
+        }
+    })?;
+    watcher.watch(path, notify::RecursiveMode::Recursive)?;
+    let task = cx.spawn(async move |cx| {
+        while let Some(first) = changes.next().await {
+            let mut paths = vec![first];
+            // Gather what else changes until nothing has for a moment.
+            loop {
+                let quiet = cx.background_executor().timer(QUIET);
+                match futures::future::select(changes.next(), std::pin::pin!(quiet)).await {
+                    futures::future::Either::Left((Some(path), _)) => {
+                        if !paths.contains(&path) {
+                            paths.push(path);
+                        }
+                    }
+                    futures::future::Either::Left((None, _)) => return,
+                    futures::future::Either::Right(_) => break,
+                }
+            }
+            cx.update(|cx| on_change(paths, cx));
+        }
+    });
+    Ok(Watch { _watcher: watcher, _task: task })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
     fn a_title_becomes_a_safe_file_name() {
         assert_eq!(super::file_name("Q3 report: final", "csv"), "Q3-report--final.csv");
         assert_eq!(super::file_name("///", "txt"), "untitled.txt");
+    }
+
+    #[test]
+    fn a_file_is_replaced_whole() {
+        let folder = std::env::temp_dir().join(format!("orba-files-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("notes.txt");
+        super::write_atomically(&path, "first").unwrap();
+        super::write_atomically(&path, "second").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second");
+        // Nothing is left beside it.
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 }

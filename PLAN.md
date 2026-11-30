@@ -14,6 +14,8 @@ This file records what is built, what is left, and the known limits of what is b
 | Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; custom themes, and the pair an app starts in; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
 | Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, `Notice` (a message with the button that puts it right), tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
+| Editor pieces | `orba::ui` | `Tabs` and `TabStrip` for open documents, `TreeState` and `TreeView` for a list with folders and a filter, `Drawer` for a panel under a page, `Pairs` for a table of keys and values, `Fields` for a form's text boxes, `Choice` for options with a mark, a group or switched off |
+| Commands | `orba::MenuCommand` | One declaration puts a command in a menu, on a shortcut and in the palette, with its hint text |
 | Memory and tasks | `orba::memory`, `orba::task` | The window's size and place, the shell's last page and sidebar, split sizes and anything a view asks to keep, remembered between runs; `Loader` for what a view loads (latest answer wins, cancel stops the work, the old value stays while reloading) and `Debounce` |
 | Languages | `orba::locale` | One catalogue of strings per language for Orba's text and the app's; plural forms; numbers written the language's way; the system's language at first, the user's choice after. Orba's text is in English, German, Spanish, French, Japanese, Brazilian Portuguese and Simplified Chinese |
 | Notifications | `orba::notify` | Toasts and operating-system notifications |
@@ -158,22 +160,23 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - `Loader` stops replaced or cancelled work by dropping it. Work that ignores being dropped (a blocking call on a thread of its own) runs to its end unseen.
 - What is remembered is written 400 ms after the last change and when the app quits; a crash inside that time loses it.
 
+### Tabs, trees and the other larger pieces
+
+- `TreeView` draws every row it is given; a tree of many thousands of open rows is not drawn a screenful at a time as the data grid is.
+- Tabs cannot be dragged to reorder them, and a strip with more tabs than fit scrolls sideways with no list of what is hidden.
+- `Pairs` has two columns. A table with more (a certificate's host, file and key) is still the app's own.
+- `Choice`'s mark is one of the five tones, not any colour.
+- `MenuCommand` titles and menus are read when the menus are built: at start and when the language changes. A command cannot be ticked, switched off or hidden while the app runs.
+- `files::watch` needs the `watch` feature. Its test has passed on macOS only; Linux and Windows are untried. A watched folder is watched to any depth, with no way to leave parts out.
+- Times of day are always by the 24-hour clock. Dates have no weekday names and no long form.
+- `RecordSecrets` cannot make the database and the keychain one transaction; if the app is killed between the two writes, a row can be left without its secret.
+- The reference app's Workbench page was looked at in dark mode on macOS only.
+
 ### Found in api-tool and db-gui, not yet in the framework
 
-Both apps built these for themselves, each differently:
-
-- Document tabs: one tab per open item, a mark for unsaved changes, close, close others, and refusing to close unsaved work.
-- A tree for a sidebar with a filter that keeps matches' parents open, remembered expansion, and data on each row.
-- A segmented control whose options carry a mark or a colour as well as text, or can be disabled one by one; a dropdown with group headings, a trailing item or a styled label.
-- A page whose title can be edited in place, and a header for a document inside a tab.
-- Times of day and dates written for people, a time still to come ("expires in 5 minutes"), and durations at a fixed unit so a column lines up.
-- Remembering something per item (the tab last shown for each of a thousand requests) without the store growing for ever.
-- A form helper that reads and fills a set of inputs, and submits on Enter in any of them.
-- A key and value editor (enabled, key, value, optional secret, an empty row at the end).
-- One declaration that puts a command in a menu, binds its shortcut, lists it in the palette and gives its hint text.
-- A page's own status bar with several items, and a drawer at the foot of a page.
-- A record whose secret part is in the keychain, kept in step with its row in SQLite.
-- A file watcher.
+- A page's title edited in place has a slot (`Page::title_with`) but no ready-made control.
+- A key and value table with more than two columns.
+- Dragging to reorder tabs or tree rows.
 
 ### App shell
 

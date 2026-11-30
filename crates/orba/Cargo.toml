@@ -29,6 +29,8 @@ jiff = "1"
 # Language files, and which language the system is in.
 toml = "1"
 sys-locale = "0.3"
+# Watching files for changes (`orba::files::watch`), with the `watch` feature.
+notify = { version = "8", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [features]
@@ -53,7 +55,9 @@ retrieval = ["dep:orba-retrieval", "sqlite"]
 # Documents that sync with a server (`orba::sync`).
 sync = ["dep:orba-sync", "sqlite"]
 # Everything, as the guides and Orba's own tests use it.
-full = ["sqlite", "postgres", "mysql", "sqlserver", "mcp", "agents", "retrieval", "sync"]
+# Telling the app when files change on disk (`orba::files::watch`).
+watch = ["dep:notify"]
+full = ["sqlite", "postgres", "mysql", "sqlserver", "mcp", "agents", "retrieval", "sync", "watch"]
 
 [[test]]
 name = "agent_chat"

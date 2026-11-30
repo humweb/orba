@@ -228,6 +228,12 @@ impl AppShell {
                 let run = command.run.clone();
                 items.push(PaletteItem { title: crate::locale::text(&command.title), run: Rc::new(move |_, window, cx| run(window, cx)) });
             }
+            // Commands that are also in a menu: the palette does what the
+            // menu item would.
+            for command in registry.menu_commands() {
+                let action = command.action.boxed_clone();
+                items.push(PaletteItem { title: crate::locale::text(&command.title), run: Rc::new(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)) });
+            }
         }
         items
     }

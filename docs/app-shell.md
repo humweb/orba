@@ -101,6 +101,51 @@ fn register(registry: &mut Registry) {
 
 `Registry` also takes `settings_page(...)` and `general_settings(...)` (the app's own pages and rows in settings; see [Settings](settings.md)), `tool(...)` (something the assistant can call), `provider(...)` (a model provider for the settings page), `model(...)` and `mcp_server(...)`. See [The assistant](assistant.md).
 
+## One command, everywhere
+
+A command given to `registry.command(..)` is in the palette only. To put the same thing in a menu, on a shortcut and in the palette, define an action, handle it on the view that does the work, and register a `MenuCommand`:
+
+```rust
+use orba::kit::*;
+use orba::{MenuCommand, Plugin, Registry};
+
+actions!(notes, [NewNote]);
+
+struct NotesCommands;
+
+impl Plugin for NotesCommands {
+    fn id(&self) -> &'static str {
+        "notes.commands"
+    }
+
+    fn register(&self, registry: &mut Registry) {
+        // File > New note, Cmd-N (Ctrl-N off macOS), and "New note" in the palette.
+        registry.menu_command(MenuCommand::new("notes.new", "New note", NewNote).keys("cmd-n").menu("File"));
+    }
+}
+
+struct NotesPage {
+    made: usize,
+}
+
+impl Render for NotesPage {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The same text the menu shows beside the item.
+        let hint = orba::app::hint("notes.new", cx).unwrap_or_default();
+        div().on_action(cx.listener(|this, _: &NewNote, _, cx| {
+            this.made += 1;
+            cx.notify();
+        })).child(format!("Press {hint} for a new note"))
+    }
+}
+```
+
+- `.menu("File")`, `"Edit"`, `"View"`, `"Window"` or `"Help"` adds to a standard menu; any other name makes a menu of the app's own before Window.
+- `.context("Notes")` limits the shortcut to views with that key context.
+- The title may be a key of the app's language file.
+- An app that passes its own menus with `Orba::menus` or `menus_with` starts from `orba::app::menus(name, cx)` to keep these.
+- The action reaches the view that has focus and its parents, as any menu item does. A page that should answer its shortcuts before anything in it is clicked takes focus when it is made.
+
 ## Notifications
 
 ```rust

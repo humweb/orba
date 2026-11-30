@@ -248,6 +248,8 @@ impl Render for Mail {
 
 A `Split` reads what was kept when it is made. Views that share one key (one per open tab, say) each start from the last kept size, but one already open does not follow a divider dragged in another.
 
+Something about each of many items (the tab last shown for each request) is kept for only the latest few, so the store does not grow for ever: `memory::remember_for("request.tab", &id, &tab, 200, cx)` and `memory::recall_for("request.tab", &id, cx)`.
+
 `recall` gives `None` the first time, and also when what was kept no longer has the shape asked for, so a newer version of the app can change what it remembers without a migration. Use a `Setting` instead for anything the user chooses on purpose; see [Settings](settings.md).
 
 ## Components

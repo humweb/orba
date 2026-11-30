@@ -37,7 +37,7 @@ pub use orba_retrieval as retrieval;
 #[cfg(feature = "sync")]
 pub use orba_sync as sync;
 pub use gpui_kit as kit;
-pub use plugin::{Command, Plugin, Registry};
+pub use plugin::{Command, MenuCommand, Plugin, Registry};
 
 use gpui_kit::{AppContext, Context, Render, SharedString, TitlebarOptions, Window, WindowOptions};
 
@@ -247,6 +247,9 @@ let folder = orba_data::app_data_dir(app_name)?;
                         eprintln!("orba: {error:#}");
                     }
                 }
+                // Known before the menus are built, as commands go into them.
+                cx.set_global(registry);
+                app::bind_commands(cx);
                 // A fixed list of menus is set once; menus that are built
                 // are built again by `locale` each time the language is set.
                 match (menu_builder, menus) {
@@ -254,7 +257,7 @@ let folder = orba_data::app_data_dir(app_name)?;
                     (None, Some(menus)) => cx.set_menus(menus),
                     (None, None) => {
                         let title = title.clone();
-                        cx.set_global(app::Menus(std::rc::Rc::new(move |_| app::default_menus(title.clone()))));
+                        cx.set_global(app::Menus(std::rc::Rc::new(move |cx| app::with_commands(app::default_menus(title.clone()), cx))));
                     }
                 }
                 locale::start(language, cx);
@@ -265,7 +268,6 @@ let folder = orba_data::app_data_dir(app_name)?;
                     }
                 })
                 .detach();
-                cx.set_global(registry);
                 if let Some(store) = chat_history {
                     cx.set_global(chat::ChatHistory(store));
                 }

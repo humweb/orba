@@ -241,7 +241,7 @@ pub struct TabStrip {
     on_select: Option<OnTab>,
     on_close: Option<OnTab>,
     on_close_others: Option<OnTab>,
-    on_close_all: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+    on_close_all: Option<Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
     trailing: Vec<AnyElement>,
 }
 
@@ -270,9 +270,10 @@ impl TabStrip {
         self
     }
 
-    /// Called when Close all is chosen. Without this the menu does not
-    /// offer it.
-    pub fn on_close_all(mut self, on_close_all: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+    /// Called when Close all is chosen: in a view,
+    /// `cx.listener(|this, _, window, cx| ..)`. Without this the menu does
+    /// not offer it.
+    pub fn on_close_all(mut self, on_close_all: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_close_all = Some(Rc::new(on_close_all));
         self
     }
@@ -346,7 +347,7 @@ impl RenderOnce for TabStrip {
                     menu = menu.item(PopupMenuItem::new(t("orba.tabs.close_others")).on_click(move |_, window, cx| on_close_others(&index, window, cx)));
                 }
                 if let Some(on_close_all) = on_close_all.clone() {
-                    menu = menu.item(PopupMenuItem::new(t("orba.tabs.close_all")).on_click(move |_, window, cx| on_close_all(window, cx)));
+                    menu = menu.item(PopupMenuItem::new(t("orba.tabs.close_all")).on_click(move |event, window, cx| on_close_all(event, window, cx)));
                 }
                 menu
             })

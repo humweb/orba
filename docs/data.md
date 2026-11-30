@@ -76,6 +76,33 @@ fn remember(cx: &mut App) -> anyhow::Result<()> {
 
 Both exist once the app has called `Orba::local_data(...)`.
 
+### A secret that belongs to a record
+
+A saved connection has a password; an account has a token. The record is a row in the app's database and its secret is in the keychain, and the two must not drift apart. `RecordSecrets` files each secret under the kind of record and its id, and saves the two as one step:
+
+```rust
+use std::sync::Arc;
+use orba::data::{MemorySecrets, RecordSecrets, SecretStore};
+
+# fn main() -> anyhow::Result<()> {
+// In an app: `cx.global::<orba::models::AppSecrets>().0.clone()`.
+let store: Arc<dyn SecretStore> = Arc::new(MemorySecrets::default());
+let passwords = RecordSecrets::new(store, "connection");
+
+// `save` writes the row and returns its id. If the keychain then
+// refuses the secret, `undo` takes the row back out and the error is
+// returned: there is never a connection whose password was lost.
+let id = passwords.save(Some("hunter2"), || Ok(7_i64), |_id| Ok(()))?;
+assert_eq!(passwords.get(&id)?.as_deref(), Some("hunter2"));
+
+// Saving again without retyping the password leaves it as it is.
+passwords.save(None, || Ok(id), |_| Ok(()))?;
+// Deleting the record deletes its secret.
+passwords.delete(&id)?;
+# Ok(())
+# }
+```
+
 ## Documents that sync
 
 For data that should be usable offline and reconciled with a server later, keep it as documents in a `SyncStore` (the `sqlite` feature; `orba::sync` needs `sync`):

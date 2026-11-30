@@ -5,6 +5,8 @@
 //! - Overview: a page header with actions, figures, sections.
 //! - Contact form: fields, choices, validation, a confirmed delete.
 //! - States: empty, waiting and failed.
+//! - Workbench: a tree, document tabs, a key/value table, a drawer and a
+//!   status bar, as an editor-like app arranges them.
 //! - Settings: the app's own page and a group on General.
 
 use orba::icons::Lucide;
@@ -16,6 +18,10 @@ use orba::ui::button::{Button, ButtonVariants as _};
 use orba::ui::form::{field, v_form};
 use orba::ui::input::{Input, InputEvent, InputState};
 use orba::ui::switch::Switch;
+use orba::memory::Split;
+use orba::ui::status_bar::StatusBar;
+use orba::ui::{Choice, Drawer, Pair, Pairs, TabLabel, TabStrip, Tabs, TreeItem, TreeState, TreeView, h_resizable, resizable_panel};
+use orba::ui::Sizable as _;
 use orba::ui::{ActiveTheme as _, EmptyState, Loading, Notice, Page, Section, Stat, StyledExt as _, Tone, dot, segmented, select, space, width};
 use orba::{Orba, Plugin, Registry};
 
@@ -211,6 +217,114 @@ impl Render for States {
     }
 }
 
+/// An editor-like page: things in a tree at the side, each opened in a
+/// tab, with a drawer under them and a status bar at the foot.
+struct Workbench {
+    tree: TreeState,
+    tabs: Tabs<String>,
+    side: Split,
+    drawer: Split,
+    console_open: bool,
+    environment: &'static str,
+    variables: Entity<Pairs>,
+}
+
+impl Workbench {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let variables = cx.new(|cx| Pairs::new(&[Pair::new("region", "eu-west-1"), Pair::new("token", "s3cret")], window, cx).secrets().mono());
+        Self {
+            // Which folders are open, which tabs, and the sizes of both
+            // dividers come back the next time the app starts.
+            tree: TreeState::new().open_by_default().remembered("patterns.tree", cx),
+            tabs: Tabs::recall("patterns.tabs", cx),
+            side: Split::new("patterns.side", cx),
+            drawer: Split::new("patterns.drawer", cx),
+            console_open: orba::memory::recall("patterns.console", cx).unwrap_or(true),
+            environment: "dev",
+            variables,
+        }
+    }
+
+    fn items() -> Vec<TreeItem> {
+        let request = |id: &'static str, name: &'static str, method: &'static str| TreeItem::new(id, name).icon(Lucide::FileText).detail(method);
+        vec![
+            TreeItem::new("users", "Users").icon(Lucide::Folder).count(3).children([request("users/list", "List users", "GET"), request("users/create", "Create user", "POST"), request("users/remove", "Remove user", "DELETE")]),
+            TreeItem::new("orders", "Orders").icon(Lucide::Folder).count(2).children([request("orders/list", "List orders", "GET"), request("orders/refund", "Refund order", "POST")]),
+        ]
+    }
+}
+
+impl Render for Workbench {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tree = TreeView::new("bench-tree", self.tree.rows(&Self::items()), self.tabs.active().map(|open| SharedString::from(open.clone())))
+            .on_toggle(cx.listener(|this, id: &SharedString, _, cx| {
+                this.tree.toggle(id.clone());
+                this.tree.remember(cx);
+                cx.notify();
+            }))
+            // Clicking a leaf opens it in a tab, or shows the tab it has.
+            .on_select(cx.listener(|this, id: &SharedString, _, cx| {
+                if id.contains('/') {
+                    this.tabs.open(id.to_string());
+                    this.tabs.remember("patterns.tabs", cx);
+                    cx.notify();
+                }
+            }));
+        let labels = self.tabs.keys().iter().map(|id| TabLabel::new(id.rsplit('/').next().unwrap_or(id).to_string()).icon(Lucide::FileText).unsaved(id.ends_with("create")));
+        let strip = TabStrip::new("bench-tabs", labels, self.tabs.active_index())
+            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                this.tabs.select(*index);
+                this.tabs.remember("patterns.tabs", cx);
+                cx.notify();
+            }))
+            .on_close(cx.listener(|this, index: &usize, _, cx| {
+                this.tabs.close(*index);
+                this.tabs.remember("patterns.tabs", cx);
+                cx.notify();
+            }))
+            .on_close_all(cx.listener(|this, _, _, cx| {
+                this.tabs.close_where(|_, _| true);
+                this.tabs.remember("patterns.tabs", cx);
+                cx.notify();
+            }));
+        let document = match self.tabs.active() {
+            Some(open) => div().p(space::LG).v_flex().gap(space::MD).child(div().text_sm().text_color(cx.theme().muted_foreground).child(open.clone())).child(self.variables.clone()).into_any_element(),
+            None => EmptyState::new(Lucide::MousePointerClick, "Nothing open").description("Choose something in the list to open it here.").into_any_element(),
+        };
+        // An option can carry a coloured mark; the item under the line
+        // does something other than choose.
+        let environments = [Choice::new("dev", "Development").tone(Tone::Success), Choice::new("staging", "Staging").tone(Tone::Warning), Choice::new("prod", "Production").tone(Tone::Danger)];
+        let environment = select("bench-env", environments, &self.environment, cx.listener(|this, chosen: &&'static str, _, cx| {
+            this.environment = chosen;
+            cx.notify();
+        }))
+        .ghost()
+        .item("Manage environments…", |_, window, cx| orba::notify::info("Nothing to manage in an example.", window, cx));
+        let main = h_resizable("bench-split")
+            .with_state(self.side.state())
+            .child(resizable_panel().size(self.side.size(0, width::SIDE_PANEL)).child(div().id("bench-side").size_full().overflow_y_scroll().p(space::SM).child(tree)))
+            .child(resizable_panel().child(div().size_full().v_flex().child(strip).child(div().flex_1().min_h_0().child(document))));
+        let console = Drawer::new("bench-console", "Console", &self.drawer)
+            .open(self.console_open)
+            .on_close(cx.listener(|this, _, _, cx| {
+                this.console_open = false;
+                orba::memory::remember("patterns.console", &false, cx);
+                cx.notify();
+            }))
+            .main(main)
+            .child(div().p(space::MD).text_sm().font_family(cx.theme().mono_font_family.clone()).child(format!("{}  ready", orba::format::time(std::time::SystemTime::now(), true))));
+        let status = StatusBar::new()
+            .left(environment)
+            .left(div().text_xs().text_color(cx.theme().muted_foreground).child(plural("patterns.overview.count", self.tabs.len() as u64)))
+            .right(Button::new("bench-console-toggle").ghost().xsmall().label("Console").on_click(cx.listener(|this, _, _, cx| {
+                this.console_open = !this.console_open;
+                orba::memory::remember("patterns.console", &this.console_open, cx);
+                cx.notify();
+            })));
+        div().size_full().v_flex().child(div().flex_1().min_h_0().child(console)).child(status)
+    }
+}
+
 fn main() -> anyhow::Result<()> {
     Orba::new("Patterns")
         .local_data("orba-patterns")?
@@ -226,6 +340,8 @@ fn main() -> anyhow::Result<()> {
                 .icon(Lucide::ContactRound)
                 .page("states", "patterns.nav.states", |_, cx| cx.new(|_| States).into())
                 .icon(Lucide::CircleDashed)
+                .page("workbench", "Workbench", |window, cx| cx.new(|cx| Workbench::new(window, cx)).into())
+                .icon(Lucide::PanelsTopLeft)
                 .with_settings()
         });
     Ok(())

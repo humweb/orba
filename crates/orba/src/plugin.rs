@@ -31,6 +31,89 @@ pub struct Command {
     pub run: Rc<dyn Fn(&mut Window, &mut App)>,
 }
 
+/// One thing the user can do, said once and offered everywhere: in a
+/// menu, by a shortcut, and in the command palette, with the shortcut's
+/// text to hand for a hint.
+///
+/// Define the action with gpui's `actions!` and handle it on the view
+/// that does the work (`.on_action(cx.listener(..))`), as for any menu
+/// item; then register it from a plugin:
+///
+/// ```
+/// use orba::kit::*;
+/// use orba::{MenuCommand, Plugin, Registry};
+///
+/// actions!(notes, [NewNote]);
+///
+/// struct Notes;
+///
+/// impl Plugin for Notes {
+///     fn id(&self) -> &'static str {
+///         "notes"
+///     }
+///
+///     fn register(&self, registry: &mut Registry) {
+///         // In the File menu, on Cmd-N (Ctrl-N off macOS), and in the palette.
+///         registry.menu_command(MenuCommand::new("notes.new", "New note", NewNote).keys("cmd-n").menu("File"));
+///     }
+/// }
+/// ```
+///
+/// `orba::app::hint("notes.new", cx)` is then `⌘N` or `Ctrl+N`, for a
+/// tooltip or an empty state.
+pub struct MenuCommand {
+    pub(crate) id: SharedString,
+    pub(crate) title: SharedString,
+    pub(crate) action: Box<dyn gpui_kit::Action>,
+    pub(crate) keys: Option<String>,
+    pub(crate) context: Option<String>,
+    pub(crate) menu: Option<SharedString>,
+    bind: Rc<dyn Fn(&str, Option<&str>) -> gpui_kit::KeyBinding>,
+}
+
+impl MenuCommand {
+    /// `title` is what the menu and the palette say; it may be a key of
+    /// the app's language file.
+    pub fn new<A: gpui_kit::Action + Clone>(id: impl Into<SharedString>, title: impl Into<SharedString>, action: A) -> Self {
+        let bound = action.clone();
+        Self {
+            id: id.into(),
+            title: title.into(),
+            action: Box::new(action),
+            keys: None,
+            context: None,
+            menu: None,
+            bind: Rc::new(move |keys, context| crate::app::bind(keys, bound.clone(), context)),
+        }
+    }
+
+    /// The shortcut, with the platform's main modifier written `cmd`:
+    /// `cmd-n`, `cmd-shift-p`.
+    pub fn keys(mut self, keys: impl Into<String>) -> Self {
+        self.keys = Some(keys.into());
+        self
+    }
+
+    /// Limits the shortcut to views with this key context, so the same
+    /// keys can mean something else elsewhere.
+    pub fn context(mut self, context: impl Into<String>) -> Self {
+        self.context = Some(context.into());
+        self
+    }
+
+    /// The menu to list the command in: `File`, `Edit`, `View`, `Window`
+    /// or `Help` for one of the standard menus, or any other name for a
+    /// menu of the app's own, which is added before Window.
+    pub fn menu(mut self, menu: impl Into<SharedString>) -> Self {
+        self.menu = Some(menu.into());
+        self
+    }
+
+    pub(crate) fn binding(&self) -> Option<gpui_kit::KeyBinding> {
+        self.keys.as_ref().map(|keys| (self.bind)(keys, self.context.as_deref()))
+    }
+}
+
 /// Everything plugins have contributed. Stored as a GPUI global.
 #[derive(Default)]
 pub struct Registry {
@@ -41,6 +124,7 @@ pub struct Registry {
     mcp_servers: Vec<McpServer>,
     commands: Vec<Command>,
     providers: Vec<crate::models::ProviderSpec>,
+    menu_commands: Vec<MenuCommand>,
     settings_pages: Vec<crate::settings::BuildPage>,
     general_settings: Vec<crate::settings::BuildGroup>,
 }
@@ -122,6 +206,18 @@ impl Registry {
 
     pub(crate) fn general_settings_built(&self) -> &[crate::settings::BuildGroup] {
         &self.general_settings
+    }
+
+    /// Offers a command in a menu, by a shortcut and in the command
+    /// palette at once. See [`MenuCommand`].
+    pub fn menu_command(&mut self, command: MenuCommand) -> &mut Self {
+        self.menu_commands.retain(|existing| existing.id != command.id);
+        self.menu_commands.push(command);
+        self
+    }
+
+    pub(crate) fn menu_commands(&self) -> &[MenuCommand] {
+        &self.menu_commands
     }
 
     pub fn models(&self) -> &[Arc<dyn ChatModel>] {

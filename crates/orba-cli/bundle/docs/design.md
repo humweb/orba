@@ -223,6 +223,111 @@ fn offline() -> impl IntoElement {
 
 Use `orba::ui::error_text(&error)` to turn an `anyhow::Error` into the line to show.
 
+## An editor-like page
+
+An app where things are listed at the side and opened in tabs (an API client, a database tool, a notes app) is put together from these. `examples/patterns` in the Orba repository has them on one page, Workbench.
+
+| Part | Piece | What it does |
+|---|---|---|
+| The list at the side | `TreeState`, `TreeItem`, `TreeView` | Folders that open and close, a selection, a filter that keeps a match's folders open, rows at the user's density, a menu on right-click. `TreeState::new().remembered("key", cx)` keeps what was open |
+| Open documents | `Tabs<K>`, `TabStrip`, `TabLabel` | `Tabs` keeps which are open and which shows (opening one already open shows it; closing the one showing shows its neighbour). `TabStrip` draws them with a mark for unsaved changes, a close button, and Close others and Close all on right-click. `Tabs::recall` and `remember` bring them back next time |
+| A panel under the page | `Drawer` | A console, a log, details. The user drags its height, which is kept through a `Split` |
+| The foot of the page | `orba::ui::status_bar::StatusBar` | `.left(element)` and `.right(element)`: a ghost `select`, counts, small buttons |
+| A table of keys and values | `Pairs`, `Pair` | Headers, variables, tags. Rows can be switched off or marked secret; an empty row is always last |
+| The text boxes of a form | `Fields`, `Entry` | Made in one go, read and filled by name; one event for a change in any, one for Enter in any |
+
+```rust
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::ui::{EmptyState, TabLabel, TabStrip, Tabs, TreeItem, TreeState, TreeView};
+
+struct Notes {
+    tree: TreeState,
+    tabs: Tabs<String>,
+}
+
+impl Notes {
+    fn new(cx: &mut Context<Self>) -> Self {
+        // Open folders and open tabs come back the next time.
+        Self { tree: TreeState::new().remembered("notes.tree", cx), tabs: Tabs::recall("notes.tabs", cx) }
+    }
+}
+
+impl Render for Notes {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = [TreeItem::new("work", "Work").children([TreeItem::new("work/plan", "Plan").icon(Lucide::FileText)])];
+        let tree = TreeView::new("notes", self.tree.rows(&items), self.tabs.active().map(|open| open.clone().into()))
+            .on_toggle(cx.listener(|this, id: &SharedString, _, cx| {
+                this.tree.toggle(id.clone());
+                this.tree.remember(cx);
+                cx.notify();
+            }))
+            .on_select(cx.listener(|this, id: &SharedString, _, cx| {
+                // A note, not a folder: open it, or show the tab it has.
+                if id.contains('/') {
+                    this.tabs.open(id.to_string());
+                    this.tabs.remember("notes.tabs", cx);
+                }
+                cx.notify();
+            }));
+        let strip = TabStrip::new("notes-tabs", self.tabs.keys().iter().map(|id| TabLabel::new(id.clone())), self.tabs.active_index())
+            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                this.tabs.select(*index);
+                cx.notify();
+            }))
+            // The view decides whether a tab may close; here any may.
+            .on_close(cx.listener(|this, index: &usize, _, cx| {
+                this.tabs.close(*index);
+                this.tabs.remember("notes.tabs", cx);
+                cx.notify();
+            }));
+        let body = match self.tabs.active() {
+            Some(open) => div().child(open.clone()).into_any_element(),
+            None => EmptyState::new(Lucide::FileText, "Nothing open").description("Choose a note to open it here.").into_any_element(),
+        };
+        div().size_full().flex().child(div().w_64().child(tree)).child(div().flex_1().child(strip).child(body))
+    }
+}
+```
+
+- A tree's ids must stay the same while the thing is the same (a record's id, a path): they are what is selected, remembered and reported. Keep the app's own data for each row in a map by that id.
+- A tab with unsaved work: mark it with `TabLabel::unsaved(true)`, and in `on_close` ask first with `orba::dialog::confirm_discard`.
+- When a document is deleted, close its tab: `tabs.close_where(|_, id| !still_exists(id))`. Do the same to what `Tabs::recall` returns.
+- A filter box above a tree: an `Input` whose changes call `tree.set_filter(text)`.
+
+### Options with a mark, a group or switched off
+
+A pair `(value, "Text")` is the plain option for `segmented` and `select`. `Choice` says more:
+
+```rust
+use orba::kit::*;
+use orba::ui::{Choice, Tone, select};
+
+struct Bar {
+    environment: &'static str,
+}
+
+impl Render for Bar {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let options = [
+            // A coloured mark beside the words.
+            Choice::new("dev", "Development").tone(Tone::Success).group("Safe"),
+            Choice::new("prod", "Production").tone(Tone::Danger).group("Careful"),
+            // Shown, but cannot be chosen.
+            Choice::new("old", "Retired").disabled(true).group("Careful"),
+        ];
+        select("environment", options, &self.environment, cx.listener(|this, chosen: &&'static str, _, cx| {
+            this.environment = chosen;
+            cx.notify();
+        }))
+        // No outline, for a status bar or toolbar.
+        .ghost()
+        // Under a line: something other than choosing.
+        .item("Manage environments…", cx.listener(|_, _, _, _| {}))
+    }
+}
+```
+
 ## Asking first
 
 ```rust
@@ -249,7 +354,7 @@ fn delete_button(name: SharedString) -> impl IntoElement {
 
 - Bind keys with `cx.bind_keys([orba::app::bind("cmd-s", Save, None)])`: Cmd on macOS, Ctrl elsewhere. Use `orba::format::shortcut("cmd-s")` for the text shown in a hint: `⌘S` or `Ctrl+S`.
 - Keep the shortcuts people know: S saves, Z undoes, F finds, N makes a new one, W closes, comma opens settings, K opens the command palette.
-- Every command of the app is in a menu or registered with `registry.command(..)` so the palette finds it.
+- Say each command once, with `registry.menu_command(MenuCommand::new("notes.new", "New note", NewNote).keys("cmd-n").menu("File"))`: it is then in the menu, on its shortcut and in the command palette, and `orba::app::hint("notes.new", cx)` is the shortcut's text for a tooltip. See [The app shell](app-shell.md).
 - Enter submits a form or a dialog's main button; Escape cancels.
 - Controls from `orba::ui` can be reached with Tab and show a focus ring. A clickable `div` cannot: use a `Button`.
 
@@ -275,3 +380,5 @@ orba::files::save_as("report.csv", move || rows.join("\n"), window, cx);
 - `save_with(name, window, cx, |path| ..)` hands the chosen path to the code that writes, which may fail and returns what to tell the user. Use it when what is written depends on the name, such as its extension.
 - `pick_new_file` asks where a file the app will make later should go.
 - `pick_file_to("Import", ..)`, `pick_files_to` and `pick_folder_to` put that word on the dialog's button.
+- `write_atomically(path, bytes)` replaces a file whole, so a reader never sees it half written.
+- With the `watch` feature, `orba::files::watch(path, cx, |changed, cx| ..)` tells the app when a file or anything in a folder changes on disk, once things have been quiet for a moment. Keep what it returns for as long as the watching should go on.

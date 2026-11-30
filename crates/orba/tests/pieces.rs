@@ -373,3 +373,107 @@ fn a_drawer_sits_under_the_page_and_closes(cx: &mut TestAppContext) {
     bench.click(cx, "console-close");
     assert!(bench.shown(cx, "page") && !bench.shown(cx, "console-line"));
 }
+
+gpui_kit::actions!(pieces_test, [NewNote, Archive]);
+
+struct Notes {
+    made: usize,
+    focus: gpui_kit::FocusHandle,
+}
+
+impl Render for Notes {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::InteractiveElement as _;
+        div().size_full().track_focus(&self.focus).on_action(cx.listener(|notes, _: &NewNote, _, _| notes.made += 1))
+    }
+}
+
+#[gpui_kit::test]
+fn a_command_registered_once_has_a_shortcut_a_menu_item_and_a_hint(cx: &mut TestAppContext) {
+    use orba::{MenuCommand, Registry};
+    let notes = open(cx, None, |window, cx| {
+        let mut registry = Registry::default();
+        registry.menu_command(MenuCommand::new("notes.new", "New note", NewNote).keys("cmd-shift-n").menu("File"));
+        registry.menu_command(MenuCommand::new("notes.archive", "Archive", Archive).menu("Notes"));
+        cx.set_global(registry);
+        orba::app::bind_commands(cx);
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        Notes { made: 0, focus }
+    });
+    // The shortcut does it.
+    let keys = format!("{}-shift-n", if cfg!(target_os = "macos") { "cmd" } else { "ctrl" });
+    notes.in_window(cx, |window, cx| window.press(&keys, cx));
+    cx.run_until_parked();
+    notes.view.read_with(cx, |notes, _| assert_eq!(notes.made, 1));
+
+    cx.update(|cx| {
+        // The hint is the shortcut as the platform writes it.
+        let hint = orba::app::hint("notes.new", cx).unwrap();
+        assert_eq!(hint, if cfg!(target_os = "macos") { "\u{21e7}\u{2318}N" } else { "Ctrl+Shift+N" });
+        assert_eq!(orba::app::hint("notes.archive", cx), None);
+
+        // The menus hold it: in File, and in a menu of the app's own
+        // that sits before Window.
+        let menus = orba::app::menus("Notes app", cx);
+        let names: Vec<String> = menus.iter().map(|menu| menu.name.to_string()).collect();
+        let (notes_menu, window_menu) = (names.iter().position(|name| name == "Notes").unwrap(), names.iter().position(|name| name == "Window").unwrap());
+        assert!(notes_menu < window_menu, "{names:?}");
+        let file = menus.iter().find(|menu| menu.name.as_ref() == "File").unwrap();
+        let listed = file.items.iter().any(|item| matches!(item, gpui_kit::MenuItem::Action { name, .. } if name.as_ref() == "New note"));
+        assert!(listed);
+    });
+}
+
+#[gpui_kit::test]
+fn the_app_is_told_when_files_in_a_watched_folder_change_until_the_watch_is_dropped(cx: &mut TestAppContext) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::time::Duration;
+    let folder = std::env::temp_dir().join(format!("orba-watch-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    // The system may report the folder by another name (/private/tmp).
+    let folder = folder.canonicalize().unwrap();
+    let calls: Rc<RefCell<Vec<Vec<std::path::PathBuf>>>> = Rc::default();
+    let seen = calls.clone();
+    // The names of the files reported so far, without temporary ones.
+    fn reported(calls: &[Vec<std::path::PathBuf>]) -> Vec<String> {
+        let mut names: Vec<String> = calls.iter().flatten().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).filter(|name| !name.ends_with(".tmp")).collect();
+        names.sort();
+        names.dedup();
+        names
+    }
+    let watch = cx.update(|cx| orba::files::watch(&folder, cx, move |paths, _| seen.borrow_mut().push(paths))).unwrap();
+
+    // One save that writes two files in quick succession.
+    orba::files::write_atomically(&folder.join("a.txt"), "one").unwrap();
+    orba::files::write_atomically(&folder.join("b.txt"), "two").unwrap();
+    // The system reports changes in its own time; give it up to ten seconds.
+    for _ in 0..100 {
+        std::thread::sleep(Duration::from_millis(100));
+        cx.run_until_parked();
+        cx.executor().advance_clock(Duration::from_millis(400));
+        cx.run_until_parked();
+        if reported(&calls.borrow()).len() >= 2 {
+            break;
+        }
+    }
+    let told = calls.borrow().clone();
+    let names = reported(&told);
+    assert!(names.contains(&"a.txt".to_string()) && names.contains(&"b.txt".to_string()), "{told:?}");
+    // Changes are gathered: far fewer calls than the system's own events
+    // (each file is written, renamed and so on).
+    assert!(told.len() <= 2, "{} calls for one burst: {told:?}", told.len());
+    let before = told.len();
+
+    // Once the watch is dropped, nothing more is reported.
+    drop(watch);
+    std::fs::write(folder.join("c.txt"), "three").unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(400));
+    cx.run_until_parked();
+    assert_eq!(calls.borrow().len(), before);
+    std::fs::remove_dir_all(&folder).unwrap();
+}

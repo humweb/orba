@@ -166,6 +166,60 @@ pub fn default_menus(app_name: impl Into<SharedString>) -> Vec<Menu> {
     menus
 }
 
+/// The menus an app has when it gives none of its own: the standard ones
+/// ([`default_menus`]) with the commands plugins registered added.
+pub fn menus(app_name: impl Into<SharedString>, cx: &App) -> Vec<Menu> {
+    with_commands(default_menus(app_name), cx)
+}
+
+/// Adds the commands plugins registered for a menu to the standard menus:
+/// each into the menu it named, or into a menu of its own name, put
+/// before Window.
+pub(crate) fn with_commands(mut menus: Vec<Menu>, cx: &App) -> Vec<Menu> {
+    use crate::locale::t;
+    let Some(registry) = cx.try_global::<crate::Registry>() else { return menus };
+    for command in registry.menu_commands() {
+        let Some(wanted) = &command.menu else { continue };
+        // The standard menus are named in the app's language.
+        let name = match wanted.as_ref() {
+            "File" => t("orba.menu.file"),
+            "Edit" => t("orba.menu.edit"),
+            "View" => t("orba.menu.view"),
+            "Window" => t("orba.menu.window"),
+            "Help" => t("orba.menu.help"),
+            other => crate::locale::text(other),
+        };
+        let item = MenuItem::Action { name: crate::locale::text(&command.title), action: command.action.boxed_clone(), os_action: None, checked: false, disabled: false };
+        match menus.iter_mut().find(|menu| menu.name == name) {
+            Some(menu) => menu.items.push(item),
+            None => {
+                let window = t("orba.menu.window");
+                let at = menus.iter().position(|menu| menu.name == window).unwrap_or(menus.len());
+                menus.insert(at, Menu::new(name).items([item]));
+            }
+        }
+    }
+    menus
+}
+
+/// The shortcut of a command registered with
+/// [`Registry::menu_command`](crate::Registry::menu_command), written as
+/// the platform writes it: `⌘N` or `Ctrl+N`. `None` if the command has no
+/// shortcut or there is no such command.
+pub fn hint(command: &str, cx: &App) -> Option<String> {
+    let registry = cx.try_global::<crate::Registry>()?;
+    let keys = registry.menu_commands().iter().find(|known| known.id.as_ref() == command)?.keys.as_ref()?;
+    Some(crate::format::shortcut(keys))
+}
+
+/// Binds the shortcuts of every command plugins registered. Orba calls
+/// this when an app starts; a test that presses those shortcuts calls it
+/// after setting the registry.
+pub fn bind_commands(cx: &mut App) {
+    let bindings: Vec<KeyBinding> = cx.try_global::<crate::Registry>().map(|registry| registry.menu_commands().iter().filter_map(|command| command.binding()).collect()).unwrap_or_default();
+    cx.bind_keys(bindings);
+}
+
 /// The small window About opens: the app's mark, name and version.
 struct AboutView {
     info: AppInfo,

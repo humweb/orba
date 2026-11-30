@@ -21,7 +21,7 @@ pub use database::{Database, Migration};
 pub use paths::app_data_dir;
 #[cfg(feature = "sqlite")]
 pub use rusqlite;
-pub use secrets::{Keychain, MemorySecrets, SecretStore};
+pub use secrets::{Keychain, MemorySecrets, RecordSecrets, SecretStore};
 pub use settings::Settings;
 #[cfg(feature = "sqlite")]
 pub use sync::{Change, SyncStore};

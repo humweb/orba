@@ -7231,6 +7231,7 @@ dependencies = [
  "gpui-kit",
  "image",
  "jiff",
+ "notify",
  "orba-acp",
  "orba-ai",
  "orba-data",

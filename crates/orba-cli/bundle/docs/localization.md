@@ -82,7 +82,12 @@ Menus the app adds are built again in the new language if they are given with `O
 | `locale::decimal(2.5, 1)` | `2.5`, or `2,5` in German |
 | `format::bytes(2560)` | `2.5 KB` |
 | `format::duration(d)` | `142 ms`, `2.50 s`, `1 min 35 s` |
+| `format::duration_in(d, Unit::Milliseconds, 1)` | `142.0 ms`, `2500.0 ms`: one unit, for a column that lines up |
 | `format::ago(time)` | `5 minutes ago` |
+| `format::until(time)` | `in 5 minutes` |
+| `format::time(moment, true)` | `14:02:11`, on this computer's clock |
+| `format::date(moment)` | `Nov 3`, or `Nov 3, 2025` in another year; `3 nov` in Spanish |
+| `format::date_time(moment, false)` | `Nov 3, 14:02`; only the time for today |
 | `format::shortcut("cmd-s")` | `⌘S` on macOS, `Ctrl+S` elsewhere |
 
 ## In tests
@@ -93,7 +98,7 @@ Tests run in English whatever the machine's language, so a test can check the te
 
 - Text read once when a view is made (the placeholder of an input, a title given as text rather than a key) changes when the app next starts.
 - GPUI Kit's own text (the calendar, the search box in settings) is in English, Japanese, Brazilian Portuguese, Russian, Chinese and partly Italian. In German, Spanish and French those few pieces stay in English.
-- Dates are not written per language; use the ISO form (`2026-11-29`) or `format::ago`.
+- Dates use each language's order and month names, but times are always by the 24-hour clock, and there are no weekday names or long forms.
 - Text is laid out left to right. Right-to-left languages are not handled.
 - Errors that come from outside the app (a database, a model provider) are shown as they arrive, usually in English.
 - Orba's translations were written by a model and have not been read by native speakers.

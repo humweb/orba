@@ -230,6 +230,135 @@ impl SecretStore for MemorySecrets {
     }
 }
 
+/// The secrets of records the app keeps: the password of each saved
+/// connection, the token of each account. The record itself lives in the
+/// app's database; its secret lives in the credential store under a name
+/// made from the kind of record and its id, and the two are kept in step.
+///
+/// ```
+/// use std::sync::Arc;
+/// use orba_data::{MemorySecrets, RecordSecrets};
+///
+/// let secrets = RecordSecrets::new(Arc::new(MemorySecrets::default()), "connection");
+/// // Save the row, then its secret; if the secret cannot be kept, the
+/// // row is taken back out, so there is never a record without one.
+/// let id = secrets.save(Some("hunter2"), || Ok(7), |_id| Ok(())).unwrap();
+/// assert_eq!(secrets.get(&id).unwrap().as_deref(), Some("hunter2"));
+/// // Delete the secret with the row.
+/// secrets.delete(&id).unwrap();
+/// assert_eq!(secrets.get(&id).unwrap(), None);
+/// ```
+#[derive(Clone)]
+pub struct RecordSecrets {
+    store: std::sync::Arc<dyn SecretStore>,
+    kind: String,
+}
+
+impl RecordSecrets {
+    /// `kind` names the kind of record, such as `connection`. Do not
+    /// change it once the app has users: their secrets are filed under it.
+    pub fn new(store: std::sync::Arc<dyn SecretStore>, kind: impl Into<String>) -> Self {
+        Self { store, kind: kind.into() }
+    }
+
+    /// The name a record's secret is stored under.
+    pub fn name(&self, id: &impl std::fmt::Display) -> String {
+        format!("{}-{id}", self.kind)
+    }
+
+    pub fn get(&self, id: &impl std::fmt::Display) -> anyhow::Result<Option<String>> {
+        self.store.get(&self.name(id))
+    }
+
+    /// Stores a record's secret. `None` or an empty secret removes it.
+    pub fn set(&self, id: &impl std::fmt::Display, secret: Option<&str>) -> anyhow::Result<()> {
+        match secret.filter(|secret| !secret.is_empty()) {
+            Some(secret) => self.store.set(&self.name(id), secret),
+            None => self.store.delete(&self.name(id)),
+        }
+    }
+
+    /// Removes a record's secret. Call it when the record is deleted.
+    pub fn delete(&self, id: &impl std::fmt::Display) -> anyhow::Result<()> {
+        self.store.delete(&self.name(id))
+    }
+
+    /// Saves a record and its secret as one step. `save` writes the row
+    /// and returns its id; the secret is then stored under that id. If
+    /// storing it fails, `undo` is called to take the row back out (or
+    /// put the old one back), and the failure is returned, so the app
+    /// never keeps a record whose secret was lost.
+    ///
+    /// `None` for the secret leaves whatever is stored as it is, for
+    /// saving a record whose secret the user did not retype. To remove a
+    /// secret, call [`Self::set`] with `None`.
+    pub fn save<Id: std::fmt::Display>(&self, secret: Option<&str>, save: impl FnOnce() -> anyhow::Result<Id>, undo: impl FnOnce(&Id) -> anyhow::Result<()>) -> anyhow::Result<Id> {
+        let id = save()?;
+        let Some(secret) = secret else { return Ok(id) };
+        if let Err(error) = self.set(&id, Some(secret)) {
+            let error = error.context("the secret could not be kept, so the record was not saved");
+            return Err(match undo(&id) {
+                Ok(()) => error,
+                Err(undo_error) => error.context(format!("and taking the record back out failed too: {undo_error:#}")),
+            });
+        }
+        Ok(id)
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    /// A store that refuses to keep anything.
+    struct Locked;
+
+    impl SecretStore for Locked {
+        fn get(&self, _: &str) -> anyhow::Result<Option<String>> {
+            Ok(None)
+        }
+        fn set(&self, _: &str, _: &str) -> anyhow::Result<()> {
+            anyhow::bail!("the keychain is locked")
+        }
+        fn delete(&self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_record_is_taken_back_out_when_its_secret_cannot_be_kept() {
+        let undone = AtomicBool::new(false);
+        let secrets = RecordSecrets::new(Arc::new(Locked), "connection");
+        let error = secrets
+            .save(Some("hunter2"), || Ok(7), |id| {
+                assert_eq!(*id, 7);
+                undone.store(true, Ordering::SeqCst);
+                Ok(())
+            })
+            .unwrap_err();
+        assert!(undone.load(Ordering::SeqCst));
+        assert!(format!("{error:#}").contains("the keychain is locked"), "{error:#}");
+        // Saving without retyping the secret touches neither.
+        assert_eq!(secrets.save(None, || Ok(8), |_| panic!("nothing to undo")).unwrap(), 8);
+    }
+
+    #[test]
+    fn each_kind_of_record_keeps_its_secrets_apart() {
+        let store: Arc<dyn SecretStore> = Arc::new(MemorySecrets::default());
+        let (connections, accounts) = (RecordSecrets::new(store.clone(), "connection"), RecordSecrets::new(store, "account"));
+        connections.set(&1, Some("a")).unwrap();
+        accounts.set(&1, Some("b")).unwrap();
+        assert_eq!(connections.get(&1).unwrap().as_deref(), Some("a"));
+        assert_eq!(accounts.get(&1).unwrap().as_deref(), Some("b"));
+        // An empty secret removes what was stored.
+        connections.set(&1, Some("")).unwrap();
+        assert_eq!(connections.get(&1).unwrap(), None);
+        assert_eq!(connections.name(&42), "connection-42");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
