@@ -94,6 +94,7 @@ pub enum Source {
 
 /// A theme the app can use.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ThemeInfo {
     pub name: String,
     /// Whether it is a theme for dark mode.
@@ -112,6 +113,7 @@ impl ThemeInfo {
 /// What only Orba reads in a theme, under `"orba"`.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct Extras {
     /// The density the app starts in with this theme, until the user
     /// chooses one in settings.
@@ -126,6 +128,7 @@ pub struct Extras {
 /// stay as the app set them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(default)]
+#[non_exhaustive]
 pub struct LookSizes {
     /// The shell's sidebar of pages, open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -168,6 +171,7 @@ impl LookSizes {
 
 /// A theme file, or a theme in one, that could not be used, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Problem {
     pub path: PathBuf,
     pub message: String,

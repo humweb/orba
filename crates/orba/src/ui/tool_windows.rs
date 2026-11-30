@@ -48,6 +48,7 @@ impl Side {
 /// and top it is the left half.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
+#[non_exhaustive]
 pub struct Place {
     pub side: Side,
     /// The second half of the side: lower, or right.
@@ -589,7 +590,7 @@ impl ToolWindows {
             .items_center()
             .gap(space::XS)
             .py(space::XS)
-            .min_h(px(24.))
+            .min_h(rems(1.5))
             .children(buttons)
             .drag_over::<Moving>(move |style, _, _, _| style.bg(mark.opacity(0.12)))
             .on_drop(cx.listener(move |tools, moving: &Moving, _, cx| tools.move_to(&moving.tool.clone(), place, cx)))
@@ -711,7 +712,7 @@ impl Render for ToolWindows {
         let theme = cx.theme();
         let (border, stripe) = (theme.border, theme.sidebar);
         let (left, right, bottom, top) = (self.side(Side::Left, window, cx), self.side(Side::Right, window, cx), self.side(Side::Bottom, window, cx), self.side(Side::Top, window, cx));
-        let divider = || div().w(px(20.)).h(px(1.)).bg(border).flex_none();
+        let divider = || div().w(rems(1.25)).h(px(1.)).bg(border).flex_none();
         let pair = |first: AnyElement, second: AnyElement| div().w_full().v_flex().items_center().child(first).child(divider()).child(second);
         let left_strip = div()
             .flex_none()

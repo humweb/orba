@@ -257,11 +257,11 @@ fn anything_can_send_the_user_to_a_page_with_something_to_show(cx: &mut TestAppC
     cx.run_until_parked();
     assert_eq!(fixture.active(cx), "notes");
     assert_eq!(fixture.label(cx, "notes"), "notes 0");
-    assert_eq!(cx.update(|cx| app::route(cx)), Route { page: "notes".into(), param: Some("42".into()) });
+    assert_eq!(cx.update(|cx| app::route(cx)), Route::new("notes", Some("42".into())));
 
     // Going somewhere by the sidebar carries nothing with it.
     fixture.click(cx, "orba-nav-files");
-    assert_eq!(cx.update(|cx| app::route(cx)), Route { page: "files".into(), param: None });
+    assert_eq!(cx.update(|cx| app::route(cx)), Route::new("files", None));
     // Back to the same page with a different thing to show.
     cx.update(|cx| app::navigate("notes", Some("7"), cx));
     cx.run_until_parked();
@@ -367,7 +367,7 @@ fn about_opens_a_small_window_with_the_app_s_name_and_version(cx: &mut TestAppCo
     let _fixture = open(cx);
     cx.update(|cx| {
         orba::app::init(cx);
-        cx.set_global(orba::app::AppInfo { name: "Studio".into(), version: Some("1.2.3".into()) });
+        cx.set_global(orba::app::AppInfo::new("Studio", Some("1.2.3".into())));
     });
     let before = cx.update(|cx| cx.windows().len());
     cx.update(|cx| cx.dispatch_action(&orba::app::About));

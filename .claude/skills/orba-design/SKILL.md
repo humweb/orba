@@ -39,7 +39,7 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | A date, a time, "in 5 minutes", a fixed-unit duration | `orba::format::{date, time, date_time, until, duration_in}` |
 | A secret that belongs to a record | `orba::data::RecordSecrets` (see `docs/data.md`) |
 | Sizes that grow with the interface size | rems, `space::*`, `height::*`, `density::spacing(cx)`; a fixed pixel size × `orba::scale::factor(cx)` |
-| Sizes of Orba's own parts (sidebar, tab width, tool strips) | `Orba::look(Look { .. })` |
+| Sizes of Orba's own parts (sidebar, tab width, tool strips) | `Orba::look(Look::default().sidebar_width(..))` |
 | Gaps and padding | `space::SM`, `space::MD`, `space::XL` (never a bare number) |
 | Load what a view shows, off the UI thread | `orba::task::Loader` (see `docs/views.md`): latest answer wins, `cancel` stops the work |
 | Save, import, send: an action that must not run twice | `orba::task::Job`: `start` refuses while one runs; `is_running()` for the button |

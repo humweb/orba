@@ -306,7 +306,7 @@ impl AppShell {
             .gap_2()
             .px(spacing.pad_x)
             .flex_none()
-            .h(spacing.row + px(4.))
+            .h(spacing.row + crate::scale::scaled(px(4.), cx))
             .rounded(cx.theme().radius)
             .text_size(spacing.text)
             .text_color(if selected { cx.theme().sidebar_foreground } else { cx.theme().muted_foreground })
@@ -319,7 +319,7 @@ impl AppShell {
             .children(icon)
             // The label's line is as tall as the icon beside it, so the two
             // centre together rather than the text sitting low in a taller line.
-            .children(label.map(|label| div().truncate().line_height(spacing.icon + px(2.)).child(label)))
+            .children(label.map(|label| div().truncate().line_height(spacing.icon + crate::scale::scaled(px(2.), cx)).child(label)))
     }
 }
 
@@ -360,7 +360,7 @@ impl Render for AppShell {
                 .test_support()
                 .flex_none()
                 .size(rems(1.375))
-                .rounded(px(6.))
+                .rounded(cx.theme().radius)
                 .bg(cx.theme().primary)
                 .text_color(cx.theme().primary_foreground)
                 .text_xs()
@@ -458,7 +458,7 @@ impl Render for AppShell {
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
                         .child(Icon::new(Lucide::Search).xsmall())
                         .child(div().flex_1().child(crate::locale::t("orba.shell.search")))
-                        .child(div().px_1().rounded(px(4.)).border_1().border_color(cx.theme().border).text_xs().child(shortcut)),
+                        .child(div().px_1().rounded_sm().border_1().border_color(cx.theme().border).text_xs().child(shortcut)),
                 )
             })
             .child(nav)

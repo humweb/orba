@@ -11,6 +11,9 @@ use crate::icons::Lucide;
 use crate::locale::t;
 
 /// One row of a [`Pairs`] editor.
+///
+/// Build one with [`Pair::new`] and the builders: it is to become
+/// `#[non_exhaustive]` once apps no longer build it field by field.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pair {
     pub key: String,
@@ -30,6 +33,18 @@ fn yes() -> bool {
 impl Pair {
     pub fn new(key: impl Into<String>, value: impl Into<String>) -> Self {
         Self { key: key.into(), value: value.into(), enabled: true, secret: false }
+    }
+
+    /// Whether the row counts; a row switched off is kept but dimmed.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// Whether the value is hidden on screen.
+    pub fn secret(mut self, secret: bool) -> Self {
+        self.secret = secret;
+        self
     }
 }
 
@@ -227,13 +242,13 @@ impl Render for Pairs {
                 .flex_none()
                 .gap(space::SM)
                 .items_center()
-                .child(div().w(px(20.)).flex_none().when(!is_last, |this| {
+                .child(div().w(rems(1.25)).flex_none().when(!is_last, |this| {
                     this.child(Checkbox::new(("orba-pairs-on", index)).checked(row.enabled).on_click(cx.listener(move |this, checked: &bool, _, cx| this.toggle(index, *checked, cx))))
                 }))
                 .child(boxed(&row.key, "orba-pairs-key").w(relative(0.36)).flex_none())
                 .child(boxed(&row.value, "orba-pairs-value").flex_1().min_w_0())
                 .when(secrets, |this| {
-                    this.child(div().w(px(24.)).flex_none().when(!is_last, |this| this.child(
+                    this.child(div().w(rems(1.5)).flex_none().when(!is_last, |this| this.child(
                         Button::new(("orba-pairs-secret", index))
                             .ghost()
                             .xsmall()
@@ -242,7 +257,7 @@ impl Render for Pairs {
                             .on_click(cx.listener(move |this, _, window, cx| this.toggle_secret(index, window, cx))),
                     )))
                 })
-                .child(div().w(px(24.)).flex_none().when(!is_last, |this| {
+                .child(div().w(rems(1.5)).flex_none().when(!is_last, |this| {
                     this.child(Button::new(("orba-pairs-remove", index)).ghost().xsmall().icon(Lucide::X).tooltip(t("orba.pairs.remove")).on_click(cx.listener(move |this, _, _, cx| this.remove(index, cx))))
                 }))
                 .when(!row.enabled && !is_last, |this| this.opacity(0.5))

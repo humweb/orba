@@ -71,6 +71,7 @@ pub use crate::theme::APPEARANCE_SETTING as THEME_SETTING;
 /// The value is kept in the app's settings store
 /// ([`Orba::local_data`](crate::Orba::local_data)); an app without one
 /// keeps it for the session only.
+#[non_exhaustive]
 pub struct Setting<T> {
     /// The key the value is stored under. Start it with the app's name,
     /// such as `notes.autosave`; keys starting `orba.` are Orba's own.
@@ -91,6 +92,7 @@ impl<T> Copy for Setting<T> {}
 /// `cx.observe_global::<orba::settings::Changed>(..)` to act on a change
 /// rather than just draw the new value.
 #[derive(Default)]
+#[non_exhaustive]
 pub struct Changed {
     /// The key of the setting that changed last.
     pub key: &'static str,
@@ -331,7 +333,7 @@ impl SettingsPage {
 }
 
 /// The width of a text box in a row of settings.
-const FIELD: Pixels = px(280.);
+const FIELD: Rems = rems(17.5);
 
 impl SettingsPage {
     /// General: the language, and whatever the app adds.
@@ -652,6 +654,6 @@ impl Render for SettingsPage {
             .default_selected_index(SelectIndex { page_ix: start, group_ix: None })
             .pages(pages.into_iter().map(|(_, page)| page));
         // Kept to a width at which a row's control is not far from its label.
-        div().id("orba-settings").size_full().max_w(px(1080.)).child(view)
+        div().id("orba-settings").size_full().max_w(rems(67.5)).child(view)
     }
 }

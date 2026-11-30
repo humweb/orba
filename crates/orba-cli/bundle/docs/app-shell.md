@@ -189,7 +189,7 @@ What follows it by itself: every size in rems (the kit's text and icon sizes, `t
 | To change | Use |
 |---|---|
 | Colours, fonts, corner rounding, the code editor's colours | A theme: `Orba::themes(json)` and `Orba::default_themes(light, dark)`; the user's own through the Themes page. See [Themes](themes.md) |
-| The sizes of Orba's own parts: the sidebar's width, how wide tabs grow, the tool-window strips and sides | `Orba::look(Look { sidebar_width: px(240.), ..Look::default() })`; a theme can set them too, under `"orba"` |
+| The sizes of Orba's own parts: the sidebar's width, how wide tabs grow, the tool-window strips and sides | `Orba::look(Look::default().sidebar_width(px(240.)))`; a theme can set them too, under `"orba"` |
 | How roomy lists are | `Orba::density(Density::Compact)`; a theme can say where it starts; the user's choice wins |
 | How big everything is | The user's interface size; `orba::scale::set(Some(125), cx)` from code |
 

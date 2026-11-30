@@ -23,6 +23,7 @@ pub trait Plugin: 'static {
 
 /// A named action a plugin exposes to menus, palettes and keybindings.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct Command {
     pub id: SharedString,
     pub title: SharedString,

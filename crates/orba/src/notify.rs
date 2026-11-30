@@ -46,6 +46,7 @@ pub enum NoticeKind {
 /// A notification that was shown, kept so it can be read after its toast
 /// has gone.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Notice {
     pub kind: NoticeKind,
     pub title: Option<SharedString>,

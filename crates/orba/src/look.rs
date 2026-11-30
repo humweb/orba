@@ -11,7 +11,7 @@
 //! use orba::kit::px;
 //! use orba::look::Look;
 //!
-//! let look = Look { sidebar_width: px(240.), tab_max_width: px(220.), ..Look::default() };
+//! let look = Look::default().sidebar_width(px(240.)).tab_max_width(px(220.));
 //! # let _ = look;
 //! ```
 //!
@@ -22,6 +22,7 @@ use gpui_kit::{App, Global, Pixels, px};
 
 /// See the [module](self).
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Look {
     /// The shell's sidebar of pages, open.
     pub sidebar_width: Pixels,
@@ -46,6 +47,42 @@ impl Default for Look {
 impl Global for Look {}
 
 impl Look {
+    /// The shell's sidebar of pages, open.
+    pub fn sidebar_width(mut self, width: Pixels) -> Self {
+        self.sidebar_width = width;
+        self
+    }
+
+    /// The shell's sidebar, collapsed to icons.
+    pub fn sidebar_collapsed(mut self, width: Pixels) -> Self {
+        self.sidebar_collapsed = width;
+        self
+    }
+
+    /// The longest a tab's title may be before it is cut short.
+    pub fn tab_max_width(mut self, width: Pixels) -> Self {
+        self.tab_max_width = width;
+        self
+    }
+
+    /// The strips of tool-window buttons at the window's edges.
+    pub fn tool_strip(mut self, width: Pixels) -> Self {
+        self.tool_strip = width;
+        self
+    }
+
+    /// How wide a side of tool windows starts.
+    pub fn tool_side(mut self, width: Pixels) -> Self {
+        self.tool_side = width;
+        self
+    }
+
+    /// How tall the bottom or top of tool windows starts.
+    pub fn tool_across(mut self, height: Pixels) -> Self {
+        self.tool_across = height;
+        self
+    }
+
     /// Every size multiplied by `factor`.
     pub fn scaled(self, factor: f32) -> Self {
         Self {

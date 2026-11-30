@@ -62,6 +62,7 @@ const BUILT_IN_FILES: &[(&str, &str)] = &[
 
 /// A language an app can be shown in.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Language {
     /// Its code, such as `en` or `pt-BR`.
     pub code: String,

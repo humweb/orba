@@ -464,6 +464,7 @@ pub struct TabStrip {
 /// What a tab carries while it is dragged: which strip it came from and
 /// its place there.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct DraggedTab {
     pub strip: SharedString,
     pub index: usize,
@@ -597,7 +598,7 @@ impl RenderOnce for TabStrip {
                 .aria_selected(selected)
                 .group(group.clone())
                 .relative()
-                .when_some(label.accent.filter(|_| selected), |this, accent| this.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(accent)))
+                .when_some(label.accent.filter(|_| selected), |this, accent| this.child(div().absolute().top_0().left_0().right_0().h(rems(0.125)).bg(accent)))
                 .flex_none()
                 .h_full()
                 .h_flex()
@@ -619,12 +620,12 @@ impl RenderOnce for TabStrip {
                     // pointer is over the tab.
                     div()
                         .relative()
-                        .size(px(20.))
+                        .size_5()
                         .flex()
                         .items_center()
                         .justify_center()
                         .when(pinned, |this| this.child(Icon::new(Lucide::Pin).xsmall().text_color(muted)))
-                        .when(label.unsaved && !pinned, |this| this.child(div().absolute().size(px(7.)).rounded_full().bg(warning).group_hover(group.clone(), |this| this.opacity(0.))))
+                        .when(label.unsaved && !pinned, |this| this.child(div().absolute().size(rems(0.4375)).rounded_full().bg(warning).group_hover(group.clone(), |this| this.opacity(0.))))
                         .when_some(close.clone().filter(|_| !pinned), |this, close| {
                             this.child(
                                 div().when(label.unsaved || !selected, |this| this.opacity(0.).group_hover(group.clone(), |this| this.opacity(1.))).child(
@@ -748,7 +749,7 @@ impl RenderOnce for TabStrip {
                     .track_scroll(&scroll)
                     .children(tabs)
                     .when_some(end_drop, |this, end_drop| {
-                        this.child(div().id(SharedString::from(format!("{id}-end"))).test_support().flex_1().h_full().min_w(px(24.)).drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_mark.opacity(0.08))).on_drop(end_drop))
+                        this.child(div().id(SharedString::from(format!("{id}-end"))).test_support().flex_1().h_full().min_w(rems(1.5)).drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_mark.opacity(0.08))).on_drop(end_drop))
                     }),
             )
             .when(all.is_some() || !trailing.is_empty(), |this| this.child(div().flex_none().h_flex().items_center().gap(space::XS).px(space::SM).children(all).children(trailing)))

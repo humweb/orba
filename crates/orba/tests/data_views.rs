@@ -454,7 +454,7 @@ fn double_clicking_a_cell_edits_it_and_enter_reports_the_change(cx: &mut TestApp
     type_and(cx, window, "Ada Lovelace", "enter");
 
     assert!(!grid.read_with(cx, |grid, cx| grid.is_editing(cx)));
-    assert_eq!(*edits.borrow(), [CellEdit { row: 1, column: 1, column_key: "name".into(), value: "Ada Lovelace".into() }]);
+    assert_eq!(*edits.borrow(), [CellEdit::new(1, 1, "name", "Ada Lovelace".into())]);
     // The grid waits to be told the change was saved.
     assert_eq!(grid.read_with(cx, |grid, cx| grid.row(1, cx).unwrap()[1].clone()), Cell::from("Ada"));
     grid.update(cx, |grid, cx| grid.set_cell(1, 1, "Ada Lovelace".into(), cx));
@@ -494,7 +494,7 @@ fn clicking_away_confirms_and_read_only_cells_cannot_be_edited(cx: &mut TestAppC
         window.click(cell(0, 1), cx);
     });
     cx.run_until_parked();
-    assert_eq!(*edits.borrow(), [CellEdit { row: 2, column: 2, column_key: "age".into(), value: 55.into() }]);
+    assert_eq!(*edits.borrow(), [CellEdit::new(2, 2, "age", 55.into())]);
 
     // The id column was marked read-only: it has nothing to double-click,
     // and asking for it in code does nothing either.
@@ -522,7 +522,7 @@ fn an_edit_names_the_row_as_given_whatever_the_sort_or_search(cx: &mut TestAppCo
     // Ada is first on screen but was given second.
     in_window(cx, window, |window, cx| window.double_click(cell(1, 2), cx));
     type_and(cx, window, "90", "enter");
-    assert_eq!(edits.borrow()[0], CellEdit { row: 1, column: 2, column_key: "age".into(), value: 90.into() });
+    assert_eq!(edits.borrow()[0], CellEdit::new(1, 2, "age", 90.into()));
 
     // Once saved, the row takes its new place in the sort and stays chosen.
     let value = edits.borrow()[0].value.clone();

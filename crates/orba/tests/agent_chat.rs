@@ -157,11 +157,11 @@ fn agents_and_more_hosted_services_are_offered_as_providers() {
     // Any other agent is a command the user gives.
     let error = ModelChoice::new("acp").build(&providers, &secrets).err().unwrap().to_string();
     assert!(error.contains("say which"), "{error}");
-    let other = ModelChoice { provider: "acp".into(), model: "my-agent --acp".into(), address: String::new() };
+    let other = ModelChoice::new("acp").model("my-agent --acp");
     assert!(other.build(&providers, &secrets).is_ok());
 
     // A hosted service wants its key before anything is sent.
-    let error = ModelChoice { provider: "xai".into(), model: "some-model".into(), address: String::new() }.build(&providers, &secrets).err().unwrap().to_string();
+    let error = ModelChoice::new("xai").model("some-model").build(&providers, &secrets).err().unwrap().to_string();
     assert!(error.contains("add your xAI (Grok) API key first"), "{error}");
 }
 

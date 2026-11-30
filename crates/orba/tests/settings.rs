@@ -19,7 +19,7 @@ use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, ElementId, Entity, TestAppContext, Window, WindowOptions};
 
 fn choice(provider: &str, model: &str, address: &str) -> ModelChoice {
-    ModelChoice { provider: provider.into(), model: model.into(), address: address.into() }
+    ModelChoice::new(provider).model(model).address(address)
 }
 
 fn build(choice: ModelChoice, secrets: &dyn SecretStore) -> anyhow::Result<Arc<dyn orba::ai::ChatModel>> {

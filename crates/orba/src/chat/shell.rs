@@ -1062,7 +1062,7 @@ impl Render for ChatShell {
                             .role(gpui_kit::Role::Image)
                             .aria_label(file.name.clone());
                         match &file.image {
-                            Some(image) => shown.child(img(image.clone()).max_h(px(180.)).max_w(px(280.)).rounded(cx.theme().radius)),
+                            Some(image) => shown.child(img(image.clone()).max_h(rems(11.25)).max_w(rems(17.5)).rounded(cx.theme().radius)),
                             None => shown
                                 .px_2()
                                 .py_1()
@@ -1156,7 +1156,7 @@ impl Render for ChatShell {
                 .id("orba-chat-conversations")
                 .v_flex()
                 .flex_none()
-                .w(px(240.))
+                .w(rems(15.))
                 .h_full()
                 .gap_1()
                 .p_2()

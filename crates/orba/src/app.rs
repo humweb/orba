@@ -44,12 +44,19 @@ actions!(
 
 /// The app's name and version, for the About window.
 #[derive(Clone, Debug, Default)]
+#[non_exhaustive]
 pub struct AppInfo {
     pub name: SharedString,
     pub version: Option<SharedString>,
 }
 
 impl Global for AppInfo {}
+
+impl AppInfo {
+    pub fn new(name: impl Into<SharedString>, version: Option<SharedString>) -> Self {
+        Self { name: name.into(), version }
+    }
+}
 
 /// Where the user is in the app: a page of the [`AppShell`](crate::shell::AppShell)
 /// and, optionally, what that page should show.
@@ -66,6 +73,7 @@ impl Global for AppInfo {}
 /// A page that takes a parameter reads it with [`route`] and watches for
 /// changes with `cx.observe_global::<Route>(...)`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Route {
     /// The id the page was added to the shell with.
     pub page: SharedString,
@@ -75,6 +83,13 @@ pub struct Route {
 }
 
 impl Global for Route {}
+
+impl Route {
+    /// A page, and what it should show if anything.
+    pub fn new(page: impl Into<SharedString>, param: Option<SharedString>) -> Self {
+        Self { page: page.into(), param }
+    }
+}
 
 /// Sends the user to a page, with something for it to show if wanted.
 pub fn navigate(page: impl Into<SharedString>, param: Option<&str>, cx: &mut App) {
@@ -274,7 +289,7 @@ struct AboutView {
 impl Render for AboutView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl gpui_kit::IntoElement {
         use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
-        use gpui_kit::{ParentElement as _, Styled as _, div, px};
+        use gpui_kit::{ParentElement as _, Styled as _, div, rems};
         let initial: String = self.info.name.chars().next().map(|initial| initial.to_uppercase().collect()).unwrap_or_default();
         div()
             .size_full()
@@ -284,7 +299,7 @@ impl Render for AboutView {
             .gap_2()
             .bg(cx.theme().background)
             .text_color(cx.theme().foreground)
-            .child(div().size(px(56.)).rounded(px(14.)).bg(cx.theme().primary).text_color(cx.theme().primary_foreground).text_2xl().font_bold().flex().items_center().justify_center().child(initial))
+            .child(div().size(rems(3.5)).rounded(rems(0.875)).bg(cx.theme().primary).text_color(cx.theme().primary_foreground).text_2xl().font_bold().flex().items_center().justify_center().child(initial))
             .child(div().pt_2().text_lg().font_semibold().child(self.info.name.clone()))
             .children(self.info.version.clone().map(|version| div().text_sm().text_color(cx.theme().muted_foreground).child(crate::t!("orba.about.version", version = version))))
             .child(div().pt_2().text_xs().text_color(cx.theme().muted_foreground).child(crate::locale::t("orba.about.made_with")))

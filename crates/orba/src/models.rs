@@ -54,6 +54,7 @@ pub const MODEL_SETTING: &str = "orba.model";
 /// What a provider is handed to build a model: the user's choices with
 /// defaults filled in, and the credential from the credential store.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct ProviderInput {
     /// The model's name. Empty only if the provider allows that.
     pub model: String,
@@ -68,6 +69,7 @@ type Build = Arc<dyn Fn(ProviderInput) -> anyhow::Result<Arc<dyn ChatModel>> + S
 /// A service that runs models, described well enough for the settings page
 /// to offer it and for the app to connect to it.
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct ProviderSpec {
     /// A short stable name, such as `anthropic`. Saved in settings and
     /// used to name the credential, so it must not change once shipped.
@@ -344,6 +346,7 @@ pub fn providers(cx: &App) -> Vec<ProviderSpec> {
 
 /// The user's choice of model.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ModelChoice {
     /// A [`ProviderSpec::id`].
     pub provider: String,
@@ -360,6 +363,18 @@ pub struct ModelChoice {
 impl ModelChoice {
     pub fn new(provider: impl Into<String>) -> Self {
         Self { provider: provider.into(), model: String::new(), address: String::new() }
+    }
+
+    /// The model's name, as the provider lists it.
+    pub fn model(mut self, model: impl Into<String>) -> Self {
+        self.model = model.into();
+        self
+    }
+
+    /// The address of a gateway or server, instead of the provider's own.
+    pub fn address(mut self, address: impl Into<String>) -> Self {
+        self.address = address.into();
+        self
     }
 
     /// Builds the model this choice describes, reading its credential from

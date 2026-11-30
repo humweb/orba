@@ -27,6 +27,7 @@ use crate::icons::Lucide;
 /// A test finds it by its id, and reads the message as its label:
 /// `window.find("offline").label()`.
 #[derive(IntoElement)]
+#[non_exhaustive]
 pub struct Notice {
     id: ElementId,
     tone: Tone,
@@ -138,13 +139,13 @@ impl RenderOnce for Notice {
             .text_sm()
             .map(|this| if self.banner { this.border_b_1() } else { this.rounded(cx.theme().radius).border_1() })
             .border_color(color.opacity(0.3))
-            .child(div().flex_none().pt(px(2.)).child(Icon::new(icon).small().text_color(color)))
+            .child(div().flex_none().pt_0p5().child(Icon::new(icon).small().text_color(color)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .v_flex()
-                    .gap(px(2.))
+                    .gap_0p5()
                     .when_some(self.title, |this, title| this.child(div().font_semibold().child(title)))
                     .child(div().child(self.message))
                     .children(self.children),

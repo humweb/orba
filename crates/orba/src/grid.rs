@@ -293,6 +293,7 @@ fn like_before(typed: &str, before: &Cell) -> Cell {
 
 /// A column of the grid.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub struct GridColumn {
     /// A name for the column that does not change, used to tell columns apart.
     pub key: SharedString,
@@ -387,6 +388,7 @@ pub enum GridEvent {
 
 /// A change the user made to one cell.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct CellEdit {
     /// The row, numbered as it was given.
     pub row: usize,
@@ -396,6 +398,14 @@ pub struct CellEdit {
     pub column_key: SharedString,
     /// The new value, of the kind the column holds.
     pub value: Cell,
+}
+
+impl CellEdit {
+    /// An edit of one cell, as the grid reports it; for tests that check
+    /// what was reported.
+    pub fn new(row: usize, column: usize, column_key: impl Into<SharedString>, value: Cell) -> Self {
+        Self { row, column, column_key: column_key.into(), value }
+    }
 }
 
 /// One row's worth of the changes a grid is keeping. See
@@ -1135,7 +1145,7 @@ impl Rows {
                 .into_any_element(),
             Editor::Choice { options, focus, highlighted } => {
                 let accent = cx.theme().accent;
-                let list = div().id("orba-grid-choices").v_flex().min_w(px(140.)).max_h(px(280.)).overflow_y_scroll().p_1().children(options.iter().enumerate().map(|(index, option)| {
+                let list = div().id("orba-grid-choices").v_flex().min_w(rems(8.75)).max_h(rems(17.5)).overflow_y_scroll().p_1().children(options.iter().enumerate().map(|(index, option)| {
                     let picked = option.clone();
                     div()
                         .id(("orba-grid-choice", index))

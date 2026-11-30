@@ -261,6 +261,7 @@ pub fn zed_folders() -> Vec<PathBuf> {
 /// A Zed theme file found on this computer: where it is, and the name of
 /// its family with the names of its themes.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ZedThemes {
     pub path: PathBuf,
     pub family: String,

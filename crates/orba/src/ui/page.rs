@@ -175,7 +175,7 @@ impl RenderOnce for Section {
             .child(
                 div()
                     .v_flex()
-                    .gap(px(2.))
+                    .gap_0p5()
                     .child(div().text_sm().font_semibold().child(self.title))
                     .when_some(self.description, |this, description| this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(description))),
             )

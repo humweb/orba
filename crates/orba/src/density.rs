@@ -53,6 +53,7 @@ pub enum Density {
 
 /// The measurements a density gives rows.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Spacing {
     /// The height of one row of a list or tree.
     pub row: Pixels,

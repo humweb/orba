@@ -151,7 +151,7 @@ impl Tone {
 /// A small round mark of a tone's colour, for "connected", "failing" and
 /// the like. Always beside words: colour alone does not reach everyone.
 pub fn dot(tone: Tone, cx: &App) -> Div {
-    div().flex_none().size(px(8.)).rounded_full().bg(tone.color(cx))
+    div().flex_none().size_2().rounded_full().bg(tone.color(cx))
 }
 
 /// One number with a caption, for a row of figures at the top of a page.
@@ -187,7 +187,7 @@ impl RenderOnce for Stat {
         let color = if self.tone == Tone::Neutral { cx.theme().foreground } else { self.tone.color(cx) };
         div()
             .v_flex()
-            .gap(px(2.))
+            .gap_0p5()
             .child(div().text_xs().text_color(cx.theme().muted_foreground).child(self.label))
             .child(div().text_2xl().font_semibold().line_height(relative(1.1)).text_color(color).child(self.value))
     }
