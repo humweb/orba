@@ -182,6 +182,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 ### Tabs, trees and the other larger pieces
 
+- `TreeView` builds only the rows in view (GPUI's `uniform_list`): a 303-row tree draws a frame in 0.48 ms against 2.53 ms when every row was built, and longer trees cost no more. Every row must be one height, which tree rows are. In a box whose height follows its content the tree is as tall as its rows and builds them all.
+
 - `TreeView` draws every row it is given; a tree of many thousands of open rows is not drawn a screenful at a time as the data grid is.
 - A tree's `count` is what the app gives it; it is not recounted for what a filter lets through.
 - What is remembered per record under a key the app builds (`workspace.tabs.<id>`) stays until the app calls `memory::forget`.

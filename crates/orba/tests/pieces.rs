@@ -610,3 +610,52 @@ fn a_badge_is_drawn_before_a_label_and_is_not_searched() {
     // A tab carries one too.
     let _ = TabLabel::new("List orders").badge("GET", Some(green));
 }
+
+/// A tree of a thousand tables, in a side panel of the height a window gives it.
+struct Catalog {
+    scroll: gpui_kit::UniformListScrollHandle,
+}
+
+fn catalog_items() -> Vec<TreeItem> {
+    (0..1000).map(|index| TreeItem::new(format!("t{index}"), format!("table_{index:04}"))).collect()
+}
+
+impl Render for Catalog {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = TreeState::new().rows(&catalog_items());
+        div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(TreeView::new("catalog", rows, None).track_scroll(&self.scroll)))
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_tree_builds_only_the_rows_in_view_and_can_be_scrolled_to_any(cx: &mut TestAppContext) {
+    let tree = open(cx, None, |_, _| Catalog { scroll: gpui_kit::UniformListScrollHandle::new() });
+    let drawn = |cx: &mut TestAppContext| tree.in_window(cx, |window, _| (0..1000).filter(|index| !window.find_all(format!("catalog-t{index}")).is_empty()).collect::<Vec<_>>());
+    let first = drawn(cx);
+    assert!(first.contains(&0) && !first.contains(&999), "{first:?}");
+    // Only about a window's worth: not the thousand.
+    assert!(first.len() < 100, "{} rows were built", first.len());
+
+    let scroll = tree.view.read_with(cx, |catalog, _| catalog.scroll.clone());
+    scroll.scroll_to_item(999, gpui_kit::ScrollStrategy::Center);
+    cx.run_until_parked();
+    tree.in_window(cx, |window, _| window.refresh());
+    let last = drawn(cx);
+    assert!(last.contains(&999) && !last.contains(&0), "{last:?}");
+}
+
+/// A short tree in a box whose height follows its content is as tall as its rows.
+#[gpui_kit::test]
+fn a_tree_in_a_box_without_a_height_shows_all_its_rows(cx: &mut TestAppContext) {
+    struct Short;
+    impl Render for Short {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = TreeState::new().rows(&[TreeItem::new("a", "A"), TreeItem::new("b", "B"), TreeItem::new("c", "C")]);
+            div().flex().flex_col().child(div().p_2().child(TreeView::new("short", rows, None))).child("below")
+        }
+    }
+    let short = open(cx, None, |_, _| Short);
+    let (a, c) = short.in_window(cx, |window, _| (window.find("short-a").bounds(), window.find("short-c").bounds()));
+    // Every row is laid out, one under another, rather than squeezed to nothing.
+    assert!(a.size.height > gpui_kit::px(0.) && c.size.height == a.size.height && c.origin.y > a.origin.y, "{a:?} {c:?}");
+}

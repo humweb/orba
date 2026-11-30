@@ -335,11 +335,21 @@ pub struct TreeView {
     menu: Option<RowMenu>,
     empty: SharedString,
     toggle_on_click: bool,
+    scroll: Option<UniformListScrollHandle>,
 }
 
 impl TreeView {
     pub fn new(id: impl Into<SharedString>, rows: Vec<TreeRow>, selected: Option<SharedString>) -> Self {
-        Self { id: id.into(), rows, selected, on_select: None, on_toggle: None, on_open: None, menu: None, empty: t("orba.tree.no_matches"), toggle_on_click: true }
+        Self { id: id.into(), rows, selected, on_select: None, on_toggle: None, on_open: None, menu: None, empty: t("orba.tree.no_matches"), toggle_on_click: true, scroll: None }
+    }
+
+    /// Lets the app scroll the tree, say to bring the selected row into
+    /// view: keep a `UniformListScrollHandle` in the view and call
+    /// `handle.scroll_to_item(index, ScrollStrategy::Center)` with the
+    /// row's place in the rows given to [`TreeView::new`].
+    pub fn track_scroll(mut self, handle: &UniformListScrollHandle) -> Self {
+        self.scroll = Some(handle.clone());
+        self
     }
 
     /// Called with an item's id when its row is clicked.
@@ -386,79 +396,126 @@ impl RenderOnce for TreeView {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let spacing = crate::density::spacing(cx);
         let theme = cx.theme();
-        let (muted, radius, hover, chosen, chosen_text) = (theme.muted_foreground, theme.radius, theme.accent, theme.list_active, theme.foreground);
-        let mono = theme.mono_font_family.clone();
-        let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty, toggle_on_click } = self;
+        let look = RowLook {
+            muted: theme.muted_foreground,
+            radius: theme.radius,
+            hover: theme.accent,
+            chosen: theme.list_active,
+            chosen_text: theme.foreground,
+            mono: theme.mono_font_family.clone(),
+            spacing,
+        };
+        let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty, toggle_on_click, scroll } = self;
         if rows.is_empty() {
-            return div().px(spacing.pad_x).py(spacing.pad_y).text_size(spacing.text).text_color(muted).child(empty).into_any_element();
+            return div().px(spacing.pad_x).py(spacing.pad_y).text_size(spacing.text).text_color(look.muted).child(empty).into_any_element();
         }
-        let drawn = rows.into_iter().map(|row| {
-            let is_selected = selected.as_ref() == Some(&row.id);
-            let row_id: SharedString = format!("{id}-{}", row.id).into();
-            let mut chevron = div().id(SharedString::from(format!("{row_id}-toggle"))).test_support().flex_none().size(spacing.icon).flex().items_center().justify_center();
-            if row.folder {
-                chevron = chevron.child(Icon::new(if row.open { Lucide::ChevronDown } else { Lucide::ChevronRight }).xsmall().text_color(muted));
-                if let Some(on_toggle) = on_toggle.clone().filter(|_| !row.held_open) {
-                    let item = row.id.clone();
-                    chevron = chevron.on_click(move |_, window, cx| {
-                        // The chevron opens and closes without selecting.
-                        cx.stop_propagation();
-                        on_toggle(&item, window, cx);
-                    });
-                }
-            }
-            let line = div()
-                .id(row_id)
-                .test_support()
-                .role(Role::TreeItem)
-                .aria_label(row.label.clone())
-                .aria_selected(is_selected)
-                // In a long, scrolling list a row would otherwise be
-                // squeezed to its text's height.
-                .flex_none()
-                .h(spacing.row)
-                .h_flex()
-                .items_center()
-                .gap_1p5()
-                .pl(spacing.pad_x + spacing.indent * row.depth as f32)
-                .pr(spacing.pad_x)
-                .rounded(radius)
-                .text_size(spacing.text)
-                .cursor_pointer()
-                .map(|this| if is_selected { this.bg(chosen).text_color(chosen_text) } else { this.hover(|this| this.bg(hover.opacity(0.5))) })
-                .child(chevron)
-                .when_some(row.icon.clone(), |this, icon| this.child(icon.text_color(row.icon_color.unwrap_or(muted)).with_size(spacing.icon)))
-                .when_some(row.badge.clone(), |this, (text, color)| {
-                    this.child(div().flex_none().min_w(px(32.)).text_size(rems(0.625)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text))
-                })
-                .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
-                .when_some(row.detail.clone(), |this, detail| this.child(div().flex_shrink(1.).min_w_0().max_w(relative(0.5)).truncate().text_xs().text_color(muted).child(detail)))
-                .when_some(row.count, |this, count| this.child(div().flex_none().text_xs().text_color(muted).child(crate::locale::number(count as i64))))
-                .on_click({
-                    let (item, folder, on_select, on_toggle, on_open) = (row.id.clone(), row.folder && toggle_on_click && !row.held_open, on_select.clone(), on_toggle.clone(), on_open.clone());
-                    move |event: &ClickEvent, window, cx| {
-                        if event.click_count() >= 2 && on_open.is_some() {
-                            if let Some(on_open) = &on_open {
-                                on_open(&item, window, cx);
-                            }
-                            return;
-                        }
-                        if let Some(on_select) = &on_select {
-                            on_select(&item, window, cx);
-                        }
-                        if let (true, Some(on_toggle)) = (folder, &on_toggle) {
-                            on_toggle(&item, window, cx);
-                        }
+        // Only the rows in view are built, each time the list is drawn: a
+        // tree of thousands scrolls as smoothly as one of ten. Rows are all
+        // one height, which is what lets the list work out which are in view.
+        // The tree fills a box with a height (`flex_1().min_h_0()`, or a
+        // fixed one) and scrolls itself; in a box whose height follows its
+        // content, it is as tall as its rows and draws them all, as before.
+        let count = rows.len();
+        let rows = Rc::new(rows);
+        let calls = RowCalls { tree: id.clone(), selected, on_select, on_toggle, on_open, menu, toggle_on_click };
+        let list = uniform_list(SharedString::from(format!("{id}-rows")), count, move |range, _, _| {
+            range.filter_map(|index| rows.get(index)).map(|row| div().flex_none().pb(look.spacing.gap).child(draw_row(row, &look, &calls))).collect::<Vec<_>>()
+        })
+        .with_sizing_behavior(ListSizingBehavior::Infer)
+        .size_full();
+        match scroll {
+            Some(scroll) => list.track_scroll(&scroll).into_any_element(),
+            None => list.into_any_element(),
+        }
+    }
+}
+
+/// The colours and sizes every row of a tree is drawn with.
+struct RowLook {
+    muted: Hsla,
+    radius: Pixels,
+    hover: Hsla,
+    chosen: Hsla,
+    chosen_text: Hsla,
+    mono: SharedString,
+    spacing: crate::density::Spacing,
+}
+
+/// What a tree's rows do when clicked, shared by every row drawn.
+struct RowCalls {
+    tree: SharedString,
+    selected: Option<SharedString>,
+    on_select: Option<OnRow>,
+    on_toggle: Option<OnRow>,
+    on_open: Option<OnRow>,
+    menu: Option<RowMenu>,
+    toggle_on_click: bool,
+}
+
+fn draw_row(row: &TreeRow, look: &RowLook, calls: &RowCalls) -> AnyElement {
+    let spacing = look.spacing;
+    let muted = look.muted;
+    let is_selected = calls.selected.as_ref() == Some(&row.id);
+    let row_id: SharedString = format!("{}-{}", calls.tree, row.id).into();
+    let mut chevron = div().id(SharedString::from(format!("{row_id}-toggle"))).test_support().flex_none().size(spacing.icon).flex().items_center().justify_center();
+    if row.folder {
+        chevron = chevron.child(Icon::new(if row.open { Lucide::ChevronDown } else { Lucide::ChevronRight }).xsmall().text_color(muted));
+        if let Some(on_toggle) = calls.on_toggle.clone().filter(|_| !row.held_open) {
+            let item = row.id.clone();
+            chevron = chevron.on_click(move |_, window, cx| {
+                // The chevron opens and closes without selecting.
+                cx.stop_propagation();
+                on_toggle(&item, window, cx);
+            });
+        }
+    }
+    let line = div()
+        .id(row_id)
+        .test_support()
+        .role(Role::TreeItem)
+        .aria_label(row.label.clone())
+        .aria_selected(is_selected)
+        .flex_none()
+        .h(spacing.row)
+        .h_flex()
+        .items_center()
+        .gap_1p5()
+        .pl(spacing.pad_x + spacing.indent * row.depth as f32)
+        .pr(spacing.pad_x)
+        .rounded(look.radius)
+        .text_size(spacing.text)
+        .cursor_pointer()
+        .map(|this| if is_selected { this.bg(look.chosen).text_color(look.chosen_text) } else { this.hover(|this| this.bg(look.hover.opacity(0.5))) })
+        .child(chevron)
+        .when_some(row.icon.clone(), |this, icon| this.child(icon.text_color(row.icon_color.unwrap_or(muted)).with_size(spacing.icon)))
+        .when_some(row.badge.clone(), |this, (text, color)| {
+            this.child(div().flex_none().min_w(px(32.)).text_size(rems(0.625)).font_semibold().font_family(look.mono.clone()).text_color(color.unwrap_or(muted)).child(text))
+        })
+        .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
+        .when_some(row.detail.clone(), |this, detail| this.child(div().flex_shrink(1.).min_w_0().max_w(relative(0.5)).truncate().text_xs().text_color(muted).child(detail)))
+        .when_some(row.count, |this, count| this.child(div().flex_none().text_xs().text_color(muted).child(crate::locale::number(count as i64))))
+        .on_click({
+            let (item, folder, on_select, on_toggle, on_open) = (row.id.clone(), row.folder && calls.toggle_on_click && !row.held_open, calls.on_select.clone(), calls.on_toggle.clone(), calls.on_open.clone());
+            move |event: &ClickEvent, window, cx| {
+                if event.click_count() >= 2 && on_open.is_some() {
+                    if let Some(on_open) = &on_open {
+                        on_open(&item, window, cx);
                     }
-                });
-            match menu.clone() {
-                Some(menu) => {
-                    let item = row.id.clone();
-                    line.context_menu(move |popup, window, cx| menu(&item, popup, window, cx)).into_any_element()
+                    return;
                 }
-                None => line.into_any_element(),
+                if let Some(on_select) = &on_select {
+                    on_select(&item, window, cx);
+                }
+                if let (true, Some(on_toggle)) = (folder, &on_toggle) {
+                    on_toggle(&item, window, cx);
+                }
             }
         });
-        div().v_flex().gap(spacing.gap).children(drawn).into_any_element()
+    match calls.menu.clone() {
+        Some(menu) => {
+            let item = row.id.clone();
+            line.context_menu(move |popup, window, cx| menu(&item, popup, window, cx)).into_any_element()
+        }
+        None => line.into_any_element(),
     }
 }
