@@ -300,6 +300,8 @@ save = "保存"
 save_copy = "另存为我的主题"
 discard = "放弃更改"
 live = "正在整个应用中显示你的更改。"
+import_zed = "从 Zed 导入…"
+zed_count.other = "{count} 个主题"
 
 [orba.themes.group]
 surfaces = "表面"

@@ -299,6 +299,8 @@ save = "保存"
 save_copy = "自分のテーマとして保存"
 discard = "変更を破棄"
 live = "変更をアプリ全体に表示しています。"
+import_zed = "Zed から読み込む…"
+zed_count.other = "{count} 個のテーマ"
 
 [orba.themes.group]
 surfaces = "面"

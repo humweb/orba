@@ -7227,6 +7227,7 @@ name = "orba"
 version = "0.0.1"
 dependencies = [
  "anyhow",
+ "dirs 7.0.0",
  "futures",
  "gpui-kit",
  "image",

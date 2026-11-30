@@ -343,3 +343,145 @@ fn the_published_schema_is_current_and_covers_orbas_part() {
     assert!(value["$defs"]["OrbaExtras"]["properties"]["density"].is_object());
     assert!(value["$defs"]["Density"].is_object());
 }
+
+/// A Zed theme family, written for these tests in Zed's format.
+const ZED: &str = r##"{
+  "$schema": "https://zed.dev/schema/themes/v0.2.0.json",
+  "name": "Harbor",
+  "author": "Orba tests",
+  "themes": [
+    {
+      "name": "Harbor Night",
+      "appearance": "dark",
+      "style": {
+        "background.appearance": "opaque",
+        "background": "#101418",
+        "text": "#d8dee9",
+        "text.muted": "#8090a0",
+        "text.accent": "#5ec4ff",
+        "border": "#2a3340",
+        "border.focused": "#5ec4ff",
+        "surface.background": "#151b22",
+        "elevated_surface.background": "#1b232c",
+        "panel.background": "#12171d",
+        "element.hover": "#1f2833",
+        "element.selected": "#243142",
+        "tab.active_background": "#101418",
+        "error": "#ff6b6b",
+        "terminal.ansi.red": "#e05561",
+        "minimap.thumb.background": "#ffffff20",
+        "editor.background": "#0d1115",
+        "editor.foreground": "#d8dee9",
+        "editor.line_number": "#4a5563",
+        "players": [{ "cursor": "#5ec4ff", "selection": "#5ec4ff33", "background": "#5ec4ff" }],
+        "syntax": {
+          "keyword": { "color": "#c792ea", "font_style": null, "font_weight": 700 },
+          "comment": { "color": "#637777", "font_style": "oblique", "font_weight": null },
+          "comment.doc": { "color": "#7f9f9f", "font_style": "italic", "font_weight": null },
+          "string": { "color": "#c3e88d", "font_style": null, "font_weight": null },
+          "made.up.scope": { "color": "#ffffff", "font_style": null, "font_weight": null }
+        }
+      }
+    },
+    {
+      "name": "Harbor Day",
+      "appearance": "light",
+      "style": { "background": "#fbfcfd", "text": "#1d2733", "text.accent": "#0069c2", "syntax": {} }
+    }
+  ]
+}"##;
+
+#[test]
+fn a_zed_theme_becomes_an_orba_theme_with_its_interface_and_code_colours() {
+    assert!(theme::is_zed(ZED));
+    assert!(!theme::is_zed(OCEAN));
+    let converted: serde_json::Value = serde_json::from_str(&theme::from_zed(ZED).unwrap()).unwrap();
+    assert_eq!(converted["name"], "Harbor");
+    assert_eq!(converted["author"], "Orba tests");
+    let night = &converted["themes"][0];
+    assert_eq!(night["mode"], "dark");
+    let colours = &night["colors"];
+    assert_eq!(colours["background"], "#101418");
+    assert_eq!(colours["foreground"], "#d8dee9");
+    assert_eq!(colours["primary.background"], "#5ec4ff");
+    assert_eq!(colours["popover.background"], "#1b232c");
+    assert_eq!(colours["sidebar.background"], "#12171d");
+    assert_eq!(colours["list.active.background"], "#243142");
+    assert_eq!(colours["selection.background"], "#5ec4ff33");
+    assert_eq!(colours["danger.background"], "#ff6b6b");
+    assert_eq!(colours["base.red"], "#e05561");
+    // Zed-only parts are left out.
+    assert!(!night.to_string().contains("minimap") && !night.to_string().contains("made.up.scope"));
+    let code = &night["highlight"];
+    // Under whichever name GPUI Kit reads it by.
+    let editor = |dots: &str, underscores: &str| if code[dots].is_null() { code[underscores].clone() } else { code[dots].clone() };
+    assert_eq!(editor("editor.background", "editor_background"), "#0d1115");
+    assert_eq!(editor("editor.line_number", "editor_line_number"), "#4a5563");
+    assert_eq!(code["syntax"]["keyword"], serde_json::json!({ "color": "#c792ea", "font_weight": 700 }));
+    // GPUI Kit has no oblique, and calls Zed's comment.doc comment_doc.
+    assert_eq!(code["syntax"]["comment"]["font_style"], "italic");
+    assert_eq!(code["syntax"]["comment_doc"]["color"], "#7f9f9f");
+    assert_eq!(converted["themes"][1]["mode"], "light");
+    assert!(theme::from_zed(r#"{ "themes": [] }"#).is_err());
+}
+
+#[gpui_kit::test]
+fn a_zed_theme_imports_and_its_code_colours_are_used(cx: &mut TestAppContext) {
+    let folder = folder("zed-import");
+    let settings = Settings::in_memory();
+    let _app = open(cx, &settings, &folder);
+    let file = std::env::temp_dir().join(format!("orba-themes-{}-harbor.json", std::process::id()));
+    std::fs::write(&file, ZED).unwrap();
+    let importing = cx.update(|cx| theme::import(file.clone(), cx));
+    cx.run_until_parked();
+    assert_eq!(futures::executor::block_on(importing).unwrap(), ["Harbor Night", "Harbor Day"]);
+    // Saved as an Orba theme, which any Orba app reads.
+    let saved = std::fs::read_to_string(folder.join("harbor.json")).unwrap();
+    assert!(!theme::is_zed(&saved) && saved.contains(theme::SCHEMA_URL));
+
+    cx.update(|cx| {
+        theme::select("Harbor Night", cx).unwrap();
+        theme::set_appearance(Appearance::Dark, None, cx);
+    });
+    cx.run_until_parked();
+    assert!(shows(cx, |cx| cx.theme().background, "#101418"));
+    assert!(shows(cx, |cx| cx.theme().primary, "#5ec4ff"));
+    let code = cx.read(|cx| cx.theme().highlight_theme.clone());
+    assert_eq!(code.style.editor_background, Some(gpui_kit::component::try_parse_color("#0d1115").unwrap()));
+    assert!(code.style.syntax.keyword.is_some() && code.style.syntax.comment_doc.is_some());
+}
+
+#[gpui_kit::test]
+fn zed_themes_on_the_computer_are_found_and_imported_from_the_themes_page(cx: &mut TestAppContext) {
+    let zed = folder("zed-installed");
+    // As Zed keeps them: the user's own, and one folder per extension.
+    std::fs::create_dir_all(zed.join("user")).unwrap();
+    std::fs::write(zed.join("user/harbor.json"), ZED).unwrap();
+    std::fs::create_dir_all(zed.join("extensions/ocean/themes")).unwrap();
+    std::fs::write(zed.join("extensions/ocean/themes/ocean.json"), ZED.replace("Harbor", "Reef")).unwrap();
+    std::fs::write(zed.join("extensions/ocean/themes/notes.json"), OCEAN).unwrap();
+    let found = theme::find_zed_themes(&[zed.join("user"), zed.join("extensions")]);
+    let families: Vec<(&str, usize)> = found.iter().map(|family| (family.family.as_str(), family.themes.len())).collect();
+    assert_eq!(families, [("Reef", 2), ("Harbor", 2)]);
+
+    let folder = folder("zed-page");
+    let settings = Settings::in_memory();
+    cx.executor().allow_parking();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        theme::use_folder(folder.clone(), cx);
+        cx.set_global(AppSettings(settings.clone()));
+    });
+    let looking = cx.update(|cx| theme::look_for_zed_themes(vec![zed.join("user")], cx));
+    cx.run_until_parked();
+    futures::executor::block_on(looking);
+    let (window, page) = cx.update(|cx| gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| SettingsPage::new(window, cx))).unwrap()).into();
+    let app = App1 { window: window.into(), page };
+    app.page.update(cx, |page, cx| page.open("themes", cx));
+    cx.run_until_parked();
+    app.in_window(cx, |window, cx| window.click("orba-themes-zed", cx));
+    cx.run_until_parked();
+    app.in_window(cx, |window, cx| window.click(("orba-themes-zed", 0usize), cx));
+    cx.run_until_parked();
+    wait(cx, "Harbor to be imported", |cx| cx.read(|cx| theme::available(cx).iter().any(|theme| theme.name == "Harbor Night" && theme.is_users())));
+}

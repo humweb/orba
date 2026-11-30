@@ -311,6 +311,9 @@ save = "Guardar"
 save_copy = "Guardar como mi tema"
 discard = "Descartar cambios"
 live = "Mostrando tus cambios en toda la app."
+import_zed = "Importar de Zed…"
+zed_count.one = "{count} tema"
+zed_count.other = "{count} temas"
 
 [orba.themes.group]
 surfaces = "Superficies"

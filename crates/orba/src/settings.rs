@@ -232,6 +232,10 @@ impl SettingsPage {
         });
         let wanted = Some(crate::app::route(cx)).filter(|route| route.page.as_ref() == "settings").and_then(|route| route.param);
         let editor = cx.new(|cx| theme::ThemeEditor::new(window, cx));
+        // Zed's themes, offered for import on the Themes page.
+        if theme::zed_themes(cx).is_none() {
+            theme::look_for_zed_themes(theme::zed_folders(), cx).detach();
+        }
         cx.set_global(EditorHandle(editor.downgrade()));
         let mut this = Self { providers, provider: choice.provider, model, address, secret, has_secret: false, status: None, wanted, asked: 0, editor, _route: route };
         this.refresh_secret(cx);
@@ -561,11 +565,43 @@ fn themes_list(cx: &mut App) -> Div {
             h_flex()
                 .gap(space::SM)
                 .child(Button::new("orba-themes-import").small().label(t("orba.themes.import")).disabled(!has_folder).on_click(|_, window, cx| import_theme(window, cx)))
+                .when(has_folder, |row| row.children(zed_choice(cx)))
                 .when_some(folder, |row, folder: std::path::PathBuf| {
                     row.child(Button::new("orba-themes-folder").small().ghost().label(t("orba.themes.open_folder")).on_click(move |_, _, cx| cx.open_with_system(&folder)))
                 }),
         )
         .when(!has_folder, |this| this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("orba.themes.no_folder"))))
+}
+
+/// A dropdown of the Zed themes on this computer, to import one family of
+/// them; nothing where Zed has none.
+fn zed_choice(cx: &App) -> Option<crate::ui::Select> {
+    let found = theme::zed_themes(cx).filter(|found| !found.is_empty())?;
+    // Two families of the same name (an extension's variants) are told
+    // apart by their file names.
+    let shared = |name: &str| found.iter().filter(|family| family.family == name).count() > 1;
+    let options: Vec<(Option<usize>, SharedString)> = found
+        .iter()
+        .enumerate()
+        .map(|(index, family)| {
+            let count = locale::plural("orba.themes.zed_count", family.themes.len() as u64);
+            let name = match family.path.file_stem() {
+                Some(stem) if shared(&family.family) => format!("{} ({})", family.family, stem.to_string_lossy()),
+                _ => family.family.clone(),
+            };
+            (Some(index), SharedString::from(format!("{name} · {count}")))
+        })
+        .collect();
+    let paths: Vec<std::path::PathBuf> = found.into_iter().map(|family| family.path).collect();
+    Some(
+        select("orba-themes-zed", options, &None, move |index: &Option<usize>, window, cx| {
+            if let Some(path) = index.and_then(|index| paths.get(index)) {
+                import_path(path.clone(), window, cx);
+            }
+        })
+        .small()
+        .placeholder(t("orba.themes.import_zed")),
+    )
 }
 
 /// Starts the editor on the Themes page from a theme.
@@ -582,18 +618,21 @@ impl Global for EditorHandle {}
 
 /// Asks for a theme file and imports it into the themes folder.
 fn import_theme(window: &mut Window, cx: &mut App) {
-    crate::files::pick_file(window, cx, |path, window, cx| {
-        let importing = theme::import(path, cx);
-        window
-            .spawn(cx, async move |cx| {
-                let imported = importing.await;
-                let _ = cx.update(|window, cx| match imported {
-                    Ok(names) => crate::notify::success(crate::t!("orba.themes.imported", names = names.join(", ")), window, cx),
-                    Err(error) => crate::notify::error(crate::ui::error_text(&error), window, cx),
-                });
-            })
-            .detach();
-    });
+    crate::files::pick_file(window, cx, import_path);
+}
+
+/// Imports a theme file, Orba's or Zed's, and says how it went.
+fn import_path(path: std::path::PathBuf, window: &mut Window, cx: &mut App) {
+    let importing = theme::import(path, cx);
+    window
+        .spawn(cx, async move |cx| {
+            let imported = importing.await;
+            let _ = cx.update(|window, cx| match imported {
+                Ok(names) => crate::notify::success(crate::t!("orba.themes.imported", names = names.join(", ")), window, cx),
+                Err(error) => crate::notify::error(crate::ui::error_text(&error), window, cx),
+            });
+        })
+        .detach();
 }
 
 impl Render for SettingsPage {

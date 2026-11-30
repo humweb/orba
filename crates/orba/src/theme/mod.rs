@@ -35,8 +35,13 @@
 //! starts in with the theme, and sizes of Orba's own parts. Other programs
 //! that read GPUI Kit themes ignore it. [`schema`] describes the whole
 //! file as JSON Schema, published at [`SCHEMA_URL`].
+//!
+//! Themes made for the Zed editor can be imported too: [`import`] turns
+//! one into an Orba theme on the way in ([`from_zed`]), interface and code
+//! colours both, and [`find_zed_themes`] finds those Zed has installed.
 
 mod editor;
+mod zed;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -49,6 +54,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub use self::editor::ThemeEditor;
+pub use self::zed::{ZedThemes, find_zed_themes, from_zed, is_zed, zed_folders};
 use crate::density::Density;
 use crate::look::Look;
 use crate::models::AppSettings;
@@ -186,6 +192,8 @@ pub(crate) struct Library {
     /// folder must leave alone.
     previewing: Option<bool>,
     watch: Option<crate::files::Watch>,
+    /// The Zed themes found on this computer, once looked for.
+    zed: Option<Vec<ZedThemes>>,
 }
 
 impl Global for Library {}
@@ -509,6 +517,25 @@ fn file_name(path: &Path) -> String {
     path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
+/// The Zed themes found by [`look_for_zed_themes`], or `None` before
+/// they have been looked for.
+pub fn zed_themes(cx: &App) -> Option<Vec<ZedThemes>> {
+    cx.try_global::<Library>().and_then(|library| library.zed.clone())
+}
+
+/// Looks for Zed themes in `folders` (usually [`zed_folders`]) away from
+/// the window, for [`zed_themes`] to list. The Themes page of settings does
+/// this the first time it is opened.
+pub fn look_for_zed_themes(folders: Vec<PathBuf>, cx: &mut App) -> Task<()> {
+    cx.spawn(async move |cx| {
+        let found = cx.background_executor().spawn(async move { find_zed_themes(&folders) }).await;
+        cx.update(|cx| {
+            library(cx).zed = Some(found);
+            cx.refresh_windows();
+        });
+    })
+}
+
 // Sharing: export, import, save, delete.
 
 /// Takes out what serialising a theme writes but says nothing: empty
@@ -582,9 +609,10 @@ fn folder_or_error(cx: &App) -> anyhow::Result<PathBuf> {
 }
 
 /// Puts a copy of a theme file into the themes folder, so this app and
-/// every other Orba app can use its themes. A file whose themes are
-/// already in the folder replaces the file they are in, so importing a
-/// newer copy updates them. Returns the names of the themes.
+/// every other Orba app can use its themes. A Zed theme file is turned
+/// into an Orba one first ([`from_zed`]). A file whose themes are already
+/// in the folder replaces the file they are in, so importing a newer copy
+/// updates them. Returns the names of the themes.
 pub fn import(path: PathBuf, cx: &mut App) -> Task<anyhow::Result<Vec<String>>> {
     let folder = match folder_or_error(cx) {
         Ok(folder) => folder,
@@ -593,10 +621,13 @@ pub fn import(path: PathBuf, cx: &mut App) -> Task<anyhow::Result<Vec<String>>> 
     cx.spawn(async move |cx| {
         let read = cx.background_executor().spawn(async move {
             let text = std::fs::read_to_string(&path)?;
+            let text = if zed::is_zed(&text) { zed::from_zed(&text)? } else { text };
             let names: Vec<String> = parse(&text)?.into_iter().map(|(config, _)| config.name.to_string()).collect();
-            anyhow::Ok((text, names))
+            // The file is named after the family when it has a name.
+            let family = serde_json::from_str::<Value>(&text).ok().and_then(|file| file["name"].as_str().map(str::to_owned)).filter(|name| !name.trim().is_empty());
+            anyhow::Ok((text, names, family))
         });
-        let (text, names) = read.await?;
+        let (text, names, family) = read.await?;
         let target = cx.update(|cx| -> anyhow::Result<PathBuf> {
             let mut replaces = None;
             for name in &names {
@@ -606,7 +637,7 @@ pub fn import(path: PathBuf, cx: &mut App) -> Task<anyhow::Result<Vec<String>>> 
                     None => {}
                 }
             }
-            Ok(replaces.unwrap_or_else(|| new_file(&folder, names.first().map(String::as_str).unwrap_or("theme"))))
+            Ok(replaces.unwrap_or_else(|| new_file(&folder, family.as_deref().or(names.first().map(String::as_str)).unwrap_or("theme"))))
         })?;
         cx.background_executor().spawn(async move { crate::files::write_atomically(&target, text) }).await?;
         cx.update(reload).await;

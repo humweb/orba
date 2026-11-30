@@ -311,6 +311,9 @@ save = "Speichern"
 save_copy = "Als eigenes Design speichern"
 discard = "Änderungen verwerfen"
 live = "Deine Änderungen werden in der ganzen App gezeigt."
+import_zed = "Aus Zed importieren…"
+zed_count.one = "{count} Design"
+zed_count.other = "{count} Designs"
 
 [orba.themes.group]
 surfaces = "Flächen"
