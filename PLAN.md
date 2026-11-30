@@ -141,6 +141,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 
 ### Design standards, settings and languages
 
+- Checked against GPUI Kit's design and coding guides: Orba's pieces use no raw colours, the arrow cursor on controls (the pointing hand was taken off eleven), and show selection by fill rather than an edge bar (the sidebar's rail was taken off). About sixty `px(..)` sizes remain in the pieces (tool windows, tabs, shell, pairs); some are physical edges, the rest are to move to rems. `Loader`, `Job` and `Fields` detach the observation of an entity they own, which ends with it; public structs with public fields (`Look`, `ThemeInfo`, `Spacing`) are not `#[non_exhaustive]`, as GPUI Kit asks of its own, because apps build them with struct literals.
+
 - The standards in `docs/design.md` are kept by using the shared pieces; nothing checks an app that lays a page out by hand.
 - Orba's own older screens (the chat view, the grid's toolbar, the log view) were not rebuilt on `Page` and the spacing scale. Their text is translated.
 - Keyboard reach and focus rings are the kit's. Nobody has run a screen reader over an Orba app, and contrast was checked by eye on the built-in themes only.

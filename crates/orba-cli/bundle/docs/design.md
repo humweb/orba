@@ -4,6 +4,17 @@ How an Orba app looks and behaves, so that every app made with it feels like the
 
 The rules are the ones the desktop platforms publish for their own apps (Apple's Human Interface Guidelines, Microsoft's Fluent guidance, the GNOME guidelines) and the Web Content Accessibility Guidelines for contrast, focus and target size. Where the platforms differ, Orba follows the platform the app is running on: the shortcut key, the menu layout, the order of buttons in a dialog.
 
+Underneath are GPUI Kit's own [design guides](https://gpui-kit.com/docs/design-guides/) and [coding guides](https://gpui-kit.com/docs/coding-guides/), which Orba's pieces follow and an app should too. What they say that matters most in an app:
+
+- **The arrow cursor for controls.** Buttons, rows, tabs and menu items keep the ordinary arrow; the pointing hand is for links to things outside the app. Do not add `cursor_pointer()`.
+- **Selection is shown on the item itself**: its fill, stronger text, a heavier weight. Not a bar or border on one edge.
+- **A `Button` for a command, even a quiet one** (`ghost`, `outline`). A link look is only for a web address, a document or an email.
+- **Sizes in rems, not pixels.** `p_2()`, `gap_3()`, `text_sm()`, `orba::ui::space` and `height` follow the interface size; `px(..)` does not. Pixels are for one-pixel lines and other physical edges, and say why.
+- **Long collections build only what is in view**: `TreeView`, `DataGrid`, `LogView` and `uniform_list` do; a column of a thousand `div`s does not.
+- **Element ids come from what the row is**, not its place in a list that can be sorted or filtered, and never from text that is translated.
+- **`render` only describes.** No file reads, queries, `cx.notify()` or new entities in it; `orba doctor` flags the slow calls.
+- **Keep subscriptions and tasks on their owner** (`_subscriptions: Vec<Subscription>`, a `Task` field) rather than `detach()`ing ones that repeat; dropping the owner then stops them.
+
 `examples/patterns` in the Orba repository is an app built only from these pieces. Run it with `cargo run -p patterns` to see each pattern, in English and Spanish.
 
 ## The rules in one page

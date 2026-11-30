@@ -1093,7 +1093,6 @@ impl Render for ChatShell {
                                 .test_support()
                                 .role(gpui_kit::Role::Button)
                                 .aria_label(crate::locale::t("orba.chat.thinking"))
-                                .cursor_pointer()
                                 .text_xs()
                                 .child(if *open { "\u{25be} Thinking" } else { "\u{25b8} Thinking" })
                                 .on_click(toggle),
@@ -1180,7 +1179,6 @@ impl Render for ChatShell {
                         .py_1p5()
                         .rounded(cx.theme().radius)
                         .text_sm()
-                        .cursor_pointer()
                         .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
                         .hover(|this| this.bg(cx.theme().sidebar_accent))
                         .on_click(cx.listener(move |this, _, window, cx| this.open_conversation(id, window, cx)));
@@ -1310,7 +1308,6 @@ impl Render for ChatShell {
                             .py_1()
                             .rounded_sm()
                             .text_sm()
-                            .cursor_pointer()
                             .hover(|this| this.bg(cx.theme().accent))
                             .on_click(cx.listener(move |this, _, window, cx| this.take_command(&name, window, cx)))
                             .child(div().font_medium().child(label))

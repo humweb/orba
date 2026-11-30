@@ -1109,7 +1109,6 @@ impl Rows {
                     .py_1()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
-                    .cursor_pointer()
                     .hover(|this| this.bg(cx.theme().accent))
                     .child(crate::locale::t("orba.grid.set_null"))
                     // On the press, not the click: the press also takes the
@@ -1146,7 +1145,6 @@ impl Rows {
                         .py_1()
                         .rounded_sm()
                         .text_sm()
-                        .cursor_pointer()
                         .when(index == *highlighted, |this| this.bg(accent))
                         .when(*option == Cell::Null, |this| this.text_color(cx.theme().muted_foreground))
                         .hover(|this| this.bg(accent))

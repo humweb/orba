@@ -309,13 +309,10 @@ impl AppShell {
             .h(spacing.row + px(4.))
             .rounded(cx.theme().radius)
             .text_size(spacing.text)
-            .cursor_pointer()
             .text_color(if selected { cx.theme().sidebar_foreground } else { cx.theme().muted_foreground })
             .when(self.collapsed, |this| this.justify_center())
             .when(selected, |this| this.bg(cx.theme().sidebar_accent).font_medium())
             .hover(|this| this.bg(cx.theme().sidebar_accent).text_color(cx.theme().sidebar_foreground))
-            // The page in front is marked by a short rail at its edge.
-            .when(selected, |this| this.child(div().absolute().left_0().top(spacing.pad_y + px(3.)).bottom(spacing.pad_y + px(3.)).w(px(2.)).rounded_full().bg(cx.theme().primary)))
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_page(&id, window, cx);
             }))
@@ -421,8 +418,7 @@ impl Render for AppShell {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .rounded(px(6.))
-                                .cursor_pointer()
+                                .rounded(cx.theme().radius)
                                 .hover(|style| style.bg(cx.theme().sidebar_accent))
                                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                     this.mark_hovered = *hovered;
@@ -458,7 +454,6 @@ impl Render for AppShell {
                         .bg(cx.theme().background)
                         .text_sm()
                         .text_color(muted)
-                        .cursor_pointer()
                         .hover(|this| this.border_color(cx.theme().ring))
                         .on_click(cx.listener(|this, _, window, cx| this.toggle_palette(window, cx)))
                         .child(Icon::new(Lucide::Search).xsmall())
@@ -540,7 +535,6 @@ impl Render for AppShell {
                                     .py_1p5()
                                     .rounded(cx.theme().radius)
                                     .text_sm()
-                                    .cursor_pointer()
                                     // Enter runs the first match.
                                     .when(index == 0, |this| this.bg(cx.theme().accent))
                                     .hover(|this| this.bg(cx.theme().accent))

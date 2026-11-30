@@ -484,7 +484,6 @@ fn draw_row(row: &TreeRow, look: &RowLook, calls: &RowCalls) -> AnyElement {
         .pr(spacing.pad_x)
         .rounded(look.radius)
         .text_size(spacing.text)
-        .cursor_pointer()
         .map(|this| if is_selected { this.bg(look.chosen).text_color(look.chosen_text) } else { this.hover(|this| this.bg(look.hover.opacity(0.5))) })
         .child(chevron)
         .when_some(row.icon.clone(), |this, icon| this.child(icon.text_color(row.icon_color.unwrap_or(muted)).with_size(spacing.icon)))

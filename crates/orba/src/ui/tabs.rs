@@ -608,7 +608,6 @@ impl RenderOnce for TabStrip {
                 .border_r_1()
                 .border_color(border)
                 .text_sm()
-                .cursor_pointer()
                 .map(|this| if selected { this.bg(shown).text_color(foreground) } else { this.text_color(muted).hover(|this| this.bg(hover.opacity(0.5))) })
                 .when_some(label.icon, |this, icon| this.child(icon.small()))
                 .when_some(label.badge, |this, (text, color)| this.child(div().flex_none().text_size(rems(0.625)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text)))
