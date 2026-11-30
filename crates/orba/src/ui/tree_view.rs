@@ -24,6 +24,7 @@ pub struct TreeItem {
     folder: bool,
     open_icon: Option<Icon>,
     closed_in_filter: bool,
+    heading: bool,
 }
 
 impl TreeItem {
@@ -31,7 +32,7 @@ impl TreeItem {
     /// same while the thing is the same, as it is what is remembered,
     /// selected and reported: a record's id, a path.
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), label: label.into(), detail: None, count: None, icon: None, icon_color: None, children: Vec::new(), folder: false, open_icon: None, closed_in_filter: false }
+        Self { id: id.into(), label: label.into(), detail: None, count: None, icon: None, icon_color: None, children: Vec::new(), folder: false, open_icon: None, closed_in_filter: false, heading: false }
     }
 
     /// Quieter text after the label: a type, a method, a size.
@@ -55,6 +56,14 @@ impl TreeItem {
     pub fn icons(mut self, closed: impl Into<Icon>, open: impl Into<Icon>) -> Self {
         self.icon = Some(closed.into());
         self.open_icon = Some(open.into());
+        self
+    }
+
+    /// Makes a filter pass this item's own name by, so it shows only for
+    /// what matches inside it. For a folder that is only a heading, such
+    /// as "Tables": typing "tab" should not show every table.
+    pub fn heading(mut self) -> Self {
+        self.heading = true;
         self
     }
 
@@ -238,7 +247,7 @@ impl TreeState {
     /// it matched.
     fn add(&self, item: &TreeItem, depth: usize, rows: &mut Vec<TreeRow>) -> bool {
         let filtering = !self.filter.is_empty();
-        let matches = !filtering || item.label.to_lowercase().contains(&self.filter) || (!self.labels_only && item.detail.as_ref().is_some_and(|detail| detail.to_lowercase().contains(&self.filter)));
+        let matches = !filtering || (!item.heading && item.label.to_lowercase().contains(&self.filter)) || (!item.heading && !self.labels_only && item.detail.as_ref().is_some_and(|detail| detail.to_lowercase().contains(&self.filter)));
         let at = rows.len();
         // While filtering, every folder on the way to a match is open.
         let open = item.folder && ((filtering && !item.closed_in_filter) || self.is_open(&item.id));

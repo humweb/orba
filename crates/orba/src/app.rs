@@ -178,6 +178,8 @@ pub fn menus(app_name: impl Into<SharedString>, cx: &App) -> Vec<Menu> {
 pub(crate) fn with_commands(mut menus: Vec<Menu>, cx: &App) -> Vec<Menu> {
     use crate::locale::t;
     let Some(registry) = cx.try_global::<crate::Registry>() else { return menus };
+    // What goes at the top of each menu, in the order it was registered.
+    let mut tops: Vec<(SharedString, Vec<MenuItem>, bool)> = Vec::new();
     for command in registry.menu_commands() {
         let Some(wanted) = &command.menu else { continue };
         // The standard menus are named in the app's language.
@@ -190,22 +192,42 @@ pub(crate) fn with_commands(mut menus: Vec<Menu>, cx: &App) -> Vec<Menu> {
             other => crate::locale::text(other),
         };
         let item = MenuItem::Action { name: crate::locale::text(&command.title), action: command.action.boxed_clone(), os_action: None, checked: false, disabled: false };
-        match menus.iter_mut().find(|menu| menu.name == name) {
-            Some(menu) => match (command.first, command.separated) {
-                (true, true) => {
-                    menu.items.insert(0, MenuItem::separator());
-                    menu.items.insert(0, item);
+        if command.first {
+            match tops.iter_mut().find(|(menu, _, _)| *menu == name) {
+                Some((_, items, separated)) => {
+                    items.push(item);
+                    *separated |= command.separated;
                 }
-                (true, false) => menu.items.insert(0, item),
-                (false, true) => menu.items.extend([MenuItem::separator(), item]),
-                (false, false) => menu.items.push(item),
-            },
+                None => tops.push((name, vec![item], command.separated)),
+            }
+            continue;
+        }
+        match menus.iter_mut().find(|menu| menu.name == name) {
+            Some(menu) if command.separated => menu.items.extend([MenuItem::separator(), item]),
+            Some(menu) => menu.items.push(item),
             None => {
                 let window = t("orba.menu.window");
                 let at = menus.iter().position(|menu| menu.name == window).unwrap_or(menus.len());
                 menus.insert(at, Menu::new(name).items([item]));
             }
         }
+    }
+    for (name, mut items, separated) in tops {
+        let at = match menus.iter().position(|menu| menu.name == name) {
+            Some(at) => at,
+            None => {
+                let window = t("orba.menu.window");
+                let at = menus.iter().position(|menu| menu.name == window).unwrap_or(menus.len());
+                menus.insert(at, Menu::new(name));
+                at
+            }
+        };
+        let rest = std::mem::take(&mut menus[at].items);
+        if separated && !rest.is_empty() {
+            items.push(MenuItem::separator());
+        }
+        items.extend(rest);
+        menus[at].items = items;
     }
     menus
 }

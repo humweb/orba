@@ -395,6 +395,8 @@ fn a_command_registered_once_has_a_shortcut_a_menu_item_and_a_hint(cx: &mut Test
         let mut registry = Registry::default();
         registry.menu_command(MenuCommand::new("notes.new", "New note", NewNote).keys("cmd-shift-n").menu("File"));
         registry.menu_command(MenuCommand::new("notes.archive", "Archive", Archive).menu("Notes"));
+        registry.menu_command(MenuCommand::new("view.first", "Refresh", Archive).menu("View").first());
+        registry.menu_command(MenuCommand::new("view.second", "Reload all", Archive).menu("View").first().separated());
         cx.set_global(registry);
         orba::app::bind_commands(cx);
         let focus = cx.focus_handle();
@@ -422,6 +424,15 @@ fn a_command_registered_once_has_a_shortcut_a_menu_item_and_a_hint(cx: &mut Test
         let file = menus.iter().find(|menu| menu.name.as_ref() == "File").unwrap();
         let listed = file.items.iter().any(|item| matches!(item, gpui_kit::MenuItem::Action { name, .. } if name.as_ref() == "New note"));
         assert!(listed);
+        // Commands listed first keep the order they were registered in,
+        // with one line under them.
+        let view = menus.iter().find(|menu| menu.name.as_ref() == "View").unwrap();
+        let start: Vec<String> = view.items.iter().take(3).map(|item| match item {
+            gpui_kit::MenuItem::Action { name, .. } => name.to_string(),
+            gpui_kit::MenuItem::Separator => "-".into(),
+            _ => "?".into(),
+        }).collect();
+        assert_eq!(start, ["Refresh", "Reload all", "-"]);
     });
 }
 
@@ -494,6 +505,11 @@ fn a_tree_can_open_folders_at_first_and_keep_some_shut_while_filtering(first: &m
         assert_eq!(labels(&tree), ["Tables", "orders"]);
         tree.set_filter("table");
         assert_eq!(labels(&tree), ["Tables", "orders"], "the folder's own label matches");
+        // A folder that is only a heading does not match by its own name.
+        tree.set_filter("tab");
+        let headed = [TreeItem::new("tables", "Tables").heading().children([TreeItem::new("orders", "orders"), TreeItem::new("tabs", "tabs")])];
+        let shown: Vec<String> = tree.rows(&headed).iter().map(|row| row.label.to_string()).collect();
+        assert_eq!(shown, ["Tables", "tabs"]);
         tree.set_filter("");
         // The user closes it.
         tree.toggle("tables");

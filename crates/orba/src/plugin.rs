@@ -114,13 +114,15 @@ impl MenuCommand {
     }
 
     /// Lists the command at the top of its menu instead of the end.
+    /// Several such commands in one menu keep the order they were
+    /// registered in.
     pub fn first(mut self) -> Self {
         self.first = true;
         self
     }
 
-    /// Puts a line between the command and the menu's other items: under
-    /// it if it is listed first, above it otherwise.
+    /// Puts a line between the command and the menu's other items: above
+    /// it, or, for commands listed first, one line under them all.
     pub fn separated(mut self) -> Self {
         self.separated = true;
         self

@@ -141,7 +141,7 @@ impl Render for NotesPage {
 ```
 
 - `.menu("File")`, `"Edit"`, `"View"`, `"Window"` or `"Help"` adds to a standard menu; any other name makes a menu of the app's own before Window.
-- `.first()` lists the command at the top of its menu instead of the end, and `.separated()` puts a line between it and the rest.
+- `.first()` lists the command at the top of its menu instead of the end; several keep the order they were registered in. `.separated()` puts a line between them and the rest.
 - `orba::app::hint` knows only commands registered this way. For keys a component handles itself (Enter in an editor), write the hint with `orba::format::shortcut("cmd-enter")`.
 - `.context("Notes")` limits the shortcut to views with that key context.
 - The title may be a key of the app's language file.
