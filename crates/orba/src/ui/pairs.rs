@@ -127,17 +127,29 @@ impl Pairs {
     /// text is as it was keep their text boxes, so the caret is not lost
     /// when the view rewrites the table while the user types in it.
     pub fn set_values(&mut self, values: &[Pair], window: &mut Window, cx: &mut Context<Self>) {
-        let same = self.rows.len() == values.len() + 1
-            && self.rows.iter().zip(values).all(|(row, pair)| row.key.read(cx).value() == pair.key.as_str() && row.value.read(cx).value() == pair.value.as_str() && row.secret == pair.secret);
+        // Compared with the rows that hold something, as `values` gives
+        // them: a row the user has just emptied is theirs to keep typing in.
+        let filled: Vec<&Row> = self.rows.iter().filter(|row| !Self::is_blank(row, cx)).collect();
+        let same = filled.len() == values.len()
+            && filled.iter().zip(values).all(|(row, pair)| row.key.read(cx).value() == pair.key.as_str() && row.value.read(cx).value() == pair.value.as_str() && row.secret == pair.secret);
         if same {
-            for (row, pair) in self.rows.iter_mut().zip(values) {
-                row.enabled = pair.enabled;
+            let mut values = values.iter();
+            for row in self.rows.iter_mut() {
+                if !(row.key.read(cx).value().is_empty() && row.value.read(cx).value().is_empty())
+                    && let Some(pair) = values.next()
+                {
+                    row.enabled = pair.enabled;
+                }
             }
         } else {
             self.rows.clear();
             self.fill(values, window, cx);
         }
         cx.notify();
+    }
+
+    fn is_blank(row: &Row, cx: &App) -> bool {
+        row.key.read(cx).value().is_empty() && row.value.read(cx).value().is_empty()
     }
 
     fn fill(&mut self, values: &[Pair], window: &mut Window, cx: &mut Context<Self>) {
@@ -160,6 +172,11 @@ impl Pairs {
             let is_last = this.rows.last().is_some_and(|row| row.key.entity_id() == id || row.value.entity_id() == id);
             if is_last && !input.read(cx).value().is_empty() {
                 this.push_row(Pair::new("", ""), window, cx);
+            }
+            // A row emptied just above the empty last one: one empty row
+            // at the end is enough.
+            while this.rows.len() >= 2 && this.rows[this.rows.len() - 2..].iter().all(|row| Self::is_blank(row, cx)) {
+                this.rows.pop();
             }
             cx.emit(PairsChanged);
             cx.notify();
@@ -216,14 +233,14 @@ impl Render for Pairs {
                 .child(boxed(&row.key, "orba-pairs-key").w(relative(0.36)).flex_none())
                 .child(boxed(&row.value, "orba-pairs-value").flex_1().min_w_0())
                 .when(secrets, |this| {
-                    this.child(
+                    this.child(div().w(px(24.)).flex_none().when(!is_last, |this| this.child(
                         Button::new(("orba-pairs-secret", index))
                             .ghost()
                             .xsmall()
                             .icon(if row.secret { Lucide::Lock } else { Lucide::LockOpen })
                             .tooltip(t(if row.secret { "orba.pairs.secret" } else { "orba.pairs.mark_secret" }))
                             .on_click(cx.listener(move |this, _, window, cx| this.toggle_secret(index, window, cx))),
-                    )
+                    )))
                 })
                 .child(div().w(px(24.)).flex_none().when(!is_last, |this| {
                     this.child(Button::new(("orba-pairs-remove", index)).ghost().xsmall().icon(Lucide::X).tooltip(t("orba.pairs.remove")).on_click(cx.listener(move |this, _, _, cx| this.remove(index, cx))))

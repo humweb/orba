@@ -20,6 +20,7 @@ pub struct TreeItem {
     count: Option<usize>,
     icon: Option<Icon>,
     icon_color: Option<Hsla>,
+    badge: Option<(SharedString, Option<Hsla>)>,
     children: Vec<TreeItem>,
     folder: bool,
     open_icon: Option<Icon>,
@@ -32,7 +33,7 @@ impl TreeItem {
     /// same while the thing is the same, as it is what is remembered,
     /// selected and reported: a record's id, a path.
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), label: label.into(), detail: None, count: None, icon: None, icon_color: None, children: Vec::new(), folder: false, open_icon: None, closed_in_filter: false, heading: false }
+        Self { id: id.into(), label: label.into(), detail: None, count: None, icon: None, icon_color: None, badge: None, children: Vec::new(), folder: false, open_icon: None, closed_in_filter: false, heading: false }
     }
 
     /// Quieter text after the label: a type, a method, a size.
@@ -82,6 +83,14 @@ impl TreeItem {
         self
     }
 
+    /// A few letters in the code font before the label, in place of an
+    /// icon, coloured if `color` is given: an HTTP method (`GET` in
+    /// green), a type (`int`). They are not searched by the filter.
+    pub fn badge(mut self, text: impl Into<SharedString>, color: Option<Hsla>) -> Self {
+        self.badge = Some((text.into(), color));
+        self
+    }
+
     /// The items inside this one, which makes it a folder.
     pub fn children(mut self, children: impl IntoIterator<Item = TreeItem>) -> Self {
         self.children = children.into_iter().collect();
@@ -106,9 +115,14 @@ pub struct TreeRow {
     pub count: Option<usize>,
     pub icon: Option<Icon>,
     pub icon_color: Option<Hsla>,
+    /// Short text before the label, and its colour: see [`TreeItem::badge`].
+    pub badge: Option<(SharedString, Option<Hsla>)>,
     /// Whether it is a folder, and so has a chevron.
     pub folder: bool,
     pub open: bool,
+    /// Held open by the filter being typed: it cannot be closed until the
+    /// filter is cleared, so clicking it does not change what is kept.
+    pub held_open: bool,
 }
 
 /// What a tree keeps between redraws: which folders are open, what is
@@ -250,9 +264,10 @@ impl TreeState {
         let matches = !filtering || (!item.heading && item.label.to_lowercase().contains(&self.filter)) || (!item.heading && !self.labels_only && item.detail.as_ref().is_some_and(|detail| detail.to_lowercase().contains(&self.filter)));
         let at = rows.len();
         // While filtering, every folder on the way to a match is open.
-        let open = item.folder && ((filtering && !item.closed_in_filter) || self.is_open(&item.id));
+        let held_open = item.folder && filtering && !item.closed_in_filter;
+        let open = held_open || (item.folder && self.is_open(&item.id));
         let icon = if open { item.open_icon.clone().or(item.icon.clone()) } else { item.icon.clone() };
-        rows.push(TreeRow { id: item.id.clone(), depth, label: item.label.clone(), detail: item.detail.clone(), count: item.count, icon, icon_color: item.icon_color, folder: item.folder, open });
+        rows.push(TreeRow { id: item.id.clone(), depth, label: item.label.clone(), detail: item.detail.clone(), count: item.count, icon, icon_color: item.icon_color, badge: item.badge.clone(), folder: item.folder, open, held_open });
         let mut inside = false;
         if open {
             for child in &item.children {
@@ -372,6 +387,7 @@ impl RenderOnce for TreeView {
         let spacing = crate::density::spacing(cx);
         let theme = cx.theme();
         let (muted, radius, hover, chosen, chosen_text) = (theme.muted_foreground, theme.radius, theme.accent, theme.list_active, theme.foreground);
+        let mono = theme.mono_font_family.clone();
         let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty, toggle_on_click } = self;
         if rows.is_empty() {
             return div().px(spacing.pad_x).py(spacing.pad_y).text_size(spacing.text).text_color(muted).child(empty).into_any_element();
@@ -382,7 +398,7 @@ impl RenderOnce for TreeView {
             let mut chevron = div().id(SharedString::from(format!("{row_id}-toggle"))).test_support().flex_none().size(spacing.icon).flex().items_center().justify_center();
             if row.folder {
                 chevron = chevron.child(Icon::new(if row.open { Lucide::ChevronDown } else { Lucide::ChevronRight }).xsmall().text_color(muted));
-                if let Some(on_toggle) = on_toggle.clone() {
+                if let Some(on_toggle) = on_toggle.clone().filter(|_| !row.held_open) {
                     let item = row.id.clone();
                     chevron = chevron.on_click(move |_, window, cx| {
                         // The chevron opens and closes without selecting.
@@ -412,11 +428,14 @@ impl RenderOnce for TreeView {
                 .map(|this| if is_selected { this.bg(chosen).text_color(chosen_text) } else { this.hover(|this| this.bg(hover.opacity(0.5))) })
                 .child(chevron)
                 .when_some(row.icon.clone(), |this, icon| this.child(icon.text_color(row.icon_color.unwrap_or(muted)).with_size(spacing.icon)))
+                .when_some(row.badge.clone(), |this, (text, color)| {
+                    this.child(div().flex_none().min_w(px(32.)).text_size(px(10.)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text))
+                })
                 .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
                 .when_some(row.detail.clone(), |this, detail| this.child(div().flex_shrink(1.).min_w_0().max_w(relative(0.5)).truncate().text_xs().text_color(muted).child(detail)))
                 .when_some(row.count, |this, count| this.child(div().flex_none().text_xs().text_color(muted).child(crate::locale::number(count as i64))))
                 .on_click({
-                    let (item, folder, on_select, on_toggle, on_open) = (row.id.clone(), row.folder && toggle_on_click, on_select.clone(), on_toggle.clone(), on_open.clone());
+                    let (item, folder, on_select, on_toggle, on_open) = (row.id.clone(), row.folder && toggle_on_click && !row.held_open, on_select.clone(), on_toggle.clone(), on_open.clone());
                     move |event: &ClickEvent, window, cx| {
                         if event.click_count() >= 2 && on_open.is_some() {
                             if let Some(on_open) = &on_open {

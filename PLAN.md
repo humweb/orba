@@ -169,7 +169,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - `Pairs` has two columns. A table with more (a certificate's host, file and key) is still the app's own.
 - `Choice`'s mark is one of the five tones, not any colour.
 - `MenuCommand` titles and menus are read when the menus are built: at start and when the language changes. A command cannot be ticked, switched off or hidden while the app runs.
-- `files::watch` needs the `watch` feature. Its test has passed on macOS only; Linux and Windows are untried. A watched folder is watched to any depth, with no way to leave parts out.
+- `files::watch` needs the `watch` feature. Its test has passed on macOS only; Linux and Windows are untried. A watched folder is watched to any depth, with no way to leave parts out. A file that never stops changing is reported every two seconds. Files whose names start with `.` and end in `.tmp` are not reported, as `write_atomically` uses such names.
+- `write_atomically` keeps a file's permissions and writes through a link, but not its owner, extended attributes or macOS's other metadata.
 - Times of day are always by the 24-hour clock. Dates have no weekday names and no long form.
 - `RecordSecrets` cannot make the database and the keychain one transaction; if the app is killed between the two writes, a row can be left without its secret.
 - The reference app's Workbench page was looked at in dark mode on macOS only.

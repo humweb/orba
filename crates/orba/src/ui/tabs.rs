@@ -93,14 +93,19 @@ impl<K: PartialEq> Tabs<K> {
         Some(closed)
     }
 
-    /// Closes every tab `keep` does not ask to keep, and returns what
-    /// they held. The view passes its own rule, such as keeping the tab
-    /// that was right-clicked and any with unsaved changes.
+    /// Closes every tab for which `close` returns true, and returns what
+    /// they held. The view passes its own rule, such as closing all but
+    /// the tab that was right-clicked and any with unsaved changes. If the
+    /// one showing is closed, its nearest neighbour left is shown, as
+    /// [`Self::close`] does.
     pub fn close_where(&mut self, mut close: impl FnMut(usize, &K) -> bool) -> Vec<K> {
         let showing = self.active;
         let mut closed = Vec::new();
         let mut kept = Vec::new();
         let mut active = None;
+        // How many kept tabs were before the one showing: where the tab
+        // after it now is.
+        let mut before_showing = 0;
         for (index, key) in std::mem::take(&mut self.keys).into_iter().enumerate() {
             if close(index, &key) {
                 closed.push(key);
@@ -108,12 +113,16 @@ impl<K: PartialEq> Tabs<K> {
                 if showing == Some(index) {
                     active = Some(kept.len());
                 }
+                if showing.is_some_and(|showing| index < showing) {
+                    before_showing += 1;
+                }
                 kept.push(key);
             }
         }
         self.keys = kept;
-        // The one showing was closed: show the last that is left.
-        self.active = active.or(self.keys.len().checked_sub(1));
+        // The one showing was closed: show the tab that was after it, or
+        // the one before if none was.
+        self.active = active.or_else(|| self.keys.len().checked_sub(1).map(|last| before_showing.min(last)));
         closed
     }
 
@@ -189,15 +198,23 @@ pub struct TabLabel {
     icon: Option<Icon>,
     unsaved: bool,
     accent: Option<Hsla>,
+    badge: Option<(SharedString, Option<Hsla>)>,
 }
 
 impl TabLabel {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), icon: None, unsaved: false, accent: None }
+        Self { title: title.into(), icon: None, unsaved: false, accent: None, badge: None }
     }
 
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// A few letters in the code font before the title, in place of an
+    /// icon, coloured if `color` is given: an HTTP method, a file type.
+    pub fn badge(mut self, text: impl Into<SharedString>, color: Option<Hsla>) -> Self {
+        self.badge = Some((text.into(), color));
         self
     }
 
@@ -309,6 +326,7 @@ impl RenderOnce for TabStrip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, foreground, shown, hover, warning) = (theme.border, theme.muted_foreground, theme.foreground, theme.background, theme.accent, theme.warning);
+        let mono = theme.mono_font_family.clone();
         let Self { id, labels, active, on_select, on_close, on_close_others, on_close_all, trailing } = self;
         let close_id: SharedString = format!("{id}-close").into();
         let tabs = labels.into_iter().enumerate().map(|(index, label)| {
@@ -336,6 +354,7 @@ impl RenderOnce for TabStrip {
                 .cursor_pointer()
                 .map(|this| if selected { this.bg(shown).text_color(foreground) } else { this.text_color(muted).hover(|this| this.bg(hover.opacity(0.5))) })
                 .when_some(label.icon, |this, icon| this.child(icon.small()))
+                .when_some(label.badge, |this, (text, color)| this.child(div().flex_none().text_size(px(10.)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text)))
                 .child(div().max_w(px(180.)).truncate().child(label.title))
                 .when_some(on_select.clone(), |this, on_select| this.on_click(move |_, window, cx| on_select(&index, window, cx)))
                 .child(

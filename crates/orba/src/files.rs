@@ -173,17 +173,42 @@ pub fn read_text(path: PathBuf, window: &mut Window, cx: &mut App, then: impl Fn
 }
 
 /// Writes a file so that a reader never sees it half written: the bytes
-/// go to a new file beside it, which then takes its place. For anything
-/// the app saves that another program (or the next launch) may be
-/// reading, and for saving over the user's own file.
+/// go to a new file beside it, are flushed to the disk, and the new file
+/// then takes the old one's place. For anything the app saves that
+/// another program (or the next launch) may be reading, and for saving
+/// over the user's own file: its permissions are kept, and when the path
+/// is a link, the file it points to is the one replaced.
 pub fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
-    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    use std::io::Write as _;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    /// Makes each temporary name different, for two saves at once.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    let target = if path.is_symlink() { std::fs::canonicalize(path)? } else { path.to_path_buf() };
+    let name = target.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     // Beside the file, so the swap is within one disk.
-    let temporary = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
-    std::fs::write(&temporary, contents)?;
-    std::fs::rename(&temporary, path).inspect_err(|_| {
+    let temporary = target.with_file_name(format!(".{name}.{}.{}.tmp", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let written = (|| {
+        let mut file = std::fs::File::create(&temporary)?;
+        file.write_all(contents.as_ref())?;
+        if let Ok(existing) = std::fs::metadata(&target) {
+            file.set_permissions(existing.permissions())?;
+        }
+        // On the disk before it takes the old file's place, so a crash
+        // leaves the old file or the new one, never an empty one.
+        file.sync_all()?;
+        std::fs::rename(&temporary, &target)
+    })();
+    if written.is_err() {
         let _ = std::fs::remove_file(&temporary);
-    })
+    }
+    written
+}
+
+/// Whether a path is one of [`write_atomically`]'s temporary files.
+#[cfg(feature = "watch")]
+fn is_temporary(path: &Path) -> bool {
+    path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with('.') && name.ends_with(".tmp"))
 }
 
 /// A watch on a file or folder. Dropping it stops the watching.
@@ -221,12 +246,16 @@ pub fn watch(path: &Path, cx: &mut App, on_change: impl Fn(Vec<PathBuf>, &mut Ap
     use notify::Watcher as _;
     /// How long things must be quiet before the app is told.
     const QUIET: std::time::Duration = std::time::Duration::from_millis(300);
+    /// The longest the app waits to be told, for a file that never stops
+    /// changing, such as a log being written.
+    const AT_MOST: std::time::Duration = std::time::Duration::from_secs(2);
 
     let (send, mut changes) = futures::channel::mpsc::unbounded::<PathBuf>();
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reads of a file are not changes to it.
         if let Ok(event) = event.as_ref().map_err(|_| ()).and_then(|event| if event.kind.is_access() { Err(()) } else { Ok(event) }) {
-            for path in &event.paths {
+            // A save by `write_atomically` is the file it replaced changing.
+            for path in event.paths.iter().filter(|path| !is_temporary(path)) {
                 let _ = send.unbounded_send(path.clone());
             }
         }
@@ -235,8 +264,9 @@ pub fn watch(path: &Path, cx: &mut App, on_change: impl Fn(Vec<PathBuf>, &mut Ap
     let task = cx.spawn(async move |cx| {
         while let Some(first) = changes.next().await {
             let mut paths = vec![first];
+            let started = std::time::Instant::now();
             // Gather what else changes until nothing has for a moment.
-            loop {
+            while started.elapsed() < AT_MOST {
                 let quiet = cx.background_executor().timer(QUIET);
                 match futures::future::select(changes.next(), std::pin::pin!(quiet)).await {
                     futures::future::Either::Left((Some(path), _)) => {
@@ -256,6 +286,30 @@ pub fn watch(path: &Path, cx: &mut App, on_change: impl Fn(Vec<PathBuf>, &mut Ap
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn saving_over_a_file_keeps_its_permissions_and_its_link_and_leaves_nothing_behind() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let folder = std::env::temp_dir().join(format!("orba-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let real = folder.join("secret.txt");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let link = folder.join("link.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        super::write_atomically(&link, "new").unwrap();
+        assert!(link.is_symlink(), "the link was replaced by a file");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        let names: Vec<String> = std::fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names.len(), 2, "{names:?}");
+        // A save that cannot happen leaves no temporary file either.
+        assert!(super::write_atomically(&folder.join("missing").join("x.txt"), "x").is_err());
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
     #[test]
     fn a_title_becomes_a_safe_file_name() {
         assert_eq!(super::file_name("Q3 report: final", "csv"), "Q3-report--final.csv");

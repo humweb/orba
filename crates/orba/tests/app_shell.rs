@@ -388,3 +388,68 @@ fn the_sidebar_rows_follow_the_density(cx: &mut TestAppContext) {
     let relaxed = height(cx);
     assert!(relaxed > compact, "relaxed rows ({relaxed:?}) are taller than compact ones ({compact:?})");
 }
+
+gpui_kit::actions!(app_shell_test, [Bump]);
+
+/// A page that answers an action, as a page answers its menu commands.
+struct Bumped {
+    count: usize,
+    focus: gpui_kit::FocusHandle,
+}
+
+impl Render for Bumped {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().id("bumped").track_focus(&self.focus).on_action(cx.listener(|this, _: &Bump, _, cx| {
+            this.count += 1;
+            cx.notify();
+        }))
+    }
+}
+
+#[gpui_kit::test]
+fn a_menu_command_run_from_the_palette_reaches_the_page_that_handles_it(cx: &mut TestAppContext) {
+    let (window, page) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings(Settings::in_memory()));
+        cx.set_global(AppSecrets(Arc::new(MemorySecrets::default())));
+        cx.set_global(ActiveModel::default());
+        orba::app::init(cx);
+        let mut registry = Registry::default();
+        registry.menu_command(orba::MenuCommand::new("bump", "Bump the count", Bump));
+        cx.set_global(registry);
+        let page: Rc<std::cell::RefCell<Option<Entity<Bumped>>>> = Rc::default();
+        let made = page.clone();
+        let (window, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                AppShell::new("Studio", window, cx).page("bumped", "Bumped", move |window, cx| {
+                    let bumped = cx.new(|cx| {
+                        // The page takes the keyboard when it is made.
+                        let focus = cx.focus_handle();
+                        focus.focus(window, cx);
+                        Bumped { count: 0, focus }
+                    });
+                    *made.borrow_mut() = Some(bumped.clone());
+                    bumped.into()
+                })
+            })
+        })
+        .unwrap();
+        (AnyWindowHandle::from(window), page)
+    });
+    let act = |cx: &mut TestAppContext, f: &dyn Fn(&mut Window, &mut App)| {
+        cx.update_window(window, |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx)
+        })
+        .unwrap();
+        cx.run_until_parked();
+    };
+    act(cx, &|_, _| {});
+    // Opened from its shortcut while the page has the keyboard, as the
+    // user would. The query box has the keyboard while it is open.
+    act(cx, &|window, cx| window.press(&orba::app::shortcut("k"), cx));
+    act(cx, &|window, cx| window.input("the count", cx));
+    let page = page.borrow().clone().expect("the page was made");
+    act(cx, &|window, cx| window.press("enter", cx));
+    assert_eq!(page.read_with(cx, |page, _| page.count), 1, "the command did not reach the page");
+}

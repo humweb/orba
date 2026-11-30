@@ -150,6 +150,22 @@ fn keys_and_values_are_edited_in_rows_with_an_empty_one_always_last(cx: &mut Tes
     let same = values(cx);
     variables.in_window(cx, |window, cx| variables.view.update(cx, |variables, cx| variables.pairs.update(cx, |pairs, cx| pairs.set_values(&same, window, cx))));
     assert_eq!(variables.view.read_with(cx, |variables, _| variables.changes), before);
+
+    // A row the user empties is not taken away while they type, even when
+    // the view writes back what the table holds; and one empty row at the
+    // end is enough.
+    variables.type_into(cx, ("orba-pairs-key", 1usize), "x");
+    assert!(variables.shown(cx, ("orba-pairs-key", 2usize)));
+    variables.in_window(cx, |window, cx| window.press("backspace", cx));
+    cx.run_until_parked();
+    assert!(!variables.shown(cx, ("orba-pairs-key", 2usize)), "two empty rows at the end");
+    let typed = values(cx);
+    variables.in_window(cx, |window, cx| variables.view.update(cx, |variables, cx| variables.pairs.update(cx, |pairs, cx| pairs.set_values(&typed, window, cx))));
+    variables.in_window(cx, |window, cx| window.input("y", cx));
+    cx.run_until_parked();
+    assert_eq!(values(cx).last().map(|pair| pair.key.as_str()), Some("y"), "the row being typed in was rebuilt");
+    // The empty last row has no lock.
+    assert!(!variables.shown(cx, ("orba-pairs-secret", 2usize)));
 }
 
 struct Connection {
@@ -257,6 +273,17 @@ fn document_tabs_are_selected_and_closed_by_the_strip_and_come_back_next_time(fi
         assert_eq!(closed, ["a"]);
         assert_eq!(editor.tabs.active().map(String::as_str), Some("b"));
     });
+    // When the one showing goes, its neighbour shows, not the last tab.
+    let mut tabs: Tabs<&str> = Tabs::new();
+    for key in ["a", "b", "c", "d"] {
+        tabs.open_at_end(key);
+    }
+    tabs.select(1);
+    assert_eq!(tabs.close_where(|_, key| ["b", "a"].contains(key)), ["a", "b"]);
+    assert_eq!(tabs.active(), Some(&"c"));
+    tabs.select(1);
+    tabs.close_where(|_, key| *key == "d");
+    assert_eq!(tabs.active(), Some(&"c"));
 }
 
 struct Files {
@@ -314,6 +341,12 @@ fn a_tree_opens_folders_selects_rows_filters_and_remembers_what_was_open(first: 
     });
     assert!(files.shown(first, "files-docs/guide.md") && files.shown(first, "files-docs"));
     assert!(!files.shown(first, "files-src") && !files.shown(first, "files-README.md"));
+    // A folder the filter holds open stays as the user had it: clicking it
+    // now does not quietly open it for later.
+    files.click(first, "files-docs");
+    files.view.read_with(first, |files, _| assert!(!files.tree.is_open("docs"), "the row's click"));
+    files.click(first, "files-docs-toggle");
+    files.view.read_with(first, |files, _| assert!(!files.tree.is_open("docs"), "the chevron's click"));
     files.view.update(first, |files, cx| {
         files.tree.set_filter("");
         cx.notify();
@@ -436,6 +469,7 @@ fn a_command_registered_once_has_a_shortcut_a_menu_item_and_a_hint(cx: &mut Test
     });
 }
 
+#[cfg(feature = "watch")]
 #[gpui_kit::test]
 fn the_app_is_told_when_files_in_a_watched_folder_change_until_the_watch_is_dropped(cx: &mut TestAppContext) {
     use std::cell::RefCell;
@@ -448,9 +482,9 @@ fn the_app_is_told_when_files_in_a_watched_folder_change_until_the_watch_is_drop
     let folder = folder.canonicalize().unwrap();
     let calls: Rc<RefCell<Vec<Vec<std::path::PathBuf>>>> = Rc::default();
     let seen = calls.clone();
-    // The names of the files reported so far, without temporary ones.
+    // The names of the files reported so far.
     fn reported(calls: &[Vec<std::path::PathBuf>]) -> Vec<String> {
-        let mut names: Vec<String> = calls.iter().flatten().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).filter(|name| !name.ends_with(".tmp")).collect();
+        let mut names: Vec<String> = calls.iter().flatten().filter_map(|path| path.file_name()).map(|name| name.to_string_lossy().into_owned()).collect();
         names.sort();
         names.dedup();
         names
@@ -557,4 +591,23 @@ fn a_folder_that_is_a_thing_to_open_is_opened_by_its_row_and_unfolded_by_its_che
     schema.click(cx, "schema-orders-toggle");
     assert!(schema.shown(cx, "schema-orders.id"));
     schema.view.read_with(cx, |schema, _| assert_eq!(schema.opened.len(), 1));
+}
+
+#[test]
+fn a_badge_is_drawn_before_a_label_and_is_not_searched() {
+    let green = gpui_kit::hsla(0.33, 0.6, 0.4, 1.);
+    let items = [TreeItem::new("shop", "Shop").children([TreeItem::new("list", "List orders").badge("GET", Some(green)), TreeItem::new("make", "Make an order").badge("POST", None)])];
+    let mut tree = TreeState::new();
+    tree.toggle("shop");
+    let rows = tree.rows(&items);
+    assert_eq!(rows[1].badge, Some(("GET".into(), Some(green))));
+    assert_eq!(rows[2].badge, Some(("POST".into(), None)));
+    assert_eq!(rows[0].badge, None);
+    // Typing a method finds nothing: the filter looks at what the user named.
+    tree.set_filter("get");
+    assert!(tree.rows(&items).is_empty());
+    tree.set_filter("order");
+    assert_eq!(tree.rows(&items).len(), 3);
+    // A tab carries one too.
+    let _ = TabLabel::new("List orders").badge("GET", Some(green));
 }

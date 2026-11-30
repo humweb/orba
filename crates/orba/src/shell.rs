@@ -59,6 +59,10 @@ struct PaletteItem {
 
 struct Palette {
     query: Entity<InputState>,
+    /// What had the keyboard before the palette opened. It gets it back
+    /// when the palette closes, before a command runs, so the command's
+    /// action reaches the page that handles it.
+    restore: Option<FocusHandle>,
     _subscription: Subscription,
 }
 
@@ -253,11 +257,12 @@ impl AppShell {
 
     /// Opens the command palette, or closes it if it is open.
     pub fn toggle_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.palette.take().is_some() {
-            window.focus(&self.focus, cx);
+        if let Some(palette) = self.palette.take() {
+            window.focus(palette.restore.as_ref().unwrap_or(&self.focus), cx);
             cx.notify();
             return;
         }
+        let restore = window.focused(cx);
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(crate::locale::t("orba.shell.palette_placeholder")));
         query.update(cx, |query, cx| query.focus(window, cx));
         let subscription = cx.subscribe_in(&query, window, |this, _, event: &InputEvent, window, cx| match event {
@@ -265,14 +270,14 @@ impl AppShell {
             InputEvent::Change => cx.notify(),
             _ => {}
         });
-        self.palette = Some(Palette { query, _subscription: subscription });
+        self.palette = Some(Palette { query, restore, _subscription: subscription });
         cx.notify();
     }
 
     fn run_palette_item(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let Some(item) = self.palette_matches(cx).into_iter().nth(index) else { return };
-        self.palette = None;
-        window.focus(&self.focus, cx);
+        let restore = self.palette.take().and_then(|palette| palette.restore);
+        window.focus(restore.as_ref().unwrap_or(&self.focus), cx);
         (item.run)(self, window, cx);
         cx.notify();
     }

@@ -150,9 +150,10 @@ fn day(date: jiff::civil::Date, this_year: bool) -> SharedString {
 
 /// A shortcut as the platform writes it, for hints and tooltips:
 /// `shortcut("cmd-shift-k")` is `⇧⌘K` on macOS and `Ctrl+Shift+K`
-/// elsewhere. `cmd` and `ctrl` both mean the platform's main modifier, so
-/// the text from [`app::shortcut`](crate::app::shortcut) can be passed
-/// straight in.
+/// elsewhere. Off macOS `cmd` and `ctrl` both mean Ctrl, as
+/// [`app::bind`](crate::app::bind) has it, so the text from
+/// [`app::shortcut`](crate::app::shortcut) can be passed straight in. On
+/// macOS `ctrl` is the Control key, `⌃`: `ctrl-tab` is `⌃⇥`.
 pub fn shortcut(keys: &str) -> String {
     shortcut_for(keys, cfg!(target_os = "macos"))
 }
@@ -166,7 +167,8 @@ fn shortcut_for(keys: &str, mac: bool) -> String {
         None => return String::new(),
     };
     let has = |names: &[&str]| parts.iter().any(|part| names.contains(part));
-    let (main, shift, alt) = (has(&["cmd", "ctrl", "secondary"]), has(&["shift"]), has(&["alt", "option"]));
+    let (main, shift, alt) = if mac { (has(&["cmd", "secondary"]), has(&["shift"]), has(&["alt", "option"])) } else { (has(&["cmd", "ctrl", "secondary"]), has(&["shift"]), has(&["alt", "option"])) };
+    let control = mac && has(&["ctrl"]);
     let key = match key.as_str() {
         "enter" if mac => "\u{21a9}".to_string(),
         "enter" => "Enter".to_string(),
@@ -183,8 +185,8 @@ fn shortcut_for(keys: &str, mac: bool) -> String {
         other => other.to_uppercase(),
     };
     if mac {
-        // The order macOS menus use: Option, Shift, Command.
-        format!("{}{}{}{key}", if alt { "\u{2325}" } else { "" }, if shift { "\u{21e7}" } else { "" }, if main { "\u{2318}" } else { "" })
+        // The order macOS menus use: Control, Option, Shift, Command.
+        format!("{}{}{}{}{key}", if control { "\u{2303}" } else { "" }, if alt { "\u{2325}" } else { "" }, if shift { "\u{21e7}" } else { "" }, if main { "\u{2318}" } else { "" })
     } else {
         let mut text = String::new();
         for (held, name) in [(main, "Ctrl"), (alt, "Alt"), (shift, "Shift")] {
@@ -210,6 +212,9 @@ mod tests {
         assert_eq!(shortcut_for("cmd-alt-enter", true), "\u{2325}\u{2318}\u{21a9}");
         assert_eq!(shortcut_for("ctrl--", false), "Ctrl+-");
         assert_eq!(shortcut_for("f11", false), "F11");
+        // On macOS Control is a key of its own, as a binding has it.
+        assert_eq!(shortcut_for("ctrl-tab", true), "\u{2303}\u{21e5}");
+        assert_eq!(shortcut_for("ctrl-shift-tab", false), "Ctrl+Shift+Tab");
     }
 
     #[test]

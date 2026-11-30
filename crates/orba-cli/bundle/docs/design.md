@@ -296,6 +296,7 @@ impl Render for Notes {
 - A filter box above a tree: an `Input` whose changes call `tree.set_filter(text)`. `TreeState::filter_labels_only()` stops it looking at detail text, and `TreeItem::closed_while_filtering()` leaves a folder shut that is itself the thing looked for, and `TreeItem::heading()` makes a folder that is only a heading ("Tables") show for what matches inside it, never for its own name.
 - A folder that is itself something to open (a table with its columns): `TreeView::toggle_on_click(false)` leaves opening and closing to the chevron, and a click on the row only selects.
 - `TreeState::new().remembered("key", cx).open_at_first(["users"])` opens folders the first time only; afterwards the user's own choice stands, including having closed them. `TreeItem::icons(closed, open)` gives a folder two icons.
+- `TreeItem::badge("GET", Some(color))` and `TabLabel::badge(..)` put a few letters in the code font before the label, in place of an icon: an HTTP method, a column's type. The filter does not look at them.
 - `tabs.open_at_end(key)` puts a new tab after the others instead of beside the one showing. `TabLabel::accent(color)` draws a line of that colour along the showing tab.
 - Things remembered per record (`"workspace.tabs.<id>"`) are forgotten with `orba::memory::forget(key, cx)` when the record is deleted.
 
