@@ -335,6 +335,9 @@ impl Render for Docs {
 
 **Groups of tabs.** `EditorArea<K>` holds groups of tabs the user splits right or down, as in an IDE. `area.element(label, body, empty, on_command, copy_path, window, cx)` draws them, and `area.apply(group, command, may_close, modified)` does what any group's strip asks: the splits, a tab dragged from one group to another, and a tab dropped by a group's right or bottom edge, which opens a new group there. A group whose last tab closes goes away. `area.open(key)` opens in the group worked in last, or shows the tab where it already is. Inside the area Cmd-W (Ctrl-W off macOS) closes the tab showing instead of the window. `EditorArea::recall` and `remember` keep the groups, their tabs, which are pinned and the sizes of the splits between runs.
 
+- `EditorArea::new(id).one_place_each()` shows each document in one group at a time: a split moves the tab and the menu offers only Split and Move. Use it when a document's view holds state of its own (inputs, an editor) and so can be drawn in one place only.
+- `area.open_keys()` lists every open document once; `area.select(group, index)` and `area.set_pinned(group, index, pinned)` set what the user would.
+
 A view with tabs of its own, outside an `EditorArea`, gets the same Cmd-W by setting `.key_context(orba::ui::TABS_CONTEXT)` on an element that holds the keyboard and handling `orba::app::CloseTab`; `TabStrip::close_shortcut()` shows the shortcut beside Close.
 
 The list of all tabs at the end of a strip shows once the tabs run past its end, and the strip scrolls the tab showing into sight.
@@ -369,6 +372,7 @@ fn ide(window: &mut Window, cx: &mut App) -> Entity<ToolWindows> {
 - Right-clicking the button, or the menu in its header, moves it to any of the eight places, floats it in a window of its own (with a Dock button to bring it back), or hides it. Dragging the button onto another part of a strip moves it too: the left strip holds the left side's places at its top and the bottom's at its foot, the right strip the right side's and the top's.
 - Each side's edge can be dragged to resize it.
 - Where each tool window is, which are open or floating and how big each side is are kept between runs.
+- `ToolWindow::of_view(id, title, icon, place, view)` shows a view the app already has; `.actions(|window, cx| vec![..])` puts buttons (Clear, Refresh) in the tool window's header. `tools.recalled()` is false the first time the app shows its tool windows.
 - `tools.toggle(id, cx)`, `show`, `hide`, `hide_all`, `move_to(id, place, cx)`, `float(id, window, cx)` and `dock(id, cx)` do the same from code: give a tool window a shortcut with a `MenuCommand` whose action calls `toggle`.
 
 ### Options with a mark, a group or switched off

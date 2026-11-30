@@ -171,6 +171,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - A split's sizes are kept by where the split is in the layout; a split that moves (because a group beside it closed) starts even again.
 - Tool windows dock to two places on each of four sides, or float. A floating window's size and place are not kept, and it does not follow the main window when that moves. A tool window cannot be split into tabs of its own.
 - Cmd-W closes a tab inside an `EditorArea` or a view that sets `TABS_CONTEXT`; elsewhere it still closes the window.
+- `EditorArea`'s label and body closures are not given the app, so a label that needs it is worked out before drawing.
 - `Pairs` has two columns. A table with more (a certificate's host, file and key) is still the app's own.
 - `Choice`'s mark is one of the five tones, not any colour.
 - `MenuCommand` titles and menus are read when the menus are built: at start and when the language changes. A command cannot be ticked, switched off or hidden while the app runs.

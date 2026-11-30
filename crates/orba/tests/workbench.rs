@@ -412,3 +412,89 @@ fn two_tool_windows_share_a_side_one_floats_and_the_edge_resizes(first: &mut Tes
     assert_eq!(second.windows().len(), 1);
     assert!(shown(second, window, "terminal-view"));
 }
+
+struct Typing {
+    area: EditorArea<String>,
+    field: Entity<orba::ui::input::InputState>,
+}
+
+impl Render for Typing {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let field = self.field.clone();
+        let on_command = cx.listener(|this, (group, command): &(GroupId, TabCommand), _, cx| {
+            this.area.apply(*group, command, |_| true, |_| false);
+            cx.notify();
+        });
+        div().size_full().child(self.area.element(
+            |name, _| TabLabel::new(name.clone()),
+            move |_, _, _| div().child(orba::ui::input::Input::new(&field).id("field")).into_any_element(),
+            || div().into_any_element(),
+            on_command,
+            false,
+            window,
+            cx,
+        ))
+    }
+}
+
+#[gpui_kit::test]
+fn cmd_w_closes_the_tab_while_typing_in_it(cx: &mut TestAppContext) {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        orba::app::init(cx);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                let mut area = EditorArea::new("typing");
+                area.open("a.rs".to_string());
+                area.open("b.rs".to_string());
+                Typing { area, field: cx.new(|cx| orba::ui::input::InputState::new(window, cx)) }
+            })
+        })
+        .unwrap();
+        (AnyWindowHandle::from(window), view)
+    });
+    click(cx, window, "field");
+    in_window(cx, window, |window, cx| window.input("x", cx));
+    in_window(cx, window, |window, cx| window.press(&orba::app::shortcut("w"), cx));
+    cx.run_until_parked();
+    view.read_with(cx, |view, _| assert_eq!(view.area.tabs(GroupId(0)).unwrap().keys(), ["a.rs"]));
+}
+
+#[test]
+fn an_area_of_documents_shown_in_one_place_each_moves_them_when_splitting() {
+    let mut area: EditorArea<&str> = EditorArea::new("one").one_place_each();
+    area.open("a");
+    area.open("b");
+    area.set_pinned(GroupId(0), 0, true);
+    area.apply(GroupId(0), &TabCommand::Split { index: 1, down: false, moved: false }, |_| true, |_| false);
+    assert_eq!(area.tabs(GroupId(0)).unwrap().keys(), ["a"]);
+    assert!(area.tabs(GroupId(0)).unwrap().is_pinned(0));
+    assert_eq!(area.open_keys(), ["a", "b"]);
+    area.select(GroupId(0), 0);
+    assert_eq!((area.active_group(), area.active()), (GroupId(0), Some(&"a")));
+}
+
+#[gpui_kit::test]
+fn a_tool_window_can_show_an_existing_view_with_buttons_in_its_header(cx: &mut TestAppContext) {
+    let settings = Settings::in_memory();
+    let (window, tools) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings(settings.clone()));
+        let existing = cx.new(|_| Panel("console-view"));
+        let (window, tools) = gpui_kit::open_window(WindowOptions::default(), cx, move |_, cx| {
+            cx.new(|cx| {
+                ToolWindows::new("app", cx)
+                    .tool(
+                        ToolWindow::of_view("console", "Console", Lucide::SquareTerminal, Side::Bottom, existing.clone())
+                            .open_at_first()
+                            .actions(|_, _| vec![orba::ui::button::Button::new("console-clear").label("Clear").into_any_element()]),
+                    )
+                    .center(cx.new(|_| Panel("main")))
+            })
+        })
+        .unwrap();
+        (AnyWindowHandle::from(window), tools)
+    });
+    assert!(shown(cx, window, "console-view") && shown(cx, window, "console-clear"));
+    tools.read_with(cx, |tools, _| assert!(!tools.recalled()));
+}

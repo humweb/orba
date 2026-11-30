@@ -108,13 +108,25 @@ pub struct EditorArea<K> {
     /// Where the area is kept between runs, which is also where the
     /// sizes of its splits are kept.
     memory_key: Option<String>,
+    /// Whether a split moves the tab instead of showing it in both groups.
+    single_view: bool,
 }
 
 impl<K: PartialEq + Clone> EditorArea<K> {
     /// `id` names the area's elements: each group's tab strip is the id
     /// with `-` and the group's number after it (`editor-0`).
     pub fn new(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), groups: vec![(GroupId(0), Tabs::new())], layout: Node::Group(GroupId(0)), active: GroupId(0), next: 1, memory_key: None }
+        Self { id: id.into(), groups: vec![(GroupId(0), Tabs::new())], layout: Node::Group(GroupId(0)), active: GroupId(0), next: 1, memory_key: None, single_view: false }
+    }
+
+    /// Shows each document in one group at a time: a split moves the tab
+    /// to the new group instead of opening it there as well, and the tab
+    /// menu offers only Split and Move. For documents whose view holds
+    /// state of its own (an editor with inputs), which can be drawn in one
+    /// place only.
+    pub fn one_place_each(mut self) -> Self {
+        self.single_view = true;
+        self
     }
 
     /// The id of a group's tab strip, for tests: `("editor-1", 0)` is the
@@ -156,6 +168,36 @@ impl<K: PartialEq + Clone> EditorArea<K> {
         self.tabs(self.active)?.active()
     }
 
+    /// Every open document, once each, in the order of the groups and
+    /// their tabs.
+    pub fn open_keys(&self) -> Vec<K> {
+        let mut keys: Vec<K> = Vec::new();
+        for (_, tabs) in &self.groups {
+            for key in tabs.keys() {
+                if !keys.contains(key) {
+                    keys.push(key.clone());
+                }
+            }
+        }
+        keys
+    }
+
+    /// Shows the tab at `index` of a group and makes that group the one
+    /// new documents open in.
+    pub fn select(&mut self, group: GroupId, index: usize) {
+        if let Some(tabs) = self.tabs_mut(group) {
+            tabs.select(index);
+            self.active = group;
+        }
+    }
+
+    /// Pins or unpins the tab at `index` of a group.
+    pub fn set_pinned(&mut self, group: GroupId, index: usize, pinned: bool) {
+        if let Some(tabs) = self.tabs_mut(group) {
+            tabs.set_pinned(index, pinned);
+        }
+    }
+
     /// Whether any group has a tab for the document. When a tab closes,
     /// let the document go only if this is false.
     pub fn is_open(&self, key: &K) -> bool {
@@ -187,6 +229,7 @@ impl<K: PartialEq + Clone> EditorArea<K> {
         self.active = group;
         let closed = match command {
             TabCommand::Split { index, down, moved } => {
+                let moved = &(*moved || self.single_view);
                 let Some(key) = self.tabs(group).and_then(|tabs| tabs.keys().get(*index).cloned()) else { return Vec::new() };
                 let new = GroupId(self.next);
                 self.next += 1;
@@ -289,7 +332,9 @@ impl<K: PartialEq + Clone> EditorArea<K> {
             let labels: Vec<TabLabel> = tabs.keys().iter().enumerate().map(|(index, key)| label(key, tabs.is_pinned(index))).collect();
             let command = on_command.clone();
             let strip_id = self.strip_id(group);
-            let strip = TabStrip::new(strip_id.clone(), labels, tabs.active_index()).splits().close_shortcut().on_command(move |request, window, cx| command(&(group, request.clone()), window, cx));
+            let strip = TabStrip::new(strip_id.clone(), labels, tabs.active_index()).close_shortcut();
+            let strip = if self.single_view { strip.splits_move_only() } else { strip.splits() };
+            let strip = strip.on_command(move |request, window, cx| command(&(group, request.clone()), window, cx));
             let strip = if copy_path { strip.copy_path() } else { strip };
             let content = match tabs.active() {
                 Some(key) => body(key, window, cx),

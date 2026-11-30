@@ -354,7 +354,14 @@ pub fn init(cx: &mut App) {
     ]);
     // Inside a group of tabs the same keys close a tab rather than the
     // window, as editors do.
-    cx.bind_keys([bind("cmd-w", CloseTab, Some(crate::ui::TABS_CONTEXT))]);
+    // A binding without a context counts as matching at the deepest
+    // element, so Close Window would win while typing in a text box
+    // inside the tabs. The second binding matches there too (anything
+    // below the tabs' context), and being bound later, wins the tie.
+    cx.bind_keys([
+        bind("cmd-w", CloseTab, Some(crate::ui::TABS_CONTEXT)),
+        bind("cmd-w", CloseTab, Some(&format!("{} > !OrbaNothing", crate::ui::TABS_CONTEXT))),
+    ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None)]);
     #[cfg(not(target_os = "macos"))]

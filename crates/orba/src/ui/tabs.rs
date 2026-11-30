@@ -448,6 +448,7 @@ pub struct TabStrip {
     on_command: Option<Rc<dyn Fn(&TabCommand, &mut Window, &mut App)>>,
     copy_path: bool,
     splits: bool,
+    splits_move: bool,
     close_hint: bool,
     trailing: Vec<AnyElement>,
 }
@@ -472,7 +473,7 @@ impl Render for DragPreview {
 
 impl TabStrip {
     pub fn new(id: impl Into<SharedString>, labels: impl IntoIterator<Item = TabLabel>, active: Option<usize>) -> Self {
-        Self { id: id.into(), labels: labels.into_iter().collect(), active, on_select: None, on_close: None, on_close_others: None, on_close_all: None, on_command: None, copy_path: false, splits: false, close_hint: false, trailing: Vec::new() }
+        Self { id: id.into(), labels: labels.into_iter().collect(), active, on_select: None, on_close: None, on_close_others: None, on_close_all: None, on_command: None, copy_path: false, splits: false, splits_move: false, close_hint: false, trailing: Vec::new() }
     }
 
     /// Called with a tab's place when it is clicked.
@@ -532,6 +533,14 @@ impl TabStrip {
         self
     }
 
+    /// Offers only Split and Move Right and Split and Move Down: for tabs
+    /// whose document can be shown in one place at a time.
+    pub fn splits_move_only(mut self) -> Self {
+        self.splits = true;
+        self.splits_move = true;
+        self
+    }
+
     /// Shows Cmd-W beside Close in the tab menu, for a strip inside a view
     /// that closes a tab on [`CloseTab`](crate::app::CloseTab).
     pub fn close_shortcut(mut self) -> Self {
@@ -551,7 +560,7 @@ impl RenderOnce for TabStrip {
         let theme = cx.theme();
         let (border, muted, foreground, shown, hover, warning, drop_mark) = (theme.border, theme.muted_foreground, theme.foreground, theme.background, theme.accent, theme.warning, theme.primary);
         let mono = theme.mono_font_family.clone();
-        let Self { id, labels, active, on_select, on_close, on_close_others, on_close_all, on_command, copy_path, splits, close_hint, trailing } = self;
+        let Self { id, labels, active, on_select, on_close, on_close_others, on_close_all, on_command, copy_path, splits, splits_move, close_hint, trailing } = self;
         // Kept between frames, to know whether the tabs run past the
         // strip's end, and to bring the one showing into sight.
         let scroll = window.use_keyed_state(SharedString::from(format!("{id}-scroll")), cx, |_, _| ScrollHandle::new()).read(cx).clone();
@@ -678,7 +687,12 @@ impl RenderOnce for TabStrip {
                 if copy_path {
                     menu = menu.separator().item(item("orba.tabs.copy_path", TabCommand::CopyPath(index)));
                 }
-                if splits {
+                if splits && splits_move {
+                    menu = menu
+                        .separator()
+                        .item(item("orba.tabs.split_move_right", TabCommand::Split { index, down: false, moved: true }).icon(Icon::new(Lucide::Columns2)))
+                        .item(item("orba.tabs.split_move_down", TabCommand::Split { index, down: true, moved: true }).icon(Icon::new(Lucide::Rows2)));
+                } else if splits {
                     menu = menu
                         .separator()
                         .item(item("orba.tabs.split_right", TabCommand::Split { index, down: false, moved: false }).icon(Icon::new(Lucide::Columns2)))

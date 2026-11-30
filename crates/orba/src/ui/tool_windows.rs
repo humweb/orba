@@ -111,6 +111,7 @@ pub struct ToolWindow {
     place: Place,
     open: bool,
     build: Build,
+    actions: Option<Rc<dyn Fn(&mut Window, &mut App) -> Vec<AnyElement>>>,
 }
 
 impl ToolWindow {
@@ -130,7 +131,22 @@ impl ToolWindow {
                 let build = build.clone();
                 cx.new(|cx| build(window, cx)).into()
             }),
+            actions: None,
         }
+    }
+
+    /// A tool window that shows a view the app already has, such as a part
+    /// of a page drawn by a small view that reads the page.
+    pub fn of_view(id: impl Into<SharedString>, title: impl Into<SharedString>, icon: impl Into<Icon>, place: impl Into<Place>, view: impl Into<AnyView>) -> Self {
+        let view = view.into();
+        Self { id: id.into(), title: title.into(), icon: icon.into(), place: place.into(), open: false, build: Rc::new(move |_, _| view.clone()), actions: None }
+    }
+
+    /// Buttons in the tool window's header, before its menu and Hide:
+    /// Clear for a console, Refresh for a list. Drawn each frame.
+    pub fn actions(mut self, actions: impl Fn(&mut Window, &mut App) -> Vec<AnyElement> + 'static) -> Self {
+        self.actions = Some(Rc::new(actions));
+        self
     }
 
     /// Opens it the first time the app runs. Afterwards whether it is
@@ -303,6 +319,12 @@ impl ToolWindows {
             center: cx.new(|_| Empty).into(),
             _released: Vec::new(),
         }
+    }
+
+    /// Whether a layout from an earlier run was found: false the first
+    /// time the app shows these tool windows.
+    pub fn recalled(&self) -> bool {
+        self.recalled
     }
 
     /// Adds a tool window. Where the user moved it last time wins over the
@@ -575,7 +597,7 @@ impl ToolWindows {
     fn pane(&mut self, place: Place, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let id: SharedString = self.showing(place)?.to_string().into();
         let tool = self.tools.iter().find(|tool| tool.id == id)?;
-        let (title, build) = (crate::locale::text(&tool.title), tool.build.clone());
+        let (title, build, actions) = (crate::locale::text(&tool.title), tool.build.clone(), tool.actions.clone());
         let view = match self.views.get(&id) {
             Some(view) => view.clone(),
             None => {
@@ -584,6 +606,7 @@ impl ToolWindows {
                 view
             }
         };
+        let actions = actions.map(|actions| actions(window, cx)).unwrap_or_default();
         let theme = cx.theme();
         let (border, muted) = (theme.border, theme.muted_foreground);
         let (this, key) = (cx.entity().downgrade(), self.key.clone());
@@ -605,6 +628,7 @@ impl ToolWindows {
                     .h_flex()
                     .items_center()
                     .gap(space::XS)
+                    .children(actions)
                     .child(Button::new(SharedString::from(format!("{}-options-{id}", self.key))).ghost().xsmall().icon(Lucide::EllipsisVertical).tooltip(t("orba.workbench.options")).dropdown_menu({
                         let (this, id) = (this.clone(), id.clone());
                         move |menu, _, _| Self::menu(key.clone(), this.clone(), id.clone(), place, true, false, menu)
