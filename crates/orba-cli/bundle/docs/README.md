@@ -52,6 +52,7 @@ orba = { version = "…", features = ["sqlite", "postgres"] }
 | `mcp` | MCP servers and their skills (`orba::mcp`) |
 | `retrieval` | `orba::retrieval` (also turns on `sqlite`) |
 | `sync` | `orba::sync` (also turns on `sqlite`) |
+| `code` | Highlighting code in GPUI Kit's code editor, in the theme's colours. Brings JSON; add the languages an app shows through GPUI Kit's features, such as `gpui-kit = { version = "0.11", features = ["tree-sitter-rust"] }` |
 | `full` | All of them |
 
 A guide section that needs a feature says so.

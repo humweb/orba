@@ -329,6 +329,9 @@ fn a_theme_can_be_used_and_edited_from_the_themes_page(cx: &mut TestAppContext) 
     assert!(cx.read(|cx| cx.theme().mode.is_dark()), "the editor shows a dark theme in dark mode");
 }
 
+/// The published schema is made with `code`, the build in which GPUI Kit
+/// describes every colour a theme's `highlight` can hold.
+#[cfg(feature = "code")]
 #[test]
 fn the_published_schema_is_current_and_covers_orbas_part() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/theme.schema.json");
@@ -413,10 +416,10 @@ fn a_zed_theme_becomes_an_orba_theme_with_its_interface_and_code_colours() {
     // Zed-only parts are left out.
     assert!(!night.to_string().contains("minimap") && !night.to_string().contains("made.up.scope"));
     let code = &night["highlight"];
-    // Under whichever name GPUI Kit reads it by.
-    let editor = |dots: &str, underscores: &str| if code[dots].is_null() { code[underscores].clone() } else { code[dots].clone() };
-    assert_eq!(editor("editor.background", "editor_background"), "#0d1115");
-    assert_eq!(editor("editor.line_number", "editor_line_number"), "#4a5563");
+    // In Zed's names, which theme files keep whatever GPUI Kit is built with.
+    assert_eq!(code["editor.background"], "#0d1115");
+    assert_eq!(code["editor.line_number"], "#4a5563");
+    assert_eq!(code["error"], "#ff6b6b");
     assert_eq!(code["syntax"]["keyword"], serde_json::json!({ "color": "#c792ea", "font_weight": 700 }));
     // GPUI Kit has no oblique, and calls Zed's comment.doc comment_doc.
     assert_eq!(code["syntax"]["comment"]["font_style"], "italic");
@@ -449,6 +452,33 @@ fn a_zed_theme_imports_and_its_code_colours_are_used(cx: &mut TestAppContext) {
     let code = cx.read(|cx| cx.theme().highlight_theme.clone());
     assert_eq!(code.style.editor_background, Some(gpui_kit::component::try_parse_color("#0d1115").unwrap()));
     assert!(code.style.syntax.keyword.is_some() && code.style.syntax.comment_doc.is_some());
+    // GPUI Kit draws status colours only with Orba's `code` feature.
+    #[cfg(feature = "code")]
+    assert!(serde_json::to_string(&code.style).unwrap().contains("ff6b6b") || serde_json::to_value(&code.style).unwrap()["error"].is_object() || !serde_json::to_value(&code.style).unwrap()["error"].is_null());
+
+    // Exported as the file had it, whatever this build of GPUI Kit kept:
+    // Zed's names, and the status colours.
+    let exported = cx.read(|cx| theme::export("Harbor Night", cx)).unwrap();
+    assert!(exported.contains("\"editor.background\"") && !exported.contains("editor_background"), "{exported}");
+    assert!(exported.contains("\"error\": \"#ff6b6b\""), "{exported}");
+}
+
+#[gpui_kit::test]
+fn a_theme_saved_with_underscored_editor_names_still_loads_and_is_written_back_in_zed_s(cx: &mut TestAppContext) {
+    let folder = folder("underscores");
+    // As an Orba app built without the `code` feature wrote them before.
+    std::fs::write(folder.join("old.json"), r##"{ "name": "Old", "themes": [{ "name": "Old Night", "mode": "dark", "highlight": { "editor_background": "#0d1115", "syntax": {} } }] }"##).unwrap();
+    let settings = Settings::in_memory();
+    let _app = open(cx, &settings, &folder);
+    cx.update(|cx| {
+        theme::select("Old Night", cx).unwrap();
+        theme::set_appearance(Appearance::Dark, None, cx);
+    });
+    cx.run_until_parked();
+    let code = cx.read(|cx| cx.theme().highlight_theme.clone());
+    assert_eq!(code.style.editor_background, Some(gpui_kit::component::try_parse_color("#0d1115").unwrap()));
+    let exported = cx.read(|cx| theme::export("Old Night", cx)).unwrap();
+    assert!(exported.contains("\"editor.background\": \"#0d1115\""), "{exported}");
 }
 
 #[gpui_kit::test]

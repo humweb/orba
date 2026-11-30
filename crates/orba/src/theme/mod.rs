@@ -177,6 +177,10 @@ struct Entry {
     config: Rc<ThemeConfig>,
     extras: Extras,
     source: Source,
+    /// The theme as its file wrote it, in the file's names. Exporting and
+    /// editing start from this rather than from what GPUI Kit kept, which
+    /// leaves out what this build of it cannot read (see [`for_gpui_kit`]).
+    raw: Option<Value>,
 }
 
 /// Every theme the app can use, where the themes folder is, and what was
@@ -204,7 +208,7 @@ fn library(cx: &mut App) -> &mut Library {
         let themes = ThemeRegistry::global(cx)
             .themes()
             .values()
-            .map(|config| (config.name.to_string(), Entry { config: config.clone(), extras: Extras::default(), source: Source::BuiltIn }))
+            .map(|config| (config.name.to_string(), Entry { config: config.clone(), extras: Extras::default(), source: Source::BuiltIn, raw: None }))
             .collect();
         cx.set_global(Library { themes, ..Library::default() });
     }
@@ -253,11 +257,66 @@ pub fn follow_system(window: &mut Window, cx: &mut App) {
 /// each theme in it, with Orba's part. Fails if the file is not JSON, has
 /// no list of themes, or a theme has no name or cannot be read.
 pub fn parse(json: &str) -> anyhow::Result<Vec<(ThemeConfig, Extras)>> {
+    Ok(parse_with_raw(json)?.into_iter().map(|(config, extras, _)| (config, extras)).collect())
+}
+
+/// The code editor's colours whose names differ between builds of GPUI
+/// Kit 0.11: with its `tree-sitter` feature (Orba's `code`) it reads Zed's
+/// dotted names; without, underscored ones. Theme files always use the
+/// dotted names, so a file saved by one Orba app reads the same in another
+/// built differently.
+const EDITOR_NAMES: [(&str, &str); 7] = [
+    ("editor.background", "editor_background"),
+    ("editor.foreground", "editor_foreground"),
+    ("editor.active_line.background", "editor_active_line"),
+    ("editor.line_number", "editor_line_number"),
+    ("editor.active_line_number", "editor_active_line_number"),
+    ("editor.invisible", "editor_invisible"),
+    ("editor.gutter.background", "editor_gutter_background"),
+];
+
+/// Whether this build of GPUI Kit reads the editor's colours by Zed's
+/// dotted names.
+fn gpui_kit_reads_dots() -> bool {
+    static DOTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *DOTS.get_or_init(|| zed::highlight_keys().iter().any(|key| key == "editor.background"))
+}
+
+/// Renames a theme's editor colours from one set of names to the other.
+fn rename_editor_colours(theme: &mut Value, to_dots: bool) {
+    let Some(highlight) = theme.get_mut("highlight").and_then(Value::as_object_mut) else { return };
+    for (dots, underscores) in EDITOR_NAMES {
+        let (from, to) = if to_dots { (underscores, dots) } else { (dots, underscores) };
+        if from != to
+            && let Some(value) = highlight.remove(from)
+        {
+            highlight.entry(to.to_owned()).or_insert(value);
+        }
+    }
+}
+
+/// A theme as a file lists it, with its editor colours named as this
+/// build of GPUI Kit reads them.
+fn for_gpui_kit(theme: &Value) -> Value {
+    let mut theme = theme.clone();
+    rename_editor_colours(&mut theme, gpui_kit_reads_dots());
+    theme
+}
+
+/// A theme as GPUI Kit writes it, with its editor colours named as theme
+/// files name them.
+fn for_file(mut theme: Value) -> Value {
+    rename_editor_colours(&mut theme, true);
+    theme
+}
+
+/// Reads a theme file, keeping each theme as the file wrote it too.
+fn parse_with_raw(json: &str) -> anyhow::Result<Vec<(ThemeConfig, Extras, Value)>> {
     let value: Value = serde_json::from_str(json).context("it is not JSON")?;
     let themes = value.get("themes").and_then(Value::as_array).context("it has no list of `themes`")?;
     let mut read = Vec::new();
     for (index, theme) in themes.iter().enumerate() {
-        let config: ThemeConfig = serde_json::from_value(theme.clone()).with_context(|| format!("theme {} could not be read", index + 1))?;
+        let config: ThemeConfig = serde_json::from_value(for_gpui_kit(theme)).with_context(|| format!("theme {} could not be read", index + 1))?;
         if config.name.trim().is_empty() {
             bail!("theme {} has no name", index + 1);
         }
@@ -265,7 +324,7 @@ pub fn parse(json: &str) -> anyhow::Result<Vec<(ThemeConfig, Extras)>> {
             Some(extras) => serde_json::from_value(extras.clone()).with_context(|| format!("the `orba` part of {} could not be read", config.name))?,
             None => Extras::default(),
         };
-        read.push((config, extras));
+        read.push((config, extras, for_file(theme.clone())));
     }
     Ok(read)
 }
@@ -288,15 +347,15 @@ fn unreadable_colours(theme: &ThemeConfig) -> Vec<String> {
 /// Adds themes from JSON in the format shown in the [module docs](self).
 /// Returns the names added. A theme whose name is already taken is left out.
 pub fn register(json: &str, cx: &mut App) -> anyhow::Result<Vec<String>> {
-    let themes = parse(json).context("the themes could not be read")?;
+    let themes = parse_with_raw(json).context("the themes could not be read")?;
     let library = library(cx);
     let mut added = Vec::new();
-    for (config, extras) in themes {
+    for (config, extras, raw) in themes {
         let name = config.name.to_string();
         if library.themes.contains_key(&name) {
             continue;
         }
-        library.themes.insert(name.clone(), Entry { config: Rc::new(config), extras, source: Source::App });
+        library.themes.insert(name.clone(), Entry { config: Rc::new(config), extras, source: Source::App, raw: Some(raw) });
         added.push(name);
     }
     Ok(added)
@@ -480,14 +539,14 @@ fn take_folder(files: Vec<(PathBuf, Result<String, String>)>, cx: &mut App) {
     library.themes.retain(|_, entry| !matches!(entry.source, Source::Folder(_)));
     let mut problems = Vec::new();
     for (path, text) in files {
-        let themes = match text.map_err(|error| anyhow!(error)).and_then(|text| parse(&text)) {
+        let themes = match text.map_err(|error| anyhow!(error)).and_then(|text| parse_with_raw(&text)) {
             Ok(themes) => themes,
             Err(error) => {
                 problems.push(Problem { path, message: format!("{error:#}") });
                 continue;
             }
         };
-        for (config, extras) in themes {
+        for (config, extras, raw) in themes {
             let name = config.name.to_string();
             if let Some(taken) = library.themes.get(&name) {
                 let message = match &taken.source {
@@ -502,7 +561,7 @@ fn take_folder(files: Vec<(PathBuf, Result<String, String>)>, cx: &mut App) {
                 let message = crate::t!("orba.themes.problem_colours", name = name, colours = unreadable.join(", "));
                 problems.push(Problem { path: path.clone(), message: message.to_string() });
             }
-            library.themes.insert(name, Entry { config: Rc::new(config), extras, source: Source::Folder(path.clone()) });
+            library.themes.insert(name, Entry { config: Rc::new(config), extras, source: Source::Folder(path.clone()), raw: Some(raw) });
         }
     }
     for problem in &problems {
@@ -555,12 +614,25 @@ fn tidy(value: &mut Value) {
 
 /// A theme as the JSON object a theme file lists.
 fn theme_json(config: &ThemeConfig, extras: &Extras) -> anyhow::Result<Value> {
-    let mut theme = serde_json::to_value(config)?;
+    let mut theme = for_file(serde_json::to_value(config)?);
     tidy(&mut theme);
     if *extras != Extras::default() {
         theme["orba"] = serde_json::to_value(extras)?;
     }
     Ok(theme)
+}
+
+/// A theme as a file lists it: as its own file wrote it where there is one,
+/// so nothing GPUI Kit left out is lost on the way through.
+fn entry_json(entry: &Entry) -> anyhow::Result<Value> {
+    match &entry.raw {
+        Some(raw) => {
+            let mut theme = raw.clone();
+            tidy(&mut theme);
+            Ok(theme)
+        }
+        None => theme_json(&entry.config, &entry.extras),
+    }
 }
 
 /// A theme file holding `themes`.
@@ -574,7 +646,7 @@ fn file_json(name: &str, themes: Vec<Value>) -> Value {
 pub fn export(name: &str, cx: &App) -> anyhow::Result<String> {
     let library = cx.try_global::<Library>();
     let theme = match library.and_then(|library| library.themes.get(name)) {
-        Some(entry) => theme_json(&entry.config, &entry.extras)?,
+        Some(entry) => entry_json(entry)?,
         // Before anything was added, only GPUI Kit's own are there.
         None => {
             let config = ThemeRegistry::global(cx).themes().get(name).cloned().with_context(|| format!("there is no theme called `{name}`"))?;
@@ -717,7 +789,7 @@ fn rewrite(path: &Path, name: &str, theme: Option<Value>) -> anyhow::Result<()> 
 /// One theme as a file lists it, to start a new theme from in the editor.
 pub(crate) fn theme_value(name: &str, cx: &App) -> Option<(Value, ThemeMode)> {
     let entry = cx.try_global::<Library>()?.themes.get(name)?;
-    Some((theme_json(&entry.config, &entry.extras).ok()?, entry.config.mode))
+    Some((entry_json(entry).ok()?, entry.config.mode))
 }
 
 /// Shows a theme being edited in the place of its mode's, until
@@ -754,6 +826,16 @@ pub fn schema() -> String {
         extras.remove("title");
     }
     schema["$defs"]["OrbaExtras"] = extras;
+    // Files name the editor's colours as Zed does, whatever this build of
+    // GPUI Kit calls them (the published schema is made with `code`, where
+    // GPUI Kit also lists the status colours).
+    if let Some(properties) = schema["$defs"]["HighlightThemeStyle"]["properties"].as_object_mut() {
+        for (dots, underscores) in EDITOR_NAMES {
+            if let Some(property) = properties.remove(underscores) {
+                properties.entry(dots.to_owned()).or_insert(property);
+            }
+        }
+    }
     schema["$defs"]["ThemeConfig"]["properties"]["orba"] = json!({ "$ref": "#/$defs/OrbaExtras", "description": "What only Orba reads: the density the app starts in with this theme, and sizes of Orba's own parts." });
     schema["properties"]["$schema"] = json!({ "type": "string" });
     schema["$id"] = json!(SCHEMA_URL);

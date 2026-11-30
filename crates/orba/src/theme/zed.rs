@@ -3,7 +3,8 @@
 //!
 //! The code editor's colours (`syntax`, `editor.*`, and the status colours
 //! such as `error` and `modified`) are GPUI Kit's in Zed's own words, so
-//! they are carried across as they are. The interface colours are named
+//! they are carried across as they are. GPUI Kit draws the status colours
+//! and highlights code only with Orba's `code` feature. The interface colours are named
 //! differently and are matched one by one ([`INTERFACE`]); what has no
 //! match is worked out by GPUI Kit from the rest, as in any theme file.
 //! Terminal colours become the theme's base colours (`base.red` and so
@@ -89,37 +90,35 @@ pub const INTERFACE: &[(&str, &[&str])] = &[
     ("base.cyan.light", &["terminal.ansi.bright_cyan"]),
 ];
 
-/// The code editor's own colours in Zed's words, each with the names GPUI
-/// Kit may read it by. GPUI Kit 0.11 as built for desktops reads some with
-/// underscores (`editor_background`) where its source and Zed use dots, and
-/// leaves out the status colours; the converter writes whichever name GPUI
-/// Kit reads, found out as it runs ([`highlight_keys`]).
-const EDITOR: &[(&str, &[&str])] = &[
-    ("editor.background", &["editor.background", "editor_background"]),
-    ("editor.foreground", &["editor.foreground", "editor_foreground"]),
-    ("editor.active_line.background", &["editor.active_line.background", "editor_active_line"]),
-    ("editor.line_number", &["editor.line_number", "editor_line_number"]),
-    ("editor.active_line_number", &["editor.active_line_number", "editor_active_line_number"]),
-    ("editor.invisible", &["editor.invisible", "editor_invisible"]),
-    ("editor.gutter.background", &["editor.gutter.background", "editor_gutter_background"]),
-    ("error", &["error"]),
-    ("error.background", &["error.background"]),
-    ("error.border", &["error.border"]),
-    ("warning", &["warning"]),
-    ("warning.background", &["warning.background"]),
-    ("warning.border", &["warning.border"]),
-    ("info", &["info"]),
-    ("info.background", &["info.background"]),
-    ("info.border", &["info.border"]),
-    ("success", &["success"]),
-    ("success.background", &["success.background"]),
-    ("success.border", &["success.border"]),
-    ("hint", &["hint"]),
-    ("hint.background", &["hint.background"]),
-    ("hint.border", &["hint.border"]),
-    ("created", &["created"]),
-    ("modified", &["modified"]),
-    ("deleted", &["deleted"]),
+/// The code editor's own colours and its status colours, which GPUI Kit
+/// and Zed name alike. Theme files keep these names; Orba renames the few
+/// a build of GPUI Kit reads differently as it loads them.
+const EDITOR: &[&str] = &[
+    "editor.background",
+    "editor.foreground",
+    "editor.active_line.background",
+    "editor.line_number",
+    "editor.active_line_number",
+    "editor.invisible",
+    "editor.gutter.background",
+    "error",
+    "error.background",
+    "error.border",
+    "warning",
+    "warning.background",
+    "warning.border",
+    "info",
+    "info.background",
+    "info.border",
+    "success",
+    "success.background",
+    "success.border",
+    "hint",
+    "hint.background",
+    "hint.border",
+    "created",
+    "modified",
+    "deleted",
 ];
 
 /// The names GPUI Kit reads in a theme's `highlight`, besides `syntax`.
@@ -156,7 +155,6 @@ pub fn from_zed(json: &str) -> anyhow::Result<String> {
     }
     let interface_keys = keys_of(serde_json::to_value(ThemeConfigColors::default()));
     let syntax_keys = keys_of(serde_json::to_value(SyntaxColors::default()));
-    let highlight_keys = highlight_keys();
     let mut converted = Vec::new();
     for (index, theme) in themes.iter().enumerate() {
         let name = theme["name"].as_str().filter(|name| !name.trim().is_empty()).with_context(|| format!("theme {} has no name", index + 1))?;
@@ -181,9 +179,9 @@ pub fn from_zed(json: &str) -> anyhow::Result<String> {
 
         // The code editor's colours, in the words GPUI Kit shares with Zed.
         let mut highlight = Map::new();
-        for (theirs, names) in EDITOR {
-            if let (Some(value), Some(ours)) = (colour(theirs), names.iter().find(|name| highlight_keys.iter().any(|key| key == *name))) {
-                highlight.insert((*ours).to_owned(), json!(value));
+        for key in EDITOR {
+            if let Some(value) = colour(key) {
+                highlight.insert((*key).to_owned(), json!(value));
             }
         }
         let mut syntax = Map::new();
@@ -316,13 +314,6 @@ mod tests {
             assert!(known.iter().any(|key| key == ours), "GPUI Kit has no colour {ours}");
         }
         assert!(known.iter().any(|key| key == "selection.background") && known.iter().any(|key| key == "caret"));
-    }
-
-    #[test]
-    fn the_editor_s_background_has_a_name_gpui_kit_reads() {
-        let keys = highlight_keys();
-        let (_, names) = EDITOR[0];
-        assert!(names.iter().any(|name| keys.iter().any(|key| key == name)), "{keys:?}");
     }
 
     #[test]

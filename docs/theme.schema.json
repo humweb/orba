@@ -1294,7 +1294,7 @@
     "HighlightThemeStyle": {
       "type": "object",
       "properties": {
-        "editor_background": {
+        "editor.background": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1304,7 +1304,7 @@
             }
           ]
         },
-        "editor_foreground": {
+        "editor.foreground": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1314,7 +1314,7 @@
             }
           ]
         },
-        "editor_active_line": {
+        "editor.active_line.background": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1324,7 +1324,7 @@
             }
           ]
         },
-        "editor_line_number": {
+        "editor.line_number": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1334,7 +1334,7 @@
             }
           ]
         },
-        "editor_active_line_number": {
+        "editor.active_line_number": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1344,7 +1344,7 @@
             }
           ]
         },
-        "editor_invisible": {
+        "editor.invisible": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1355,6 +1355,187 @@
           ]
         },
         "editor.gutter.background": {
+          "description": "Optional background color for the gutter (line-number column).\nFalls back to [`Self::editor_background`] when unset.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error.background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error.border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warning": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warning.background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "warning.border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "info": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "info.background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "info.border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success.background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "success.border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hint": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hint.background": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "hint.border": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "created": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "modified": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rgba"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "deleted": {
           "anyOf": [
             {
               "$ref": "#/$defs/Rgba"
@@ -1377,6 +1558,7 @@
       "pattern": "^#([0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
     },
     "SyntaxColors": {
+      "description": "Theme for Tree-sitter Highlight\n\nhttps://docs.rs/tree-sitter-highlight/0.26.8/tree_sitter_highlight/",
       "type": "object",
       "properties": {
         "attribute": {

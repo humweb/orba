@@ -82,7 +82,7 @@ A file in the folder that can't be used is listed with the reason, and the other
 
 A theme made for the [Zed](https://zed.dev) editor can be imported like any other: **Import…** takes a Zed theme file and turns it into an Orba one on the way in. Where Zed is installed, the Themes page also has **Import from Zed…**, which lists the themes Zed has (the user's own in `~/.config/zed/themes`, and those of the extensions installed from Zed's store) so one can be picked without hunting for the file.
 
-- The code editor's colours (`syntax`, and the editor's background, text, line numbers and current line) are carried across: GPUI Kit reads them in Zed's own words.
+- The code editor's colours (`syntax`, the editor's background, text, line numbers and current line, and the status colours such as `error` and `modified`) are carried across: GPUI Kit reads them in Zed's own words. They are drawn in apps built with Orba's `code` feature, which turns on GPUI Kit's code highlighting.
 - The interface colours are matched one by one: Zed's `background`, `text`, `text.muted`, `border` and `text.accent` become the background, text, muted text, borders and primary colour; `panel.background` the sidebar; `elevated_surface.background` menus and popups; `element.hover` and `element.selected` hover and selected rows; the first player's `selection` the selection; Zed's terminal colours become the theme's base colours.
 - Left out, as Orba has no such thing: other people's cursors, the minimap, git blame, search highlights, a blurred window background.
 - A whole family comes in at once (Catppuccin brings all four of its themes), saved as an Orba theme file in the themes folder; importing it again replaces it.
@@ -209,4 +209,4 @@ cx.update(|cx| {
 - Fonts are typed by name. A font that isn't installed falls back to the system's without saying so.
 - A user's theme can't take the name of a theme an app ships. Where an app later ships a theme with a name a user already uses, the app's wins, and the Themes page says so.
 - Interface size and the user's density aren't part of a theme. They're the user's, in every theme.
-- From a Zed theme, the status colours of the code editor (errors, warnings, changed lines) are not carried across: GPUI Kit 0.11 reads none from a theme yet.
+- Code is highlighted, and the code editor's status colours (errors, warnings, changed lines) are drawn, only in apps built with Orba's `code` feature. A theme keeps those colours either way, so it looks right in every app that can draw them.
