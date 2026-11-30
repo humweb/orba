@@ -50,7 +50,8 @@ pub const TEMPLATES: &[Template] = &[
     },
 ];
 
-/// The guides, as they are in Orba's `docs/` folder.
+/// The guides, as they are in Orba's `docs/` folder, and the schema of
+/// theme files beside them.
 const GUIDES: &[(&str, &str)] = &[
     ("README.md", include_str!("../bundle/docs/README.md")),
     ("getting-started.md", include_str!("../bundle/docs/getting-started.md")),
@@ -65,6 +66,9 @@ const GUIDES: &[(&str, &str)] = &[
     ("design.md", include_str!("../bundle/docs/design.md")),
     ("settings.md", include_str!("../bundle/docs/settings.md")),
     ("localization.md", include_str!("../bundle/docs/localization.md")),
+    ("themes.md", include_str!("../bundle/docs/themes.md")),
+    // Named by theme files, so an editor can check them.
+    ("theme.schema.json", include_str!("../bundle/docs/theme.schema.json")),
 ];
 
 /// The skills for AI coding agents, as they are in Orba's `.claude/skills`.

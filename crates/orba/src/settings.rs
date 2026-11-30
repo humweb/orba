@@ -49,7 +49,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputState};
 pub use gpui_kit::component::setting::{NumberFieldOptions, SettingField, SettingGroup, SettingItem, SettingPage};
 use gpui_kit::component::setting::{SelectIndex, Settings as SettingsView};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use serde::Serialize;
@@ -203,6 +203,8 @@ pub struct SettingsPage {
     /// view is made afresh for each, as it keeps its own place otherwise.
     wanted: Option<SharedString>,
     asked: usize,
+    /// The theme editor on the Themes page.
+    editor: Entity<theme::ThemeEditor>,
     _route: Subscription,
 }
 
@@ -229,12 +231,19 @@ impl SettingsPage {
             }
         });
         let wanted = Some(crate::app::route(cx)).filter(|route| route.page.as_ref() == "settings").and_then(|route| route.param);
-        let mut this = Self { providers, provider: choice.provider, model, address, secret, has_secret: false, status: None, wanted, asked: 0, _route: route };
+        let editor = cx.new(|cx| theme::ThemeEditor::new(window, cx));
+        cx.set_global(EditorHandle(editor.downgrade()));
+        let mut this = Self { providers, provider: choice.provider, model, address, secret, has_secret: false, status: None, wanted, asked: 0, editor, _route: route };
         this.refresh_secret(cx);
         this
     }
 
-    /// Shows one of the pages: `general`, `model`, `appearance`, or the
+    /// The theme editor on the Themes page.
+    pub fn theme_editor(&self) -> &Entity<theme::ThemeEditor> {
+        &self.editor
+    }
+
+    /// Shows one of the pages: `general`, `model`, `appearance`, `themes`, or the
     /// name a page of the app's own was added with. From elsewhere in the app, use
     /// `orba::app::navigate("settings", Some("appearance"), cx)`.
     pub fn open(&mut self, page: impl Into<SharedString>, cx: &mut Context<Self>) {
@@ -472,6 +481,119 @@ impl SettingsPage {
             .item(SettingItem::new(t("orba.settings.appearance.density"), roomy).description(t("orba.settings.appearance.density_help")).keywords(["compact", "spacing", "rows"]));
         SettingPage::new(t("orba.settings.appearance.title")).icon(Lucide::Palette).group(look).group(layout)
     }
+
+    /// Themes: every theme with where it comes from, importing, exporting
+    /// and deleting them, and the theme editor.
+    fn themes(&self) -> SettingPage {
+        let list = SettingItem::render(|_, _, cx| themes_list(cx));
+        let editor = self.editor.clone();
+        let edit = SettingItem::render(move |_, _, _| editor.clone());
+        SettingPage::new(t("orba.themes.title"))
+            .icon(Lucide::SwatchBook)
+            .group(SettingGroup::new().title(t("orba.themes.list")).description(t("orba.themes.list_help")).item(list))
+            .group(SettingGroup::new().title(t("orba.themes.editor")).description(t("orba.themes.editor_help")).item(edit))
+    }
+}
+
+/// The list of themes on the Themes page, with what can be done to each.
+fn themes_list(cx: &mut App) -> Div {
+    use crate::ui::Notice;
+    let showing = [theme::selected(false, cx), theme::selected(true, cx)];
+    let folder = theme::folder(cx);
+    let problems = theme::problems(cx);
+    let rows = theme::available(cx).into_iter().enumerate().map(|(index, info)| {
+        let source = match &info.source {
+            theme::Source::BuiltIn => t("orba.themes.source_built_in"),
+            theme::Source::App => t("orba.themes.source_app"),
+            theme::Source::Folder(_) => t("orba.themes.source_yours"),
+        };
+        let mode = t(if info.dark { "orba.settings.appearance.dark" } else { "orba.settings.appearance.light" });
+        let in_use = showing[info.dark as usize] == info.name;
+        let name = info.name.clone();
+        let (use_name, edit_name, export_name, delete_name) = (name.clone(), name.clone(), name.clone(), name.clone());
+        let button = |id: &str, label: &str| Button::new((SharedString::from(format!("orba-themes-{id}")), index)).ghost().xsmall().label(t(label));
+        h_flex()
+            .id(("orba-themes-row", index))
+            .w_full()
+            .gap(space::SM)
+            .py(space::XS)
+            .child(div().flex_1().min_w_0().truncate().text_sm().child(name))
+            .child(div().text_xs().text_color(cx.theme().muted_foreground).child(SharedString::from(format!("{mode} · {source}"))))
+            .when(in_use, |row| row.child(div().text_xs().text_color(cx.theme().primary).child(t("orba.themes.in_use"))))
+            .when(!in_use, |row| {
+                row.child(button("use", "orba.themes.use").on_click(move |_, _, cx| {
+                    if let Err(error) = theme::select(&use_name, cx) {
+                        eprintln!("orba: the theme was not used: {error:#}");
+                    }
+                }))
+            })
+            .child(button("edit", "orba.themes.edit").on_click(move |_, window, cx| edit_theme(&edit_name, window, cx)))
+            .child(button("export", "orba.themes.export").on_click(move |_, window, cx| match theme::export(&export_name, cx) {
+                Ok(text) => crate::files::save_as(&format!("{export_name}.json"), move || text, window, cx),
+                Err(error) => crate::notify::error(crate::ui::error_text(&error), window, cx),
+            }))
+            .when(info.is_users(), |row| {
+                row.child(button("delete", "orba.action.delete").on_click(move |_, window, cx| {
+                    let name = delete_name.clone();
+                    crate::dialog::confirm_delete(&delete_name, window, cx, move |window, cx| {
+                        let deleting = theme::delete(&name, cx);
+                        window
+                            .spawn(cx, async move |cx| {
+                                if let Err(error) = deleting.await {
+                                    let _ = cx.update(|window, cx| crate::notify::error(crate::ui::error_text(&error), window, cx));
+                                }
+                            })
+                            .detach();
+                    })
+                }))
+            })
+    });
+    let has_folder = folder.is_some();
+    v_flex()
+        .w_full()
+        .gap(space::SM)
+        .children(problems.into_iter().enumerate().map(|(index, problem)| {
+            let file = problem.path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+            Notice::warning(("orba-themes-problem", index), problem.message).title(crate::t!("orba.themes.problem_title", file = file))
+        }))
+        .child(v_flex().w_full().children(rows))
+        .child(
+            h_flex()
+                .gap(space::SM)
+                .child(Button::new("orba-themes-import").small().label(t("orba.themes.import")).disabled(!has_folder).on_click(|_, window, cx| import_theme(window, cx)))
+                .when_some(folder, |row, folder: std::path::PathBuf| {
+                    row.child(Button::new("orba-themes-folder").small().ghost().label(t("orba.themes.open_folder")).on_click(move |_, _, cx| cx.open_with_system(&folder)))
+                }),
+        )
+        .when(!has_folder, |this| this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(t("orba.themes.no_folder"))))
+}
+
+/// Starts the editor on the Themes page from a theme.
+fn edit_theme(name: &str, window: &mut Window, cx: &mut App) {
+    if let Some(editor) = cx.try_global::<EditorHandle>().and_then(|handle| handle.0.upgrade()) {
+        editor.update(cx, |editor, cx| editor.start_from(name, true, window, cx));
+    }
+}
+
+/// The settings page's theme editor, for the Edit buttons in the list.
+struct EditorHandle(WeakEntity<theme::ThemeEditor>);
+
+impl Global for EditorHandle {}
+
+/// Asks for a theme file and imports it into the themes folder.
+fn import_theme(window: &mut Window, cx: &mut App) {
+    crate::files::pick_file(window, cx, |path, window, cx| {
+        let importing = theme::import(path, cx);
+        window
+            .spawn(cx, async move |cx| {
+                let imported = importing.await;
+                let _ = cx.update(|window, cx| match imported {
+                    Ok(names) => crate::notify::success(crate::t!("orba.themes.imported", names = names.join(", ")), window, cx),
+                    Err(error) => crate::notify::error(crate::ui::error_text(&error), window, cx),
+                });
+            })
+            .detach();
+    });
 }
 
 impl Render for SettingsPage {
@@ -481,6 +603,7 @@ impl Render for SettingsPage {
         pages.extend(self.general(cx).map(|page| ("general".into(), page)));
         pages.push(("model".into(), self.model(cx)));
         pages.push(("appearance".into(), self.appearance(cx)));
+        pages.push(("themes".into(), self.themes()));
         if let Some(registry) = cx.try_global::<crate::Registry>() {
             let built: Vec<(SharedString, SettingPage)> = registry.settings_pages().iter().map(|(name, build)| (name.clone(), build(cx))).collect();
             pages.extend(built);

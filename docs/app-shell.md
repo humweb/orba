@@ -176,7 +176,7 @@ fn go_dark(window: &mut Window, cx: &mut App) {
 }
 ```
 
-`Orba::themes(json)` registers custom themes (the kit's theme JSON format); `Orba::default_themes(light, dark)` makes the app start in two of them, until the user picks others on the settings page. `theme::available(cx)` lists them and `theme::select(name, cx)` chooses one. Colours in views always come from `cx.theme()`, so every view follows the theme.
+`Orba::themes(json)` adds themes of the app's own, and `Orba::default_themes(light, dark)` makes the app start in two of them, until the user picks others on the settings page. The user's own themes live in a folder every Orba app shares; they can import, export and make themes on the Themes page of settings. [Themes](themes.md) covers all of it. Colours in views always come from `cx.theme()`, so every view follows the theme.
 
 ## Interface size
 
@@ -188,9 +188,9 @@ What follows it by itself: every size in rems (the kit's text and icon sizes, `t
 
 | To change | Use |
 |---|---|
-| Colours, fonts, corner rounding, the code editor's colours | A theme: `Orba::themes(json)` in GPUI Kit's theme format, and `Orba::default_themes(light, dark)` |
-| The sizes of Orba's own parts a theme does not hold: the sidebar's width, how wide tabs grow, the tool-window strips and sides | `Orba::look(Look { sidebar_width: px(240.), ..Look::default() })` |
-| How roomy lists are | `Orba::density(Density::Compact)` |
+| Colours, fonts, corner rounding, the code editor's colours | A theme: `Orba::themes(json)` and `Orba::default_themes(light, dark)`; the user's own through the Themes page. See [Themes](themes.md) |
+| The sizes of Orba's own parts: the sidebar's width, how wide tabs grow, the tool-window strips and sides | `Orba::look(Look { sidebar_width: px(240.), ..Look::default() })`; a theme can set them too, under `"orba"` |
+| How roomy lists are | `Orba::density(Density::Compact)`; a theme can say where it starts; the user's choice wins |
 | How big everything is | The user's interface size; `orba::scale::set(Some(125), cx)` from code |
 
 Orba's own parts take every colour from the theme, so a theme restyles all of them; none draws a colour of its own.

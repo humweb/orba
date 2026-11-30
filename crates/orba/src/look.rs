@@ -4,7 +4,8 @@
 //! theme's (`Orba::themes`); text size, icon size and row height follow
 //! the interface size ([`scale`](crate::scale)) and the density.
 //!
-//! An app sets its own with [`Orba::look`](crate::Orba::look):
+//! An app sets its own with [`Orba::look`](crate::Orba::look), and a theme
+//! can set any of them in its `"orba"` part ([`crate::theme::Extras`]):
 //!
 //! ```
 //! use orba::kit::px;
@@ -65,7 +66,10 @@ pub(crate) fn look_default() -> Look {
     Look::default()
 }
 
-/// The app's look, at the interface size in use.
+/// The app's look, with the sizes the theme showing sets over it, at the
+/// interface size in use.
 pub fn look(cx: &App) -> Look {
-    cx.try_global::<Look>().copied().unwrap_or_default().scaled(crate::scale::factor(cx))
+    let own = cx.try_global::<Look>().copied().unwrap_or_default();
+    let themed = crate::theme::extras(cx).map(|extras| extras.look.over(own)).unwrap_or(own);
+    themed.scaled(crate::scale::factor(cx))
 }

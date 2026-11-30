@@ -29,8 +29,10 @@ jiff = "1"
 # Language files, and which language the system is in.
 toml = "1"
 sys-locale = "0.3"
-# Watching files for changes (`orba::files::watch`), with the `watch` feature.
-notify = { version = "8", optional = true }
+# Watching files for changes: `orba::files::watch`, and the shared themes folder.
+notify = "8"
+# The JSON Schema of theme files (`orba::theme::schema`).
+schemars = "1"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
 [features]
@@ -54,9 +56,10 @@ agents = ["dep:orba-acp"]
 retrieval = ["dep:orba-retrieval", "sqlite"]
 # Documents that sync with a server (`orba::sync`).
 sync = ["dep:orba-sync", "sqlite"]
+# Kept so apps that turned it on still build: `orba::files::watch` is
+# now always there.
+watch = []
 # Everything, as the guides and Orba's own tests use it.
-# Telling the app when files change on disk (`orba::files::watch`).
-watch = ["dep:notify"]
 full = ["sqlite", "postgres", "mysql", "sqlserver", "mcp", "agents", "retrieval", "sync", "watch"]
 
 [[test]]
@@ -68,7 +71,5 @@ name = "perf"
 required-features = ["sqlite"]
 
 [dev-dependencies]
-# Used by the code samples in the guides.
-schemars = "1.2.3"
 tokio = { version = "1.54.1", features = ["process"] }
 gpui-kit = { workspace = true, features = ["test-support"] }

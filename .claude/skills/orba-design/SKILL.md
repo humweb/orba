@@ -24,6 +24,7 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | Something just happened | `orba::notify::success(message, window, cx)` |
 | Ask before destroying | `orba::dialog::confirm_delete(name, window, cx, \|window, cx\| ..)` |
 | A figure with a caption | `Stat::new(label, value).tone(Tone::Success)` |
+| The app's colours, fonts, corner rounding | A theme (`docs/themes.md`); a view never picks a colour of its own |
 | A status colour | `Tone::Danger.color(cx)`, `dot(Tone::Success, cx)`, `tag::Tag::success()` |
 | A list at the side with folders | `TreeState` + `TreeItem` + `TreeView` (filter, remembered expansion, right-click menu) |
 | Documents in tabs | `Tabs<K>` (which are open, which shows) + `TabStrip` + `TabLabel::unsaved` |

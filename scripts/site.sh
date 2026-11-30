@@ -17,6 +17,8 @@ rm -rf "$book" target/site
 mkdir -p "$book/src"
 cp site/book.toml "$book/book.toml"
 cp docs/*.md "$book/src/"
+# The schema theme files name, published beside the guides.
+cp docs/theme.schema.json "$book/src/"
 # The guides' own index (docs/README.md) is one page among the others;
 # the site opens on its own front page instead.
 mv "$book/src/README.md" "$book/src/guides.md"

@@ -469,7 +469,6 @@ fn a_command_registered_once_has_a_shortcut_a_menu_item_and_a_hint(cx: &mut Test
     });
 }
 
-#[cfg(feature = "watch")]
 #[gpui_kit::test]
 fn the_app_is_told_when_files_in_a_watched_folder_change_until_the_watch_is_dropped(cx: &mut TestAppContext) {
     use std::cell::RefCell;

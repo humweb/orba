@@ -464,4 +464,4 @@ orba::files::save_as("report.csv", move || rows.join("\n"), window, cx);
 - `pick_new_file` asks where a file the app will make later should go.
 - `pick_file_to("Import", ..)`, `pick_files_to` and `pick_folder_to` put that word on the dialog's button.
 - `write_atomically(path, bytes)` replaces a file whole, so a reader never sees it half written.
-- With the `watch` feature, `orba::files::watch(path, cx, |changed, cx| ..)` tells the app when a file or anything in a folder changes on disk, once things have been quiet for a moment. Keep what it returns for as long as the watching should go on.
+- `orba::files::watch(path, cx, |changed, cx| ..)` tells the app when a file or anything in a folder changes on disk, once things have been quiet for a moment. Keep what it returns for as long as the watching should go on.

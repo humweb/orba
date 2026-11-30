@@ -23,6 +23,7 @@ The first build takes a few minutes; later ones take seconds. Do not treat a slo
 | New app, project layout, commands | `docs/getting-started.md` | this one |
 | Any screen: layout, state, events, async work | `docs/views.md` | `orba-views` |
 | Pages, navigation, commands, menus, notifications, themes, icons | `docs/app-shell.md` | this one |
+| Themes: shipping them, the user's own, sharing between apps, the editor | `docs/themes.md` | this one |
 | Tables: search, sort, edit, undo, save | `docs/data-grid.md` | `orba-data-grid` |
 | Chat, tools the model calls, model providers | `docs/assistant.md` | `orba-assistant` |
 | Claude Code and other agents, MCP servers and skills | `docs/agents-and-mcp.md` | `orba-assistant` |

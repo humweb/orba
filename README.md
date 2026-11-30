@@ -15,7 +15,7 @@ An Orba app is a native program that runs on the user's own machine. It has a re
 
 | | |
 |---|---|
-| **UI** | [GPUI Kit](https://crates.io/crates/gpui-kit) components, an app shell with pages, a command palette and settings, light and dark themes, every Lucide icon, notifications |
+| **UI** | [GPUI Kit](https://crates.io/crates/gpui-kit) components, an app shell with pages, a command palette and settings, light and dark themes that apps share and users can edit, every Lucide icon, notifications |
 | **Data views** | A grid that stays fast at 200,000 rows, with search, sort, typed in-cell editors, undo, and keyboard editing; a log viewer |
 | **Assistant** | A complete chat view: streaming, tools with approval, attachments, reasoning, usage, saved conversations |
 | **Models** | Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, chosen by the user in the app; keys kept in the system keychain |
@@ -108,6 +108,7 @@ Also as a website: <https://humweb.github.io/orba/>.
 | [Getting started](docs/getting-started.md) | A new app, and finding your way around one |
 | [Views and state](docs/views.md) | Layout, state, events, background work, common mistakes |
 | [The app shell](docs/app-shell.md) | Pages, navigation, commands, menus, notifications, themes, icons |
+| [Themes](docs/themes.md) | Themes the app ships, the user's own, sharing them between apps, the theme editor |
 | [Data grids and logs](docs/data-grid.md) | Tables: search, sort, edit, undo, save |
 | [The assistant](docs/assistant.md) | Chat, tools, model providers, structured output, retrieval |
 | [Agents and MCP](docs/agents-and-mcp.md) | Coding agents, MCP servers and their skills |

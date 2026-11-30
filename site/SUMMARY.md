@@ -10,6 +10,7 @@
 - [The app shell](app-shell.md)
 - [Design standards](design.md)
 - [Settings](settings.md)
+- [Themes](themes.md)
 - [Languages](localization.md)
 - [Data grids and logs](data-grid.md)
 - [The assistant](assistant.md)

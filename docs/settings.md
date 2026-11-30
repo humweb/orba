@@ -1,12 +1,13 @@
 # Settings
 
-`AppShell::with_settings()` adds a settings page: a menu of pages at the side with a search box, and on each page groups of rows. Orba supplies three pages:
+`AppShell::with_settings()` adds a settings page: a menu of pages at the side with a search box, and on each page groups of rows. Orba supplies four pages:
 
 | Page | Holds |
 |---|---|
 | General | The language, if the app has more than one, and any groups the app adds |
 | Model | The model provider, what it needs, and its key |
-| Appearance | Light or dark, the theme, and how roomy lists are |
+| Appearance | Light or dark, the theme for each, the interface size, and how roomy lists are |
+| Themes | Every theme, importing, exporting and deleting them, and the theme editor ([Themes](themes.md)) |
 
 Cmd-comma (Ctrl-comma off macOS) opens it, and so does Settings… in the menu.
 

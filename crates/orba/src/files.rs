@@ -206,13 +206,11 @@ pub fn write_atomically(path: &Path, contents: impl AsRef<[u8]>) -> std::io::Res
 }
 
 /// Whether a path is one of [`write_atomically`]'s temporary files.
-#[cfg(feature = "watch")]
 fn is_temporary(path: &Path) -> bool {
     path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.starts_with('.') && name.ends_with(".tmp"))
 }
 
 /// A watch on a file or folder. Dropping it stops the watching.
-#[cfg(feature = "watch")]
 pub struct Watch {
     _watcher: notify::RecommendedWatcher,
     _task: gpui_kit::Task<()>,
@@ -240,7 +238,6 @@ pub struct Watch {
 /// .ok();
 /// # } }
 /// ```
-#[cfg(feature = "watch")]
 pub fn watch(path: &Path, cx: &mut App, on_change: impl Fn(Vec<PathBuf>, &mut App) + 'static) -> anyhow::Result<Watch> {
     use futures::StreamExt as _;
     use notify::Watcher as _;

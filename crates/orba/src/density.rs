@@ -39,7 +39,7 @@ use crate::models::AppSettings;
 /// Where the user's choice of density is stored.
 pub const DENSITY_SETTING: &str = "orba.density";
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Density {
     /// The most rows on screen: for people who scan long lists.
@@ -106,10 +106,14 @@ pub(crate) struct DefaultDensity(pub Density);
 
 impl Global for DefaultDensity {}
 
-/// The density in use: the user's choice, else the app's, else comfortable.
+/// The density in use: the user's choice, else the theme's, else the
+/// app's, else comfortable.
 pub fn current(cx: &App) -> Density {
     let chosen = cx.try_global::<AppSettings>().and_then(|settings| settings.0.get::<Density>(DENSITY_SETTING).ok().flatten());
-    chosen.or_else(|| cx.try_global::<DefaultDensity>().map(|default| default.0)).unwrap_or_default()
+    chosen
+        .or_else(|| crate::theme::extras(cx).and_then(|extras| extras.density))
+        .or_else(|| cx.try_global::<DefaultDensity>().map(|default| default.0))
+        .unwrap_or_default()
 }
 
 /// The measurements of the density in use.

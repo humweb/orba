@@ -24,6 +24,7 @@ GPUI Kit's API is not widely known, so do not write it from memory. The guides i
 | Any page: layout, forms, empty and error states, dialogs, wording | `docs/design.md` |
 | The app's own preferences and settings pages | `docs/settings.md` |
 | Other languages; plurals, numbers, sizes, times | `docs/localization.md` |
+| Themes: the app's own, the user's, sharing them between apps | `docs/themes.md` |
 | Tables of data, editing, logs | `docs/data-grid.md` |
 | Chat, tools the model calls, model providers | `docs/assistant.md` |
 | Claude Code and other agents, MCP | `docs/agents-and-mcp.md` |

@@ -51,6 +51,8 @@ pub struct Orba {
     settings: Option<orba_data::Settings>,
     secrets: Option<std::sync::Arc<dyn orba_data::SecretStore>>,
     themes: Vec<String>,
+    /// The themes folder: `None` for the shared one, `Some(None)` for none.
+    themes_folder: Option<Option<std::path::PathBuf>>,
     default_themes: Vec<String>,
     icons: icons::IconSet,
     menus: Option<Vec<gpui_kit::Menu>>,
@@ -65,7 +67,7 @@ pub struct Orba {
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, look: None, menu_builder: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), themes_folder: None, default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, look: None, menu_builder: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -85,6 +87,21 @@ impl Orba {
     /// They appear in the settings page for the user to choose from.
     pub fn themes(mut self, json: impl Into<String>) -> Self {
         self.themes.push(json.into());
+        self
+    }
+
+    /// Where the app finds the user's themes, instead of the folder every
+    /// Orba app shares ([`theme::shared_folder`]): for an app whose themes
+    /// should be its own.
+    pub fn themes_folder(mut self, folder: impl Into<std::path::PathBuf>) -> Self {
+        self.themes_folder = Some(Some(folder.into()));
+        self
+    }
+
+    /// Reads no themes folder: only GPUI Kit's themes and the app's own
+    /// are offered, and the theme editor cannot save.
+    pub fn no_themes_folder(mut self) -> Self {
+        self.themes_folder = Some(None);
         self
     }
 
@@ -208,7 +225,7 @@ let folder = orba_data::app_data_dir(app_name)?;
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, density, translations, language, look, menu_builder, keep_running } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, themes_folder, default_themes, icons, menus, version, density, translations, language, look, menu_builder, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
@@ -224,6 +241,12 @@ let folder = orba_data::app_data_dir(app_name)?;
                     if let Err(error) = theme::use_default(name, cx) {
                         eprintln!("orba: the default theme was not used: {error:#}");
                     }
+                }
+
+                // The user's themes, shared with every Orba app unless the
+                // app keeps its own; read before the saved choice is applied.
+                if let Some(folder) = themes_folder.unwrap_or_else(theme::shared_folder) {
+                    theme::use_folder(folder, cx);
                 }
 
                 let mut registry = Registry::default();
@@ -354,6 +377,7 @@ mod guides {
     guide!(Design, "design.md");
     guide!(SettingsGuide, "settings.md");
     guide!(Localization, "localization.md");
+    guide!(ThemesGuide, "themes.md");
     // The skills an AI coding agent is given show code too.
     guide!(SkillApp, "../.claude/skills/orba-app/SKILL.md");
     guide!(SkillViews, "../.claude/skills/orba-views/SKILL.md");

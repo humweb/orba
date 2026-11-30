@@ -11,6 +11,7 @@ These guides are written to be read by a person or by an AI coding agent. The Ru
 | [The app shell](app-shell.md) | Pages, navigation, commands, menus, notifications, themes, icons |
 | [Design standards](design.md) | Making any page: layout, forms, states, dialogs, spacing, colour, wording |
 | [Settings](settings.md) | The app's own preferences and its pages in settings |
+| [Themes](themes.md) | Themes the app ships, the user's own, sharing them between apps, the theme editor |
 | [Languages](localization.md) | Translating the app; plurals, numbers, sizes and times |
 | [Data grids and logs](data-grid.md) | Showing, searching, sorting and editing tables of data |
 | [The assistant](assistant.md) | Chat, tools the model can call, model providers, structured output, retrieval |
