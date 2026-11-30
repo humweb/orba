@@ -117,6 +117,7 @@ cargo run                      # run the app
 cargo check                    # fast feedback on whether it compiles
 cargo test                     # run tests, including ones that drive a window
 orba package --dmg            # build what you ship (macOS)
+orba doctor                   # what makes the build bigger or slower; --fix to fix it
 ```
 
 The first build compiles the UI toolkit and takes a few minutes. Later builds take seconds.

@@ -12,6 +12,7 @@
 //! checked with everything else, so a new project starts from code that is
 //! known to compile against the framework it was made with.
 
+pub mod doctor;
 pub mod package;
 
 use std::path::{Path, PathBuf};
@@ -255,12 +256,17 @@ Usage:
   orba templates
   orba skills
   orba package [--dmg] [--sign <identity>]
+  orba doctor [--fix] [--build]
 
 `new` starts an Orba app in a folder called <name>, with guides and
 skills that teach an AI coding agent the framework.
 `skills`, run in an app's folder, adds those or brings them up to date.
 `package`, run in an app's folder, builds it for release and makes an
-installable app from it (macOS only so far).";
+installable app from it (macOS only so far).
+`doctor`, run in an app's folder, finds what makes its builds bigger or
+slower than they need to be, and what makes it slow to use. `--fix` makes
+the safe fixes to Cargo.toml; `--build` builds the shipping version and
+says how big it is.";
 
 /// Runs the command with `arguments` (without the program's own name) in
 /// the folder `here`, returning what to print.
@@ -313,6 +319,28 @@ pub fn run(arguments: &[String], here: &Path) -> anyhow::Result<String> {
                 }
             }
             package::package(here, signing, dmg)
+        }
+        Some("doctor") => {
+            let (mut fix, mut build) = (false, false);
+            for word in words {
+                match word {
+                    "--fix" => fix = true,
+                    "--build" => build = true,
+                    other => bail!("unexpected `{other}`\n\n{USAGE}"),
+                }
+            }
+            let report = doctor::check(here)?;
+            let mut text = doctor::render(&report);
+            if fix && report.fixable() > 0 {
+                let changed = doctor::fix(here, &report)?;
+                text.push_str("\n\nFixed:\n");
+                text.push_str(&changed.iter().map(|change| format!("  {change}")).collect::<Vec<_>>().join("\n"));
+            }
+            if build {
+                text.push_str("\n\n");
+                text.push_str(&doctor::measure(here, &report.app)?);
+            }
+            Ok(text)
         }
         Some("help" | "--help" | "-h") | None => Ok(USAGE.to_owned()),
         Some(other) => bail!("unknown command `{other}`\n\n{USAGE}"),

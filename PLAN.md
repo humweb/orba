@@ -47,7 +47,7 @@ In order.
 3. **Packaging for Windows and Linux**, and notarization on macOS. `orba package` already makes a signed `.app` and `.dmg` on macOS.
 4. **Publishing.** The crates are ready to publish and `scripts/release.sh` does a dry run of all thirteen, but nothing has been published to crates.io. Until it is, `orba new` points a new project at a local checkout or a git URL.
 
-Done since this plan was first written: the `#[tool]` macro; the `orba` command with its `app`, `data` and `minimal` templates; and `orba package` for macOS.
+Done since this plan was first written: the `#[tool]` macro; the `orba` command with its `app`, `data` and `minimal` templates; `orba package` for macOS; and `orba doctor`, which checks an app's build size, build speed and slow drawing, and fixes what it safely can.
 
 ## Performance
 
@@ -107,6 +107,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - An app signed without an identity gets a new signature on every build, so macOS asks again, once, for permission to read the secrets the previous build saved. All of an app's secrets are one keychain item on macOS for that reason; answering "Always Allow" stops the question until the next build.
 - An app whose secrets were saved before they were kept as one item is asked about each old item one more time, as it is moved in.
 - The disk image is plain: no background picture or arranged icons.
+- `orba doctor` judges which of Orba's features an app uses by what its code names (`orba::db`, `orba::mcp` and so on), so a feature used only through what the app reads at run time can look unused; it reports database drivers as unused only when nothing uses `orba::db`, and never touches `sqlite` or `agents`. Its check for slow calls in `render` is by pattern, not by type: it can miss a slow call hidden behind a function, and treats code in a closure given as an argument (a click handler) as running later. It has been run on the templates, api-tool and db-gui, all of which it passes.
 
 ### Databases
 
