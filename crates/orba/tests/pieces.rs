@@ -1,0 +1,375 @@
+//! The larger shared pieces: choices with marks and groups, the key/value
+//! editor, a set of form fields, document tabs, the tree and the drawer.
+
+// The test macro expands to paths rooted at `gpui`.
+extern crate gpui_kit as gpui;
+
+use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, ElementId, Entity, IntoElement, ParentElement as _, Render, SharedString, Styled as _, TestAppContext, Window, WindowOptions, div};
+use orba::data::Settings;
+use orba::icons::Lucide;
+use orba::memory::{self, Split};
+use orba::models::AppSettings;
+use orba::ui::input::Input;
+use orba::ui::{Choice, Drawer, Entry, Fields, FieldsEvent, Pair, Pairs, PairsChanged, TabLabel, TabStrip, Tabs, Tone, TreeItem, TreeState, TreeView, segmented, select};
+
+struct Fixture<V> {
+    window: AnyWindowHandle,
+    view: Entity<V>,
+}
+
+impl<V: 'static> Fixture<V> {
+    fn in_window<R>(&self, cx: &mut TestAppContext, f: impl FnOnce(&mut Window, &mut App) -> R) -> R {
+        cx.update_window(self.window, |_, window, cx| {
+            window.render_frame(cx);
+            f(window, cx)
+        })
+        .unwrap()
+    }
+
+    fn click(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+        let id = id.into();
+        self.in_window(cx, |window, cx| window.click(id, cx));
+        cx.run_until_parked();
+    }
+
+    fn shown(&self, cx: &mut TestAppContext, id: impl Into<ElementId>) -> bool {
+        let id = id.into();
+        self.in_window(cx, |window, _| !window.find_all(id).is_empty())
+    }
+
+    fn type_into(&self, cx: &mut TestAppContext, id: impl Into<ElementId>, text: &str) {
+        let id = id.into();
+        self.in_window(cx, |window, cx| {
+            window.click(id, cx);
+            window.press(&orba::app::shortcut("a"), cx);
+            window.input(text, cx);
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn open<V: Render + 'static>(cx: &mut TestAppContext, settings: Option<&Settings>, build: impl FnOnce(&mut Window, &mut Context<V>) -> V + 'static) -> Fixture<V> {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        if let Some(settings) = settings {
+            cx.set_global(AppSettings(settings.clone()));
+        }
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| build(window, cx))).unwrap();
+        (AnyWindowHandle::from(window), view)
+    });
+    Fixture { window, view }
+}
+
+struct Choices {
+    env: &'static str,
+    view: &'static str,
+    managed: usize,
+}
+
+impl Render for Choices {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let envs = [Choice::new("dev", "Development").tone(Tone::Success).group("Safe"), Choice::new("staging", "Staging").tone(Tone::Warning).group("Safe"), Choice::new("prod", "Production").tone(Tone::Danger).group("Careful")];
+        let views = [Choice::new("pretty", "Pretty").disabled(true), Choice::new("raw", "Raw"), Choice::new("tree", "Tree").icon(Lucide::ListTree)];
+        div()
+            .child(
+                select("env", envs, &self.env, cx.listener(|this, env: &&'static str, _, cx| {
+                    this.env = env;
+                    cx.notify();
+                }))
+                .ghost()
+                .item("Manage environments…", cx.listener(|this, _, _, _| this.managed += 1)),
+            )
+            .child(segmented("view", views, &self.view, cx.listener(|this, view: &&'static str, _, cx| {
+                this.view = view;
+                cx.notify();
+            })))
+    }
+}
+
+#[gpui_kit::test]
+fn options_can_be_marked_grouped_switched_off_and_followed_by_an_action(cx: &mut TestAppContext) {
+    let choices = open(cx, None, |_, _| Choices { env: "dev", view: "raw", managed: 0 });
+    // An option that is switched off cannot be chosen.
+    choices.click(cx, ("view", 0usize));
+    choices.view.read_with(cx, |choices, _| assert_eq!(choices.view, "raw"));
+    choices.click(cx, ("view", 2usize));
+    choices.view.read_with(cx, |choices, _| assert_eq!(choices.view, "tree"));
+
+    // A marked option still names itself to a test or a screen reader.
+    assert_eq!(choices.in_window(cx, |window, _| window.find("env").label().map(str::to_owned)), Some("Development".into()));
+    choices.click(cx, "env");
+    choices.click(cx, ("env", 2usize));
+    choices.view.read_with(cx, |choices, _| assert_eq!(choices.env, "prod"));
+    // The item under the options does its own thing and chooses nothing.
+    choices.click(cx, "env");
+    choices.click(cx, ("env-item", 0usize));
+    choices.view.read_with(cx, |choices, _| assert_eq!((choices.env, choices.managed), ("prod", 1)));
+}
+
+struct Variables {
+    pairs: Entity<Pairs>,
+    changes: usize,
+}
+
+impl Render for Variables {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.pairs.clone()
+    }
+}
+
+#[gpui_kit::test]
+fn keys_and_values_are_edited_in_rows_with_an_empty_one_always_last(cx: &mut TestAppContext) {
+    let variables = open(cx, None, |window, cx| {
+        let pairs = cx.new(|cx| Pairs::new(&[Pair::new("region", "eu")], window, cx).secrets());
+        cx.subscribe(&pairs, |this: &mut Variables, _, _: &PairsChanged, _| this.changes += 1).detach();
+        Variables { pairs, changes: 0 }
+    });
+    let values = |cx: &mut TestAppContext| variables.view.read_with(cx, |variables, cx| variables.pairs.read(cx).values(cx));
+    assert_eq!(values(cx), [Pair::new("region", "eu")]);
+    // Typing in the empty row at the end fills it and adds another.
+    assert!(!variables.shown(cx, ("orba-pairs-key", 2usize)));
+    variables.type_into(cx, ("orba-pairs-key", 1usize), "token");
+    variables.type_into(cx, ("orba-pairs-value", 1usize), "s3cret");
+    assert!(variables.shown(cx, ("orba-pairs-key", 2usize)));
+    assert_eq!(values(cx), [Pair::new("region", "eu"), Pair::new("token", "s3cret")]);
+
+    // A row can be switched off without losing it, and marked secret.
+    variables.click(cx, ("orba-pairs-on", 0usize));
+    variables.click(cx, ("orba-pairs-secret", 1usize));
+    let now = values(cx);
+    assert!(!now[0].enabled && now[1].secret && now[1].value == "s3cret");
+    // The last, empty row has nothing to switch off or remove.
+    assert!(!variables.shown(cx, ("orba-pairs-remove", 2usize)));
+    variables.click(cx, ("orba-pairs-remove", 0usize));
+    assert_eq!(values(cx).len(), 1);
+    assert!(variables.view.read_with(cx, |variables, _| variables.changes) >= 5);
+
+    // Rewriting the table with what it already holds says nothing changed.
+    let before = variables.view.read_with(cx, |variables, _| variables.changes);
+    let same = values(cx);
+    variables.in_window(cx, |window, cx| variables.view.update(cx, |variables, cx| variables.pairs.update(cx, |pairs, cx| pairs.set_values(&same, window, cx))));
+    assert_eq!(variables.view.read_with(cx, |variables, _| variables.changes), before);
+}
+
+struct Connection {
+    fields: Entity<Fields>,
+    events: Vec<FieldsEvent>,
+}
+
+impl Render for Connection {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let fields = self.fields.read(cx);
+        div().child(Input::new(fields.input("host")).id("host")).child(Input::new(fields.input("port")).id("port")).child(Input::new(fields.input("password")).id("password"))
+    }
+}
+
+#[gpui_kit::test]
+fn a_set_of_fields_is_read_and_filled_by_name_and_reports_enter(cx: &mut TestAppContext) {
+    let form = open(cx, None, |window, cx| {
+        let fields = Fields::new(window, cx, [Entry::text("host"), Entry::text("port").value("5432"), Entry::secret("password")]);
+        cx.subscribe(&fields, |this: &mut Connection, _, event: &FieldsEvent, _| this.events.push(event.clone())).detach();
+        Connection { fields, events: Vec::new() }
+    });
+    let fields = form.view.read_with(cx, |form, _| form.fields.clone());
+    form.type_into(cx, "host", "  db.example.com ");
+    form.type_into(cx, "password", "hunter2");
+    fields.read_with(cx, |fields, cx| {
+        // Trimmed for use; exactly as typed when that matters.
+        assert_eq!(fields.get("host", cx), "db.example.com");
+        assert_eq!(fields.raw("host", cx), "  db.example.com ");
+        assert_eq!(fields.get("port", cx), "5432");
+        // A secret box gives its real text, not the dots.
+        assert_eq!(fields.get("password", cx), "hunter2");
+        assert!(!fields.is_blank("host", cx));
+        assert_eq!(fields.values(cx).len(), 3);
+    });
+    form.in_window(cx, |window, cx| window.press("enter", cx));
+    cx.run_until_parked();
+    form.view.read_with(cx, |form, _| {
+        assert!(form.events.contains(&FieldsEvent::Changed("host")));
+        assert_eq!(form.events.last(), Some(&FieldsEvent::Submitted));
+    });
+    form.in_window(cx, |window, cx| fields.update(cx, |fields, cx| fields.fill([("host", "localhost"), ("port", "3306")], window, cx)));
+    fields.read_with(cx, |fields, cx| assert_eq!((fields.get("host", cx), fields.get("port", cx)), ("localhost".to_string(), "3306".to_string())));
+    form.in_window(cx, |window, cx| fields.update(cx, |fields, cx| fields.clear(window, cx)));
+    fields.read_with(cx, |fields, cx| assert!(fields.is_blank("host", cx) && fields.is_blank("password", cx)));
+}
+
+struct Editor {
+    tabs: Tabs<String>,
+    unsaved: Vec<String>,
+}
+
+impl Render for Editor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let labels: Vec<TabLabel> = self.tabs.keys().iter().map(|name| TabLabel::new(name.clone()).icon(Lucide::FileText).unsaved(self.unsaved.contains(name))).collect();
+        TabStrip::new("docs", labels, self.tabs.active_index())
+            .on_select(cx.listener(|this, index: &usize, _, cx| {
+                this.tabs.select(*index);
+                this.tabs.remember("editor.tabs", cx);
+                cx.notify();
+            }))
+            .on_close(cx.listener(|this, index: &usize, _, cx| {
+                // A tab with unsaved work stays open.
+                if this.tabs.keys().get(*index).is_some_and(|name| !this.unsaved.contains(name)) {
+                    this.tabs.close(*index);
+                    this.tabs.remember("editor.tabs", cx);
+                }
+                cx.notify();
+            }))
+    }
+}
+
+fn open_editor(cx: &mut TestAppContext, settings: &Settings) -> Fixture<Editor> {
+    open(cx, Some(settings), |_, cx| Editor { tabs: Tabs::recall("editor.tabs", cx), unsaved: vec!["b".into()] })
+}
+
+#[gpui_kit::test]
+fn document_tabs_are_selected_and_closed_by_the_strip_and_come_back_next_time(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let settings = Settings::in_memory();
+    let editor = open_editor(first, &settings);
+    editor.view.update(first, |editor, cx| {
+        for name in ["a", "b", "c"] {
+            editor.tabs.open(name.to_string());
+        }
+        cx.notify();
+    });
+    let state = |cx: &mut TestAppContext, editor: &Fixture<Editor>| editor.view.read_with(cx, |editor, _| (editor.tabs.keys().to_vec(), editor.tabs.active().cloned()));
+    assert_eq!(state(first, &editor), (vec!["a".to_string(), "b".into(), "c".into()], Some("c".into())));
+
+    editor.click(first, ("docs", 0usize));
+    assert_eq!(state(first, &editor).1.as_deref(), Some("a"));
+    assert_eq!(editor.in_window(first, |window, _| window.find(("docs", 0usize)).selected()), Some(true));
+    // Closing a tab does not select it, and the view may refuse.
+    editor.click(first, ("docs-close", 2usize));
+    assert_eq!(state(first, &editor), (vec!["a".to_string(), "b".into()], Some("a".into())));
+    editor.click(first, ("docs-close", 1usize));
+    assert_eq!(state(first, &editor).0.len(), 2, "a tab with unsaved changes was closed");
+    first.update(memory::flush);
+
+    let again = open_editor(second, &settings);
+    assert_eq!(state(second, &again), (vec!["a".to_string(), "b".into()], Some("a".into())));
+    // Everything the view's rule lets go can be closed at once.
+    again.view.update(second, |editor, _| {
+        let unsaved = editor.unsaved.clone();
+        let closed = editor.tabs.close_where(|_, name| !unsaved.contains(name));
+        assert_eq!(closed, ["a"]);
+        assert_eq!(editor.tabs.active().map(String::as_str), Some("b"));
+    });
+}
+
+struct Files {
+    tree: TreeState,
+    opened: Vec<SharedString>,
+}
+
+fn items() -> Vec<TreeItem> {
+    vec![
+        TreeItem::new("src", "src").icon(Lucide::Folder).count(2).children([TreeItem::new("src/main.rs", "main.rs").detail("rust"), TreeItem::new("src/lib.rs", "lib.rs").detail("rust")]),
+        TreeItem::new("docs", "docs").children([TreeItem::new("docs/guide.md", "guide.md")]),
+        TreeItem::new("README.md", "README.md"),
+    ]
+}
+
+impl Render for Files {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        TreeView::new("files", self.tree.rows(&items()), self.tree.selected().cloned())
+            .on_select(cx.listener(|this, id: &SharedString, _, cx| {
+                this.tree.select(Some(id.clone()));
+                cx.notify();
+            }))
+            .on_toggle(cx.listener(|this, id: &SharedString, _, cx| {
+                this.tree.toggle(id.clone());
+                this.tree.remember(cx);
+                cx.notify();
+            }))
+            .on_open(cx.listener(|this, id: &SharedString, _, _| this.opened.push(id.clone())))
+    }
+}
+
+fn open_files(cx: &mut TestAppContext, settings: &Settings) -> Fixture<Files> {
+    open(cx, Some(settings), |_, cx| Files { tree: TreeState::new().remembered("files.open", cx), opened: Vec::new() })
+}
+
+#[gpui_kit::test]
+fn a_tree_opens_folders_selects_rows_filters_and_remembers_what_was_open(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let settings = Settings::in_memory();
+    let files = open_files(first, &settings);
+    // Folders start closed.
+    assert!(!files.shown(first, "files-src/main.rs"));
+    // The chevron opens a folder without selecting it.
+    files.click(first, "files-src-toggle");
+    assert!(files.shown(first, "files-src/main.rs"));
+    files.view.read_with(first, |files, _| assert!(files.tree.selected().is_none()));
+    // A row is selected by clicking it.
+    files.click(first, "files-src/lib.rs");
+    files.view.read_with(first, |files, _| assert_eq!(files.tree.selected().map(|id| id.as_ref()), Some("src/lib.rs")));
+    assert_eq!(files.in_window(first, |window, _| window.find("files-src/lib.rs").selected()), Some(true));
+
+    // A filter shows what matches with the folders above it, opened.
+    files.view.update(first, |files, cx| {
+        files.tree.set_filter("GUIDE");
+        cx.notify();
+    });
+    assert!(files.shown(first, "files-docs/guide.md") && files.shown(first, "files-docs"));
+    assert!(!files.shown(first, "files-src") && !files.shown(first, "files-README.md"));
+    files.view.update(first, |files, cx| {
+        files.tree.set_filter("");
+        cx.notify();
+    });
+    // The filter opened `docs` only while it was typed.
+    assert!(!files.shown(first, "files-docs/guide.md"));
+    first.update(memory::flush);
+
+    let again = open_files(second, &settings);
+    assert!(again.shown(second, "files-src/main.rs"), "the folder that was open did not come back open");
+    assert!(!again.shown(second, "files-docs/guide.md"));
+}
+
+#[gpui_kit::test]
+fn something_about_one_item_of_many_is_kept_for_the_latest_few(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        for request in 0..5 {
+            memory::remember_for("request.tab", &format!("r{request}"), &request, 3, cx);
+        }
+        // The oldest fell off; the three latest are there.
+        assert_eq!(memory::recall_for::<i32>("request.tab", "r0", cx), None);
+        assert_eq!(memory::recall_for::<i32>("request.tab", "r1", cx), None);
+        assert_eq!(memory::recall_for::<i32>("request.tab", "r2", cx), Some(2));
+        // Remembering one again makes it the latest and changes its value.
+        memory::remember_for("request.tab", "r2", &20, 3, cx);
+        memory::remember_for("request.tab", "r9", &9, 3, cx);
+        assert_eq!(memory::recall_for::<i32>("request.tab", "r2", cx), Some(20));
+        assert_eq!(memory::recall_for::<i32>("request.tab", "r3", cx), None);
+    });
+}
+
+struct Workbench {
+    split: Split,
+    open: bool,
+}
+
+impl Render for Workbench {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::{InteractiveElement as _, TestSupportExt as _};
+        div().size_full().child(
+            Drawer::new("console", "Console", &self.split)
+                .open(self.open)
+                .on_close(cx.listener(|this, _, _, cx| {
+                    this.open = false;
+                    cx.notify();
+                }))
+                .main(div().id("page").test_support().child("The page"))
+                .child(div().id("console-line").test_support().child("ready")),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_drawer_sits_under_the_page_and_closes(cx: &mut TestAppContext) {
+    let bench = open(cx, None, |_, cx| Workbench { split: Split::new("bench.drawer", cx), open: true });
+    assert!(bench.shown(cx, "page") && bench.shown(cx, "console-line"));
+    bench.click(cx, "console-close");
+    assert!(bench.shown(cx, "page") && !bench.shown(cx, "console-line"));
+}

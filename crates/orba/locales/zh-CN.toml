@@ -204,3 +204,28 @@ just_now = "刚刚"
 minutes_ago.other = "{count} 分钟前"
 hours_ago.other = "{count} 小时前"
 days_ago.other = "{count} 天前"
+# Twelve short month names, January first, separated by commas.
+months = "1月,2月,3月,4月,5月,6月,7月,8月,9月,10月,11月,12月"
+date = "{year}年{month}{day}日"
+date_short = "{month}{day}日"
+date_time = "{date} {time}"
+in_moment = "马上"
+in_minutes.other = "{count} 分钟后"
+in_hours.other = "{count} 小时后"
+in_days.other = "{count} 天后"
+
+[orba.pairs]
+key = "键"
+value = "值"
+remove = "移除"
+secret = "机密：屏幕上隐藏"
+mark_secret = "标记为机密"
+
+[orba.tabs]
+close = "关闭"
+close_others = "关闭其他"
+close_all = "全部关闭"
+
+[orba.tree]
+filter = "过滤…"
+no_matches = "没有匹配项"

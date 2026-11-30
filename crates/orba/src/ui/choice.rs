@@ -1,11 +1,113 @@
 //! Choosing one of a few things, with the control bound to a value.
 
 use gpui_kit::TestSupportExt as _;
-use gpui_kit::component::button::{Button, ButtonGroup};
+use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
-use gpui_kit::component::{Selectable as _, Sizable, Size};
+use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable, Size, StyledExt as _};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
+
+use super::state::Tone;
+
+/// One option of a [`segmented`] control or a [`select`]: a value and the
+/// text shown for it, and optionally a coloured mark, an icon, a group it
+/// belongs to, or being switched off.
+///
+/// A pair `(value, "Text")` is a choice, so plain lists need not name
+/// this type:
+///
+/// ```
+/// use orba::ui::{Choice, Tone};
+///
+/// let plain: Choice<u8> = (1, "One").into();
+/// let marked = Choice::new("prod", "Production").tone(Tone::Danger);
+/// let off = Choice::new("pretty", "Pretty").disabled(true);
+/// let grouped = Choice::new("get", "GetUser").group("UserService");
+/// # let _ = (plain, marked, off, grouped);
+/// ```
+pub struct Choice<T> {
+    value: T,
+    label: SharedString,
+    tone: Option<Tone>,
+    icon: Option<Icon>,
+    group: Option<SharedString>,
+    disabled: bool,
+}
+
+impl<T> Choice<T> {
+    pub fn new(value: T, label: impl Into<SharedString>) -> Self {
+        Self { value, label: label.into(), tone: None, icon: None, group: None, disabled: false }
+    }
+
+    /// A small round mark of this tone's colour before the text.
+    pub fn tone(mut self, tone: Tone) -> Self {
+        self.tone = Some(tone);
+        self
+    }
+
+    /// An icon before the text.
+    pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    /// The heading this option is listed under in a [`select`]. Options
+    /// of one group must be next to each other.
+    pub fn group(mut self, group: impl Into<SharedString>) -> Self {
+        self.group = Some(group.into());
+        self
+    }
+
+    /// Shows the option but does not let it be chosen.
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
+        self
+    }
+}
+
+impl<T, L: Into<SharedString>> From<(T, L)> for Choice<T> {
+    fn from((value, label): (T, L)) -> Self {
+        Self::new(value, label)
+    }
+}
+
+/// What is drawn for an option, apart from its value.
+#[derive(Clone)]
+struct Shown {
+    label: SharedString,
+    tone: Option<Tone>,
+    icon: Option<Icon>,
+    group: Option<SharedString>,
+    disabled: bool,
+}
+
+impl Shown {
+    /// The mark or icon and the text, as one row.
+    fn row(&self, cx: &App) -> Div {
+        div()
+            .h_flex()
+            .items_center()
+            .gap_1p5()
+            .when_some(self.tone, |this, tone| this.child(super::state::dot(tone, cx)))
+            .when_some(self.icon.clone(), |this, icon| this.child(icon.small()))
+            .child(self.label.clone())
+    }
+
+    fn plain(&self) -> bool {
+        self.tone.is_none() && self.icon.is_none()
+    }
+}
+
+fn split<T>(options: impl IntoIterator<Item = impl Into<Choice<T>>>) -> (Vec<T>, Vec<Shown>) {
+    options
+        .into_iter()
+        .map(|option| {
+            let Choice { value, label, tone, icon, group, disabled } = option.into();
+            (value, Shown { label, tone, icon, group, disabled })
+        })
+        .unzip()
+}
 
 /// A segmented control: every option visible, one selected. For two to
 /// five short options; use [`select`] for more.
@@ -31,27 +133,42 @@ use std::rc::Rc;
 ///     }
 /// }
 /// ```
-pub fn segmented<T, L>(
+pub fn segmented<T: PartialEq + 'static>(
     id: impl Into<SharedString>,
-    options: impl IntoIterator<Item = (T, L)>,
+    options: impl IntoIterator<Item = impl Into<Choice<T>>>,
     current: &T,
     on_change: impl Fn(&T, &mut Window, &mut App) + 'static,
-) -> ButtonGroup
-where
-    T: PartialEq + 'static,
-    L: Into<SharedString>,
-{
+) -> ButtonGroup {
     let id: SharedString = id.into();
-    let (values, labels): (Vec<T>, Vec<SharedString>) = options.into_iter().map(|(value, label)| (value, label.into())).unzip();
+    let (values, shown) = split(options);
     let selected = values.iter().position(|value| value == current);
     // Each option's id is the control's id with the option's place in the
     // list, so a test can click `("unit", 1)`.
-    let buttons = labels.into_iter().enumerate().map(|(index, label)| Button::new(ElementId::NamedInteger(id.clone(), index as u64)).label(label).selected(Some(index) == selected));
+    let buttons = shown.into_iter().enumerate().map(|(index, option)| {
+        let button = Button::new(ElementId::NamedInteger(id.clone(), index as u64)).selected(Some(index) == selected).disabled(option.disabled);
+        let button = match (option.tone, option.icon.clone()) {
+            (None, None) => button,
+            (None, Some(icon)) => button.icon(icon),
+            // A coloured mark: always beside the words, never instead.
+            (Some(tone), _) => button.child(TonedDot(tone)),
+        };
+        button.label(option.label)
+    });
     ButtonGroup::new(id.clone()).outline().children(buttons).on_click(move |clicked: &Vec<usize>, window, cx| {
         if let Some(value) = clicked.first().and_then(|index| values.get(*index)) {
             on_change(value, window, cx);
         }
     })
+}
+
+/// A tone's dot as an element that can be built without the app at hand.
+#[derive(IntoElement)]
+struct TonedDot(Tone);
+
+impl RenderOnce for TonedDot {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        super::state::dot(self.0, cx)
+    }
 }
 
 /// A dropdown: shows the current option and opens a list of all of them.
@@ -73,27 +190,24 @@ where
 ///     }
 /// }
 /// ```
-pub fn select<T, L>(
+pub fn select<T: PartialEq + 'static>(
     id: impl Into<SharedString>,
-    options: impl IntoIterator<Item = (T, L)>,
+    options: impl IntoIterator<Item = impl Into<Choice<T>>>,
     current: &T,
     on_change: impl Fn(&T, &mut Window, &mut App) + 'static,
-) -> Select
-where
-    T: PartialEq + 'static,
-    L: Into<SharedString>,
-{
-    let options: Vec<(T, SharedString)> = options.into_iter().map(|(value, label)| (value, label.into())).collect();
-    let selected = options.iter().position(|(value, _)| value == current);
-    let (values, labels): (Vec<T>, Vec<SharedString>) = options.into_iter().unzip();
+) -> Select {
+    let (values, shown) = split(options);
+    let selected = values.iter().position(|value| value == current);
     let values = Rc::new(values);
     Select {
         id: id.into(),
-        labels: Rc::new(labels),
+        options: Rc::new(shown),
         selected,
         placeholder: None,
         size: Size::default(),
         fill: false,
+        ghost: false,
+        extra: Vec::new(),
         style: StyleRefinement::default(),
         on_change: Rc::new(move |index, window, cx| {
             if let Some(value) = values.get(index) {
@@ -109,11 +223,13 @@ where
 #[derive(IntoElement)]
 pub struct Select {
     id: SharedString,
-    labels: Rc<Vec<SharedString>>,
+    options: Rc<Vec<Shown>>,
     selected: Option<usize>,
     placeholder: Option<SharedString>,
     size: Size,
     fill: bool,
+    ghost: bool,
+    extra: Vec<(SharedString, Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>)>,
     style: StyleRefinement,
     on_change: Rc<dyn Fn(usize, &mut Window, &mut App)>,
 }
@@ -132,6 +248,22 @@ impl Select {
         self.fill = true;
         self
     }
+
+    /// Draws the dropdown without its outline, for a toolbar or a status
+    /// bar where a boxed control would be too heavy.
+    pub fn ghost(mut self) -> Self {
+        self.ghost = true;
+        self
+    }
+
+    /// Adds an item under the options, below a line, that does something
+    /// other than choose: "Manage environments…". Its id is the control's
+    /// with `-item` and its place among such items. In a view, pass
+    /// `cx.listener(|this, _, window, cx| ..)`.
+    pub fn item(mut self, label: impl Into<SharedString>, run: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.extra.push((label.into(), Rc::new(run)));
+        self
+    }
 }
 
 impl Sizable for Select {
@@ -148,19 +280,46 @@ impl Styled for Select {
 }
 
 impl RenderOnce for Select {
-    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
-        let Self { id, labels, selected, placeholder, size, fill, style, on_change } = self;
-        let label = selected.map(|index| labels[index].clone()).or(placeholder).unwrap_or_default();
-        let base = Button::new(id.clone()).outline().with_size(size).label(label).dropdown_caret(true);
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { id, options, selected, placeholder, size, fill, ghost, extra, style, on_change } = self;
+        let chosen = selected.map(|index| options[index].clone());
+        let base = Button::new(id.clone()).with_size(size).dropdown_caret(true);
+        let base = if ghost { base.ghost() } else { base.outline() };
+        // The button's name for a test or a screen reader is its text.
+        let base = match &chosen {
+            Some(option) if !option.plain() => base.child(option.row(cx)).accessibility_label(option.label.clone()),
+            Some(option) => base.label(option.label.clone()),
+            None => base.label(placeholder.unwrap_or_default()),
+        };
         let base = if fill { base.w_full() } else { base };
+        let extra = Rc::new(extra);
         let button = base.dropdown_menu(move |mut menu, _, _| {
-            for index in 0..labels.len() {
-                let (label, id, on_change) = (labels[index].clone(), id.clone(), on_change.clone());
+            let mut group: Option<SharedString> = None;
+            for index in 0..options.len() {
+                let option = options[index].clone();
+                if option.group != group {
+                    group = option.group.clone();
+                    if let Some(heading) = &group {
+                        menu = menu.item(PopupMenuItem::label(heading.clone()));
+                    }
+                }
+                let (id, on_change) = (id.clone(), on_change.clone());
                 // Each option's id is the control's id with the option's place
                 // in the list, so a test can click `("zone", 2)` once the
                 // list is open.
-                let item = PopupMenuItem::element(move |_, _| div().id(ElementId::NamedInteger(id.clone(), index as u64)).test_support().aria_label(label.clone()).child(label.clone()));
-                menu = menu.item(item.checked(Some(index) == selected).on_click(move |_, window, cx| on_change(index, window, cx)));
+                let drawn = option.clone();
+                let item = PopupMenuItem::element(move |_, cx| div().id(ElementId::NamedInteger(id.clone(), index as u64)).test_support().aria_label(drawn.label.clone()).child(drawn.row(cx)));
+                menu = menu.item(item.checked(Some(index) == selected).disabled(option.disabled).on_click(move |_, window, cx| on_change(index, window, cx)));
+            }
+            if !extra.is_empty() {
+                menu = menu.separator();
+            }
+            for index in 0..extra.len() {
+                let (id, extra) = (id.clone(), extra.clone());
+                let label = extra[index].0.clone();
+                let item = PopupMenuItem::element(move |_, _| div().id(ElementId::NamedInteger(format!("{id}-item").into(), index as u64)).test_support().aria_label(label.clone()).child(label.clone()));
+                let extra = extra.clone();
+                menu = menu.item(item.on_click(move |event, window, cx| (extra[index].1)(event, window, cx)));
             }
             menu
         });

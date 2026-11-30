@@ -10,17 +10,27 @@
 mod aspect_ratio;
 mod card;
 mod choice;
+mod drawer;
+mod fields;
 pub mod layout;
 mod notice;
 mod page;
+mod pairs;
 mod state;
+mod tabs;
+mod tree_view;
 pub mod typography;
 
 pub use aspect_ratio::AspectRatio;
 pub use card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle};
-pub use choice::{Select, segmented, select};
+pub use choice::{Choice, Select, segmented, select};
+pub use drawer::Drawer;
+pub use fields::{Entry, Fields, FieldsEvent};
 pub use layout::{height, space, width};
+pub use pairs::{Pair, Pairs, PairsChanged};
 pub use notice::Notice;
 pub use page::{Page, Section};
+pub use tabs::{TabLabel, TabStrip, Tabs};
+pub use tree_view::{TreeItem, TreeRow, TreeState, TreeView};
 pub use state::{EmptyState, Loading, Stat, Tone, dot, error_text};
 pub use gpui_kit::component::*;

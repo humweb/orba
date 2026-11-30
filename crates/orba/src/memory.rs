@@ -99,6 +99,36 @@ pub fn remember<T: Serialize>(key: &str, value: &T, cx: &mut App) {
     cx.global_mut::<Memory>()._write = Some(write);
 }
 
+/// What was remembered about one item of many, such as the tab last shown
+/// for one request among thousands. See [`remember_for`].
+pub fn recall_for<T: DeserializeOwned>(key: &str, item: &str, cx: &App) -> Option<T> {
+    let kept: Vec<(String, serde_json::Value)> = recall(key, cx)?;
+    let value = kept.into_iter().find(|(id, _)| id == item)?.1;
+    serde_json::from_value(value).ok()
+}
+
+/// Remembers something about one item of many, keeping it for only the
+/// `limit` items most lately remembered, so the store does not grow for
+/// ever as items come and go. `item` is the item's id.
+///
+/// ```
+/// # use orba::kit::*;
+/// # fn show(request: &str, tab: usize, cx: &mut App) {
+/// // The tab each request was left on, for the last 200 requests.
+/// orba::memory::remember_for("request.tab", request, &tab, 200, cx);
+/// let back: Option<usize> = orba::memory::recall_for("request.tab", request, cx);
+/// # }
+/// ```
+pub fn remember_for<T: Serialize>(key: &str, item: &str, value: &T, limit: usize, cx: &mut App) {
+    let Ok(value) = serde_json::to_value(value) else { return };
+    let mut kept: Vec<(String, serde_json::Value)> = recall(key, cx).unwrap_or_default();
+    kept.retain(|(id, _)| id != item);
+    // Most lately remembered first, so the oldest fall off the end.
+    kept.insert(0, (item.to_string(), value));
+    kept.truncate(limit.max(1));
+    remember(key, &kept, cx);
+}
+
 /// Forgets what was remembered under `key`.
 pub fn forget(key: &str, cx: &mut App) {
     let memory = cx.default_global::<Memory>();

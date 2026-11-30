@@ -33,11 +33,12 @@ pub struct Page {
     fill: bool,
     mark: Option<AnyElement>,
     footer: Option<AnyElement>,
+    title_element: Option<AnyElement>,
 }
 
 impl Page {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), description: None, actions: Vec::new(), children: Vec::new(), max_width: None, fill: false, mark: None, footer: None }
+        Self { title: title.into(), description: None, actions: Vec::new(), children: Vec::new(), max_width: None, fill: false, mark: None, footer: None, title_element: None }
     }
 
     /// One line under the title saying what the page is for.
@@ -50,6 +51,15 @@ impl Page {
     /// one goes last and is the only primary button.
     pub fn action(mut self, action: impl IntoElement) -> Self {
         self.actions.push(action.into_any_element());
+        self
+    }
+
+    /// Draws this in place of the title's text: a text box without its
+    /// border, for a page whose title is the name of the thing being
+    /// edited (`Input::new(&name).appearance(false)`). The title given to
+    /// [`Page::new`] is still the page's name for a screen reader.
+    pub fn title_with(mut self, title: impl IntoElement) -> Self {
+        self.title_element = Some(title.into_any_element());
         self
     }
 
@@ -101,7 +111,10 @@ impl RenderOnce for Page {
                     .v_flex()
                     .gap(space::XS)
                     .min_w_0()
-                    .child(div().text_xl().font_semibold().line_height(relative(1.2)).child(self.title))
+                    .child(match self.title_element {
+                        Some(title) => div().text_xl().font_semibold().child(title),
+                        None => div().text_xl().font_semibold().line_height(relative(1.2)).child(self.title),
+                    })
                     .when_some(self.description, |this, description| this.child(div().text_sm().text_color(cx.theme().muted_foreground).child(description))),
                 ),
             )

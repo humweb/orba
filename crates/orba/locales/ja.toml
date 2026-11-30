@@ -203,3 +203,28 @@ just_now = "たった今"
 minutes_ago.other = "{count}分前"
 hours_ago.other = "{count}時間前"
 days_ago.other = "{count}日前"
+# Twelve short month names, January first, separated by commas.
+months = "1月,2月,3月,4月,5月,6月,7月,8月,9月,10月,11月,12月"
+date = "{year}年{month}{day}日"
+date_short = "{month}{day}日"
+date_time = "{date} {time}"
+in_moment = "まもなく"
+in_minutes.other = "{count}分後"
+in_hours.other = "{count}時間後"
+in_days.other = "{count}日後"
+
+[orba.pairs]
+key = "キー"
+value = "値"
+remove = "削除"
+secret = "シークレット: 画面では非表示"
+mark_secret = "シークレットにする"
+
+[orba.tabs]
+close = "閉じる"
+close_others = "ほかを閉じる"
+close_all = "すべて閉じる"
+
+[orba.tree]
+filter = "フィルタ…"
+no_matches = "一致する項目はありません"

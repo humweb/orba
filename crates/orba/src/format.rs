@@ -66,6 +66,88 @@ fn ago_seconds(seconds: u64) -> SharedString {
     }
 }
 
+/// How long until a moment: `in a moment`, `in 5 minutes`, `in 3 hours`,
+/// `in 2 days`. A moment already past reads as `in a moment`; check for
+/// that first if "expired" must be told apart.
+pub fn until(then: SystemTime) -> SharedString {
+    until_seconds(then.duration_since(SystemTime::now()).map_or(0, |left| left.as_secs()))
+}
+
+fn until_seconds(seconds: u64) -> SharedString {
+    match seconds {
+        0..60 => crate::locale::t("orba.format.in_moment"),
+        // Rounded up, so "in 5 minutes" is never already too late.
+        60..3600 => plural("orba.format.in_minutes", seconds.div_ceil(60)),
+        3600..86_400 => plural("orba.format.in_hours", seconds / 3600),
+        _ => plural("orba.format.in_days", seconds / 86_400),
+    }
+}
+
+/// A unit for [`duration_in`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unit {
+    Milliseconds,
+    Seconds,
+}
+
+/// A duration in one unit with a fixed number of decimal places, for a
+/// column of timings that must line up: `duration_in(d, Unit::Milliseconds, 1)`
+/// is `142.0 ms` and `2500.0 ms`, where [`duration`] would switch to seconds.
+pub fn duration_in(duration: Duration, unit: Unit, places: usize) -> SharedString {
+    match unit {
+        Unit::Milliseconds => crate::t!("orba.format.milliseconds", value = decimal(duration.as_secs_f64() * 1000.0, places)),
+        Unit::Seconds => crate::t!("orba.format.seconds", value = decimal(duration.as_secs_f64(), places)),
+    }
+}
+
+/// The time of day at a moment, on this computer's clock, by the 24-hour
+/// clock: `14:02`, or `14:02:11` with seconds.
+pub fn time(moment: SystemTime, seconds: bool) -> SharedString {
+    local(moment).map(|at| clock(at.time(), seconds)).unwrap_or_default().into()
+}
+
+/// The date of a moment, on this computer's clock, written the current
+/// language's way: `Nov 3, 2026`, or `3 nov 2026` in Spanish. The year is
+/// left out when it is this year.
+pub fn date(moment: SystemTime) -> SharedString {
+    let (Some(at), Some(now)) = (local(moment), local(SystemTime::now())) else { return SharedString::default() };
+    day(at.date(), at.year() == now.year())
+}
+
+/// The date and time of a moment: `Nov 3, 14:02:11`. For something that
+/// happened today, only the time.
+pub fn date_time(moment: SystemTime, seconds: bool) -> SharedString {
+    let (Some(at), Some(now)) = (local(moment), local(SystemTime::now())) else { return SharedString::default() };
+    let time = clock(at.time(), seconds);
+    if at.date() == now.date() {
+        return time.into();
+    }
+    crate::t!("orba.format.date_time", date = day(at.date(), at.year() == now.year()), time = time)
+}
+
+/// [`date_time`], for a moment kept as milliseconds since 1970.
+pub fn date_time_unix_ms(moment: i64, seconds: bool) -> SharedString {
+    date_time(SystemTime::UNIX_EPOCH + Duration::from_millis(moment.max(0) as u64), seconds)
+}
+
+fn local(moment: SystemTime) -> Option<jiff::ZonedDateTime> {
+    Some(jiff::Timestamp::try_from(moment).ok()?.to_zoned_datetime(jiff::tz::TimeZone::system()))
+}
+
+fn clock(time: jiff::civil::Time, seconds: bool) -> String {
+    if seconds { format!("{:02}:{:02}:{:02}", time.hour(), time.minute(), time.second()) } else { format!("{:02}:{:02}", time.hour(), time.minute()) }
+}
+
+fn day(date: jiff::civil::Date, this_year: bool) -> SharedString {
+    let months = crate::locale::t("orba.format.months");
+    let month = months.split(',').nth(date.month() as usize - 1).unwrap_or_default().to_string();
+    if this_year {
+        crate::t!("orba.format.date_short", month = month, day = date.day())
+    } else {
+        crate::t!("orba.format.date", month = month, day = date.day(), year = date.year())
+    }
+}
+
 /// A shortcut as the platform writes it, for hints and tooltips:
 /// `shortcut("cmd-shift-k")` is `⇧⌘K` on macOS and `Ctrl+Shift+K`
 /// elsewhere. `cmd` and `ctrl` both mean the platform's main modifier, so
@@ -141,5 +223,15 @@ mod tests {
         assert_eq!(ago_seconds(60), "1 minute ago");
         assert_eq!(ago_seconds(7200), "2 hours ago");
         assert_eq!(ago_seconds(3 * 86_400), "3 days ago");
+        assert_eq!(until_seconds(20), "in a moment");
+        assert_eq!(until_seconds(241), "in 5 minutes");
+        assert_eq!(until_seconds(7200), "in 2 hours");
+        assert_eq!(duration_in(Duration::from_millis(2500), Unit::Milliseconds, 1), "2500.0 ms");
+        assert_eq!(duration_in(Duration::from_millis(2500), Unit::Seconds, 3), "2.500 s");
+        let third = jiff::civil::date(2026, 11, 3);
+        assert_eq!(day(third, true), "Nov 3");
+        assert_eq!(day(third, false), "Nov 3, 2026");
+        assert_eq!(clock(jiff::civil::time(14, 2, 11, 0), true), "14:02:11");
+        assert_eq!(clock(jiff::civil::time(9, 5, 0, 0), false), "09:05");
     }
 }

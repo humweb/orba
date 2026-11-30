@@ -212,3 +212,31 @@ hours_ago.one = "há {count} hora"
 hours_ago.other = "há {count} horas"
 days_ago.one = "há {count} dia"
 days_ago.other = "há {count} dias"
+# Twelve short month names, January first, separated by commas.
+months = "jan.,fev.,mar.,abr.,mai.,jun.,jul.,ago.,set.,out.,nov.,dez."
+date = "{day} de {month} de {year}"
+date_short = "{day} de {month}"
+date_time = "{date}, {time}"
+in_moment = "em instantes"
+in_minutes.one = "em {count} minuto"
+in_minutes.other = "em {count} minutos"
+in_hours.one = "em {count} hora"
+in_hours.other = "em {count} horas"
+in_days.one = "em {count} dia"
+in_days.other = "em {count} dias"
+
+[orba.pairs]
+key = "Chave"
+value = "Valor"
+remove = "Remover"
+secret = "Segredo: oculto na tela"
+mark_secret = "Marcar como segredo"
+
+[orba.tabs]
+close = "Fechar"
+close_others = "Fechar os outros"
+close_all = "Fechar tudo"
+
+[orba.tree]
+filter = "Filtrar…"
+no_matches = "Nenhum resultado"
