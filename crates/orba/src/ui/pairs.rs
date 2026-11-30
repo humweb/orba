@@ -12,9 +12,9 @@ use crate::locale::t;
 
 /// One row of a [`Pairs`] editor.
 ///
-/// Build one with [`Pair::new`] and the builders: it is to become
-/// `#[non_exhaustive]` once apps no longer build it field by field.
+/// Build one with [`Pair::new`] and its builders.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct Pair {
     pub key: String,
     pub value: String,
