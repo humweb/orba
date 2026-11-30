@@ -515,3 +515,42 @@ fn zed_themes_on_the_computer_are_found_and_imported_from_the_themes_page(cx: &m
     cx.run_until_parked();
     wait(cx, "Harbor to be imported", |cx| cx.read(|cx| theme::available(cx).iter().any(|theme| theme.name == "Harbor Night" && theme.is_users())));
 }
+
+#[gpui_kit::test]
+fn gpui_kit_s_own_themes_keep_their_editor_colours_in_every_build(cx: &mut TestAppContext) {
+    let settings = Settings::in_memory();
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings(settings.clone()));
+        theme::apply_saved(cx);
+    });
+    for appearance in [Appearance::Light, Appearance::Dark] {
+        cx.update(|cx| theme::set_appearance(appearance, None, cx));
+        cx.run_until_parked();
+        let code = cx.read(|cx| cx.theme().highlight_theme.clone());
+        assert!(code.style.editor_background.is_some(), "{appearance:?}: no editor background");
+        assert!(code.style.editor_line_number.is_some(), "{appearance:?}: no line numbers");
+        // Exported whole, in Zed's names.
+        let name = cx.read(|cx| theme::selected(appearance == Appearance::Dark, cx));
+        let exported = cx.read(|cx| theme::export(&name, cx)).unwrap();
+        assert!(exported.contains("\"editor.background\"") && !exported.contains("is_default"), "{exported}");
+    }
+}
+
+/// Orba's copy of GPUI Kit's theme file is the one GPUI Kit ships: read by
+/// GPUI Kit (in the build where it reads everything), the two are the same.
+#[cfg(feature = "code")]
+#[gpui_kit::test]
+fn orba_s_copy_of_gpui_kit_s_themes_matches_gpui_kit_s(cx: &mut TestAppContext) {
+    use gpui_kit::component::ThemeRegistry;
+    let (kit, ours): (Vec<serde_json::Value>, Vec<serde_json::Value>) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let kit = ThemeRegistry::global(cx).themes().values().map(|config| serde_json::to_value(&**config).unwrap()).collect::<Vec<_>>();
+        let ours = theme::parse(include_str!("../src/theme/gpui-kit-default-theme.json")).unwrap().into_iter().map(|(config, _)| serde_json::to_value(&config).unwrap()).collect::<Vec<_>>();
+        (kit, ours)
+    });
+    for theme in &ours {
+        assert!(kit.contains(theme), "{} differs from GPUI Kit's: update crates/orba/src/theme/gpui-kit-default-theme.json from gpui-component", theme["name"]);
+    }
+    assert_eq!(kit.len(), ours.len());
+}

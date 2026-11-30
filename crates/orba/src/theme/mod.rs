@@ -202,17 +202,43 @@ pub(crate) struct Library {
 
 impl Global for Library {}
 
+/// GPUI Kit's own light and dark themes, as GPUI Kit 0.11 ships them
+/// (`gpui-component/src/theme/default-theme.json`, Apache-2.0, unchanged).
+/// Orba reads them itself so that they go through the same renaming as
+/// any theme file: GPUI Kit built without its `tree-sitter` feature reads
+/// the editor's colours under names this file does not use, and would
+/// otherwise lose them. A test checks the copy against GPUI Kit's own.
+const GPUI_KIT_THEMES: &str = include_str!("gpui-kit-default-theme.json");
+
 fn library(cx: &mut App) -> &mut Library {
     if cx.try_global::<Library>().is_none() {
-        // GPUI Kit's own themes, as they are before anything is added.
+        // GPUI Kit's own themes, read from Orba's copy of their file where it
+        // has them, so nothing this build of GPUI Kit cannot read is lost.
+        let copies: Vec<(ThemeConfig, Extras, Value)> = parse_with_raw(GPUI_KIT_THEMES).unwrap_or_default();
         let themes = ThemeRegistry::global(cx)
             .themes()
             .values()
-            .map(|config| (config.name.to_string(), Entry { config: config.clone(), extras: Extras::default(), source: Source::BuiltIn, raw: None }))
+            .map(|config| {
+                let copy = copies.iter().find(|(copy, _, _)| copy.name == config.name);
+                let entry = match copy {
+                    // GPUI Kit's own reading where it read everything.
+                    Some((_, _, raw)) if gpui_kit_reads_dots() => Entry { config: config.clone(), extras: Extras::default(), source: Source::BuiltIn, raw: Some(raw.clone()) },
+                    Some((copy, _, raw)) => Entry { config: Rc::new(copy.clone()), extras: Extras::default(), source: Source::BuiltIn, raw: Some(raw.clone()) },
+                    None => Entry { config: config.clone(), extras: Extras::default(), source: Source::BuiltIn, raw: None },
+                };
+                (config.name.to_string(), entry)
+            })
             .collect();
         cx.set_global(Library { themes, ..Library::default() });
     }
     cx.global_mut::<Library>()
+}
+
+/// Starts Orba's list of themes and shows GPUI Kit's own as Orba reads
+/// them. Orba does this as the app starts.
+pub(crate) fn init(cx: &mut App) {
+    library(cx);
+    use_wanted(cx);
 }
 
 /// The user's choice, or [`Appearance::System`] if they have not made one.

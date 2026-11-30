@@ -230,6 +230,8 @@ let folder = orba_data::app_data_dir(app_name)?;
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
                 gpui_kit::init(cx);
+                // GPUI Kit's own themes, read whole whatever it was built with.
+                theme::init(cx);
                 for json in &themes {
                     if let Err(error) = theme::register(json, cx) {
                         eprintln!("orba: a theme was not loaded: {error:#}");
