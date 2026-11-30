@@ -188,7 +188,7 @@ fn a_set_of_fields_is_read_and_filled_by_name_and_reports_enter(cx: &mut TestApp
     cx.run_until_parked();
     form.view.read_with(cx, |form, _| {
         assert!(form.events.contains(&FieldsEvent::Changed("host")));
-        assert_eq!(form.events.last(), Some(&FieldsEvent::Submitted));
+        assert_eq!(form.events.last(), Some(&FieldsEvent::Submitted("password")));
     });
     form.in_window(cx, |window, cx| fields.update(cx, |fields, cx| fields.fill([("host", "localhost"), ("port", "3306")], window, cx)));
     fields.read_with(cx, |fields, cx| assert_eq!((fields.get("host", cx), fields.get("port", cx)), ("localhost".to_string(), "3306".to_string())));
@@ -476,4 +476,69 @@ fn the_app_is_told_when_files_in_a_watched_folder_change_until_the_watch_is_drop
     cx.run_until_parked();
     assert_eq!(calls.borrow().len(), before);
     std::fs::remove_dir_all(&folder).unwrap();
+}
+
+#[gpui_kit::test]
+fn a_tree_can_open_folders_at_first_and_keep_some_shut_while_filtering(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let settings = Settings::in_memory();
+    let tables = || vec![TreeItem::new("tables", "Tables").children([TreeItem::new("orders", "orders").detail("table").children([TreeItem::new("orders.id", "id")]).closed_while_filtering()])];
+    let labels = |tree: &TreeState| tree.rows(&tables()).iter().map(|row| row.label.to_string()).collect::<Vec<_>>();
+    first.update(|cx| {
+        cx.set_global(AppSettings(settings.clone()));
+        // The first time, the folders named are open.
+        let mut tree = TreeState::new().remembered("schema.tree", cx).open_at_first(["tables"]).filter_labels_only();
+        assert_eq!(labels(&tree), ["Tables", "orders"]);
+        // A folder that is itself the thing looked for stays shut while
+        // filtering, and detail text is not searched.
+        tree.set_filter("ord");
+        assert_eq!(labels(&tree), ["Tables", "orders"]);
+        tree.set_filter("table");
+        assert_eq!(labels(&tree), ["Tables", "orders"], "the folder's own label matches");
+        tree.set_filter("");
+        // The user closes it.
+        tree.toggle("tables");
+        tree.remember(cx);
+        memory::flush(cx);
+    });
+    second.update(|cx| {
+        cx.set_global(AppSettings(settings.clone()));
+        // Their choice stands: it is not opened again.
+        let tree = TreeState::new().remembered("schema.tree", cx).open_at_first(["tables"]);
+        assert_eq!(labels(&tree), ["Tables"]);
+    });
+    let mut tabs: Tabs<&str> = Tabs::new();
+    tabs.open("a");
+    tabs.open("b");
+    tabs.select(0);
+    tabs.open_at_end("c");
+    assert_eq!((tabs.keys(), tabs.active()), (&["a", "b", "c"][..], Some(&"c")));
+}
+
+struct Schema {
+    tree: TreeState,
+    opened: Vec<SharedString>,
+}
+
+impl Render for Schema {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let items = [TreeItem::new("orders", "orders").children([TreeItem::new("orders.id", "id")])];
+        TreeView::new("schema", self.tree.rows(&items), None)
+            .toggle_on_click(false)
+            .on_select(cx.listener(|this, id: &SharedString, _, _| this.opened.push(id.clone())))
+            .on_toggle(cx.listener(|this, id: &SharedString, _, cx| {
+                this.tree.toggle(id.clone());
+                cx.notify();
+            }))
+    }
+}
+
+#[gpui_kit::test]
+fn a_folder_that_is_a_thing_to_open_is_opened_by_its_row_and_unfolded_by_its_chevron(cx: &mut TestAppContext) {
+    let schema = open(cx, None, |_, _| Schema { tree: TreeState::new(), opened: Vec::new() });
+    schema.click(cx, "schema-orders");
+    schema.view.read_with(cx, |schema, _| assert_eq!(schema.opened, [SharedString::from("orders")]));
+    assert!(!schema.shown(cx, "schema-orders.id"), "clicking the row unfolded it");
+    schema.click(cx, "schema-orders-toggle");
+    assert!(schema.shown(cx, "schema-orders.id"));
+    schema.view.read_with(cx, |schema, _| assert_eq!(schema.opened.len(), 1));
 }

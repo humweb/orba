@@ -191,7 +191,15 @@ pub(crate) fn with_commands(mut menus: Vec<Menu>, cx: &App) -> Vec<Menu> {
         };
         let item = MenuItem::Action { name: crate::locale::text(&command.title), action: command.action.boxed_clone(), os_action: None, checked: false, disabled: false };
         match menus.iter_mut().find(|menu| menu.name == name) {
-            Some(menu) => menu.items.push(item),
+            Some(menu) => match (command.first, command.separated) {
+                (true, true) => {
+                    menu.items.insert(0, MenuItem::separator());
+                    menu.items.insert(0, item);
+                }
+                (true, false) => menu.items.insert(0, item),
+                (false, true) => menu.items.extend([MenuItem::separator(), item]),
+                (false, false) => menu.items.push(item),
+            },
             None => {
                 let window = t("orba.menu.window");
                 let at = menus.iter().position(|menu| menu.name == window).unwrap_or(menus.len());

@@ -234,7 +234,7 @@ An app where things are listed at the side and opened in tabs (an API client, a 
 | A panel under the page | `Drawer` | A console, a log, details. The user drags its height, which is kept through a `Split` |
 | The foot of the page | `orba::ui::status_bar::StatusBar` | `.left(element)` and `.right(element)`: a ghost `select`, counts, small buttons |
 | A table of keys and values | `Pairs`, `Pair` | Headers, variables, tags. Rows can be switched off or marked secret; an empty row is always last |
-| The text boxes of a form | `Fields`, `Entry` | Made in one go, read and filled by name; one event for a change in any, one for Enter in any |
+| The text boxes of a form | `Fields`, `Entry` | Made in one go, read and filled by name; `FieldsEvent::Changed(name)` for a change in any, `Submitted(name)` for Enter in any |
 
 ```rust
 use orba::icons::Lucide;
@@ -293,7 +293,11 @@ impl Render for Notes {
 - A tree's ids must stay the same while the thing is the same (a record's id, a path): they are what is selected, remembered and reported. Keep the app's own data for each row in a map by that id.
 - A tab with unsaved work: mark it with `TabLabel::unsaved(true)`, and in `on_close` ask first with `orba::dialog::confirm_discard`.
 - When a document is deleted, close its tab: `tabs.close_where(|_, id| !still_exists(id))`. Do the same to what `Tabs::recall` returns.
-- A filter box above a tree: an `Input` whose changes call `tree.set_filter(text)`.
+- A filter box above a tree: an `Input` whose changes call `tree.set_filter(text)`. `TreeState::filter_labels_only()` stops it looking at detail text, and `TreeItem::closed_while_filtering()` leaves a folder shut that is itself the thing looked for.
+- A folder that is itself something to open (a table with its columns): `TreeView::toggle_on_click(false)` leaves opening and closing to the chevron, and a click on the row only selects.
+- `TreeState::new().remembered("key", cx).open_at_first(["users"])` opens folders the first time only; afterwards the user's own choice stands, including having closed them. `TreeItem::icons(closed, open)` gives a folder two icons.
+- `tabs.open_at_end(key)` puts a new tab after the others instead of beside the one showing. `TabLabel::accent(color)` draws a line of that colour along the showing tab.
+- Things remembered per record (`"workspace.tabs.<id>"`) are forgotten with `orba::memory::forget(key, cx)` when the record is deleted.
 
 ### Options with a mark, a group or switched off
 

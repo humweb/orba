@@ -289,6 +289,11 @@ impl RecordSecrets {
     /// put the old one back), and the failure is returned, so the app
     /// never keeps a record whose secret was lost.
     ///
+    /// This order suits a new record, which has no id until its row is
+    /// written. To change an existing record and its secret, store the
+    /// secret first with [`Self::set`] and write the row only if that
+    /// worked: a failed keychain write then leaves the old row alone.
+    ///
     /// `None` for the secret leaves whatever is stored as it is, for
     /// saving a record whose secret the user did not retype. To remove a
     /// secret, call [`Self::set`] with `None`.

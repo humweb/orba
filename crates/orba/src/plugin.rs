@@ -68,6 +68,8 @@ pub struct MenuCommand {
     pub(crate) keys: Option<String>,
     pub(crate) context: Option<String>,
     pub(crate) menu: Option<SharedString>,
+    pub(crate) first: bool,
+    pub(crate) separated: bool,
     bind: Rc<dyn Fn(&str, Option<&str>) -> gpui_kit::KeyBinding>,
 }
 
@@ -83,6 +85,8 @@ impl MenuCommand {
             keys: None,
             context: None,
             menu: None,
+            first: false,
+            separated: false,
             bind: Rc::new(move |keys, context| crate::app::bind(keys, bound.clone(), context)),
         }
     }
@@ -106,6 +110,19 @@ impl MenuCommand {
     /// menu of the app's own, which is added before Window.
     pub fn menu(mut self, menu: impl Into<SharedString>) -> Self {
         self.menu = Some(menu.into());
+        self
+    }
+
+    /// Lists the command at the top of its menu instead of the end.
+    pub fn first(mut self) -> Self {
+        self.first = true;
+        self
+    }
+
+    /// Puts a line between the command and the menu's other items: under
+    /// it if it is listed first, above it otherwise.
+    pub fn separated(mut self) -> Self {
+        self.separated = true;
         self
     }
 

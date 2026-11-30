@@ -29,7 +29,7 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | Documents in tabs | `Tabs<K>` (which are open, which shows) + `TabStrip` + `TabLabel::unsaved` |
 | A panel under the page; the foot of the page | `Drawer`; `status_bar::StatusBar::new().left(..).right(..)` |
 | A table of keys and values | `Pairs` (entity) with `Pair`; emits `PairsChanged` |
-| Many text boxes in one form | `Fields::new(window, cx, [Entry::text("host"), Entry::secret("password")])`: `input("host")`, `get`, `fill`, `FieldsEvent::Submitted` on Enter |
+| Many text boxes in one form | `Fields::new(window, cx, [Entry::text("host"), Entry::secret("password")])`: `input("host")`, `get`, `fill`, `FieldsEvent::Submitted(name)` on Enter |
 | An option with a colour, icon, group or switched off | `Choice::new(value, "Text").tone(Tone::Danger).group("..").disabled(true)` in `segmented` or `select`; `select(..).ghost().item("Manage…", ..)` |
 | A command in the menu, on a shortcut and in the palette | `registry.menu_command(MenuCommand::new(id, "Title", Action).keys("cmd-n").menu("File"))`; `orba::app::hint(id, cx)` |
 | A date, a time, "in 5 minutes", a fixed-unit duration | `orba::format::{date, time, date_time, until, duration_in}` |
@@ -140,4 +140,4 @@ assert_eq!(plural("tasks.count", 2), "2 tasks");
 - A clickable `div` where a `Button` would do: it cannot be reached with Tab.
 - Red or green with no word beside it.
 - A "Loading…" with no hint of what, or a blank area while waiting.
-- Tests: `segmented` and `select` give each option the id `(id, index)`, so `window.click(("show", 1usize), cx)`; a `select` must be opened first with `window.click("show", cx)`. A dialog's buttons are `"ok"` and `"cancel"`. A tab is `("strip-id", index)` and its close button `("strip-id-close", index)`; a tree row is `"tree-id-<item id>"` and its chevron that with `-toggle`; a `Pairs` row's parts are `("orba-pairs-key", row)`, `-value`, `-on`, `-secret`, `-remove`. A `Notice` is found by its id and its message is its label. Code behind a `Debounce` runs after `cx.executor().advance_clock(..)` then `cx.run_until_parked()`.
+- Tests: `segmented` and `select` give each option the id `(id, index)`, so `window.click(("show", 1usize), cx)`; a `select` must be opened first with `window.click("show", cx)`. A dialog's buttons are `"ok"` and `"cancel"`. A tab is `("strip-id", index)` and its close button `("strip-id-close", index)`; a tree row is the tree's id, a hyphen and the item's id (`"files-src"`) and its chevron that with `-toggle`; a `Pairs` row's parts are `("orba-pairs-key", row)`, `-value`, `-on`, `-secret`, `-remove`. A `Notice` is found by its id and its message is its label. Code behind a `Debounce` runs after `cx.executor().advance_clock(..)` then `cx.run_until_parked()`.

@@ -65,6 +65,17 @@ impl<K: PartialEq> Tabs<K> {
         index
     }
 
+    /// [`Self::open`], but a document with no tab yet gets one after all
+    /// the others instead of beside the one showing.
+    pub fn open_at_end(&mut self, key: K) -> usize {
+        let index = self.keys.iter().position(|open| *open == key).unwrap_or_else(|| {
+            self.keys.push(key);
+            self.keys.len() - 1
+        });
+        self.active = Some(index);
+        index
+    }
+
     /// Closes the tab at `index` and returns what it held. If it was the
     /// one showing, the tab that takes its place is shown, or the one
     /// before if it was last.
@@ -177,15 +188,24 @@ pub struct TabLabel {
     title: SharedString,
     icon: Option<Icon>,
     unsaved: bool,
+    accent: Option<Hsla>,
 }
 
 impl TabLabel {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), icon: None, unsaved: false }
+        Self { title: title.into(), icon: None, unsaved: false, accent: None }
     }
 
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// A colour that says something about the document, such as the
+    /// environment it belongs to: drawn as a line along the top of the
+    /// tab while it is the one showing.
+    pub fn accent(mut self, color: Hsla) -> Self {
+        self.accent = Some(color);
         self
     }
 
@@ -288,7 +308,7 @@ impl TabStrip {
 impl RenderOnce for TabStrip {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
-        let (border, muted, foreground, shown, hover) = (theme.border, theme.muted_foreground, theme.foreground, theme.background, theme.accent);
+        let (border, muted, foreground, shown, hover, warning) = (theme.border, theme.muted_foreground, theme.foreground, theme.background, theme.accent, theme.warning);
         let Self { id, labels, active, on_select, on_close, on_close_others, on_close_all, trailing } = self;
         let close_id: SharedString = format!("{id}-close").into();
         let tabs = labels.into_iter().enumerate().map(|(index, label)| {
@@ -301,6 +321,8 @@ impl RenderOnce for TabStrip {
                 .aria_label(label.title.clone())
                 .aria_selected(selected)
                 .group(group.clone())
+                .relative()
+                .when_some(label.accent.filter(|_| selected), |this, accent| this.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(accent)))
                 .flex_none()
                 .h_full()
                 .h_flex()
@@ -325,7 +347,7 @@ impl RenderOnce for TabStrip {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .when(label.unsaved, |this| this.child(div().absolute().size(px(7.)).rounded_full().bg(foreground).group_hover(group.clone(), |this| this.opacity(0.))))
+                        .when(label.unsaved, |this| this.child(div().absolute().size(px(7.)).rounded_full().bg(warning).group_hover(group.clone(), |this| this.opacity(0.))))
                         .when_some(on_close.clone(), |this, on_close| {
                             this.child(
                                 div().when(label.unsaved || !selected, |this| this.opacity(0.).group_hover(group.clone(), |this| this.opacity(1.))).child(

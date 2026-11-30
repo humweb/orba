@@ -163,6 +163,8 @@ These are gaps in what is already built. Each is a candidate for a later round.
 ### Tabs, trees and the other larger pieces
 
 - `TreeView` draws every row it is given; a tree of many thousands of open rows is not drawn a screenful at a time as the data grid is.
+- A tree's `count` is what the app gives it; it is not recounted for what a filter lets through.
+- What is remembered per record under a key the app builds (`workspace.tabs.<id>`) stays until the app calls `memory::forget`.
 - Tabs cannot be dragged to reorder them, and a strip with more tabs than fit scrolls sideways with no list of what is hidden.
 - `Pairs` has two columns. A table with more (a certificate's host, file and key) is still the app's own.
 - `Choice`'s mark is one of the five tones, not any colour.

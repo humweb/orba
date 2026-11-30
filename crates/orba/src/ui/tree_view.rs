@@ -22,6 +22,8 @@ pub struct TreeItem {
     icon_color: Option<Hsla>,
     children: Vec<TreeItem>,
     folder: bool,
+    open_icon: Option<Icon>,
+    closed_in_filter: bool,
 }
 
 impl TreeItem {
@@ -29,7 +31,7 @@ impl TreeItem {
     /// same while the thing is the same, as it is what is remembered,
     /// selected and reported: a record's id, a path.
     pub fn new(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), label: label.into(), detail: None, count: None, icon: None, icon_color: None, children: Vec::new(), folder: false }
+        Self { id: id.into(), label: label.into(), detail: None, count: None, icon: None, icon_color: None, children: Vec::new(), folder: false, open_icon: None, closed_in_filter: false }
     }
 
     /// Quieter text after the label: a type, a method, a size.
@@ -46,6 +48,22 @@ impl TreeItem {
 
     pub fn icon(mut self, icon: impl Into<Icon>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    /// A folder's two icons: one while it is closed, one while open.
+    pub fn icons(mut self, closed: impl Into<Icon>, open: impl Into<Icon>) -> Self {
+        self.icon = Some(closed.into());
+        self.open_icon = Some(open.into());
+        self
+    }
+
+    /// Leaves this folder as the user has it while a filter is typed,
+    /// instead of opening it to show what matched inside. For a folder
+    /// that is itself the thing looked for, such as a table whose
+    /// columns are its children.
+    pub fn closed_while_filtering(mut self) -> Self {
+        self.closed_in_filter = true;
         self
     }
 
@@ -110,6 +128,10 @@ pub struct TreeState {
     filter: String,
     selected: Option<SharedString>,
     remembered_as: Option<String>,
+    /// Whether anything was recalled, as opposed to this being the
+    /// first time the tree is shown.
+    recalled: bool,
+    labels_only: bool,
 }
 
 impl TreeState {
@@ -127,9 +149,29 @@ impl TreeState {
     /// Keeps which folders are open between runs of the app, under `key`.
     pub fn remembered(mut self, key: impl Into<String>, cx: &App) -> Self {
         let key = key.into();
-        let toggled: Vec<String> = crate::memory::recall(&key, cx).unwrap_or_default();
-        self.toggled = toggled.into_iter().map(SharedString::from).collect();
+        let toggled: Option<Vec<String>> = crate::memory::recall(&key, cx);
+        self.recalled = toggled.is_some();
+        self.toggled = toggled.unwrap_or_default().into_iter().map(SharedString::from).collect();
         self.remembered_as = Some(key);
+        self
+    }
+
+    /// Opens these folders the first time the tree is shown. After that
+    /// the user's own choice is what is remembered, including having
+    /// closed them. Call it after [`Self::remembered`].
+    pub fn open_at_first<I: Into<SharedString>>(mut self, folders: impl IntoIterator<Item = I>) -> Self {
+        if !self.recalled {
+            for folder in folders {
+                self.set_open(folder, true);
+            }
+        }
+        self
+    }
+
+    /// Makes the filter look at labels only, not at the quieter detail
+    /// text beside them.
+    pub fn filter_labels_only(mut self) -> Self {
+        self.labels_only = true;
         self
     }
 
@@ -196,11 +238,12 @@ impl TreeState {
     /// it matched.
     fn add(&self, item: &TreeItem, depth: usize, rows: &mut Vec<TreeRow>) -> bool {
         let filtering = !self.filter.is_empty();
-        let matches = !filtering || item.label.to_lowercase().contains(&self.filter) || item.detail.as_ref().is_some_and(|detail| detail.to_lowercase().contains(&self.filter));
+        let matches = !filtering || item.label.to_lowercase().contains(&self.filter) || (!self.labels_only && item.detail.as_ref().is_some_and(|detail| detail.to_lowercase().contains(&self.filter)));
         let at = rows.len();
         // While filtering, every folder on the way to a match is open.
-        let open = item.folder && (filtering || self.is_open(&item.id));
-        rows.push(TreeRow { id: item.id.clone(), depth, label: item.label.clone(), detail: item.detail.clone(), count: item.count, icon: item.icon.clone(), icon_color: item.icon_color, folder: item.folder, open });
+        let open = item.folder && ((filtering && !item.closed_in_filter) || self.is_open(&item.id));
+        let icon = if open { item.open_icon.clone().or(item.icon.clone()) } else { item.icon.clone() };
+        rows.push(TreeRow { id: item.id.clone(), depth, label: item.label.clone(), detail: item.detail.clone(), count: item.count, icon, icon_color: item.icon_color, folder: item.folder, open });
         let mut inside = false;
         if open {
             for child in &item.children {
@@ -267,11 +310,12 @@ pub struct TreeView {
     on_open: Option<OnRow>,
     menu: Option<RowMenu>,
     empty: SharedString,
+    toggle_on_click: bool,
 }
 
 impl TreeView {
     pub fn new(id: impl Into<SharedString>, rows: Vec<TreeRow>, selected: Option<SharedString>) -> Self {
-        Self { id: id.into(), rows, selected, on_select: None, on_toggle: None, on_open: None, menu: None, empty: t("orba.tree.no_matches") }
+        Self { id: id.into(), rows, selected, on_select: None, on_toggle: None, on_open: None, menu: None, empty: t("orba.tree.no_matches"), toggle_on_click: true }
     }
 
     /// Called with an item's id when its row is clicked.
@@ -283,6 +327,15 @@ impl TreeView {
     /// Called with a folder's id when it should open or close.
     pub fn on_toggle(mut self, on_toggle: impl Fn(&SharedString, &mut Window, &mut App) + 'static) -> Self {
         self.on_toggle = Some(Rc::new(on_toggle));
+        self
+    }
+
+    /// Whether clicking a folder's row opens or closes it, as well as
+    /// selecting it. It does unless this is given `false`, which leaves
+    /// opening and closing to the chevron: for a tree whose folders are
+    /// themselves things to open, such as a table with its columns.
+    pub fn toggle_on_click(mut self, toggle: bool) -> Self {
+        self.toggle_on_click = toggle;
         self
     }
 
@@ -310,7 +363,7 @@ impl RenderOnce for TreeView {
         let spacing = crate::density::spacing(cx);
         let theme = cx.theme();
         let (muted, radius, hover, chosen, chosen_text) = (theme.muted_foreground, theme.radius, theme.accent, theme.list_active, theme.foreground);
-        let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty } = self;
+        let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty, toggle_on_click } = self;
         if rows.is_empty() {
             return div().px(spacing.pad_x).py(spacing.pad_y).text_size(spacing.text).text_color(muted).child(empty).into_any_element();
         }
@@ -351,10 +404,10 @@ impl RenderOnce for TreeView {
                 .child(chevron)
                 .when_some(row.icon.clone(), |this, icon| this.child(icon.text_color(row.icon_color.unwrap_or(muted)).with_size(spacing.icon)))
                 .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
-                .when_some(row.detail.clone(), |this, detail| this.child(div().flex_none().text_xs().text_color(muted).child(detail)))
+                .when_some(row.detail.clone(), |this, detail| this.child(div().flex_shrink(1.).min_w_0().max_w(relative(0.5)).truncate().text_xs().text_color(muted).child(detail)))
                 .when_some(row.count, |this, count| this.child(div().flex_none().text_xs().text_color(muted).child(crate::locale::number(count as i64))))
                 .on_click({
-                    let (item, folder, on_select, on_toggle, on_open) = (row.id.clone(), row.folder, on_select.clone(), on_toggle.clone(), on_open.clone());
+                    let (item, folder, on_select, on_toggle, on_open) = (row.id.clone(), row.folder && toggle_on_click, on_select.clone(), on_toggle.clone(), on_open.clone());
                     move |event: &ClickEvent, window, cx| {
                         if event.click_count() >= 2 && on_open.is_some() {
                             if let Some(on_open) = &on_open {

@@ -40,8 +40,8 @@ impl Entry {
 pub enum FieldsEvent {
     /// The user changed the box of this name.
     Changed(&'static str),
-    /// The user pressed Enter in one of the boxes.
-    Submitted,
+    /// The user pressed Enter in the box of this name.
+    Submitted(&'static str),
 }
 
 /// The text boxes of a form, kept together: made in one go, read and
@@ -66,7 +66,7 @@ pub enum FieldsEvent {
 ///         let fields = Fields::new(window, cx, [Entry::text("host").placeholder("db.example.com"), Entry::text("port").value("5432"), Entry::secret("password")]);
 ///         // Enter in any box saves.
 ///         cx.subscribe(&fields, |this: &mut Self, fields, event: &FieldsEvent, cx| {
-///             if *event == FieldsEvent::Submitted {
+///             if matches!(event, FieldsEvent::Submitted(_)) {
 ///                 let fields = fields.read(cx);
 ///                 this.saved = Some((fields.get("host", cx), fields.get("port", cx)));
 ///             }
@@ -115,7 +115,7 @@ impl Fields {
                         cx.emit(FieldsEvent::Changed(name));
                         cx.notify();
                     }
-                    InputEvent::PressEnter { .. } => cx.emit(FieldsEvent::Submitted),
+                    InputEvent::PressEnter { .. } => cx.emit(FieldsEvent::Submitted(name)),
                     _ => {}
                 }));
                 inputs.push((name, input));

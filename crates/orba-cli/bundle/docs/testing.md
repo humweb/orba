@@ -184,13 +184,30 @@ For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, 
 - A `Notice` is found by its id; its title and message are its label. Its close button is the id with `-dismiss` after it: `window.click("offline-dismiss", cx)`.
 - A confirmation's buttons are `"ok"` and `"cancel"`, and it works in a bare test window.
 - A `TabStrip` with id `docs`: the tab at a place is `("docs", index)`, its close button `("docs-close", index)`.
-- A `TreeView` with id `files`: the row of item `src` is `"files-src"`, its chevron `"files-src-toggle"`.
+- A `TreeView` with id `files`: the row of the item whose id is `src` is `"files-src"` (the tree's id, a hyphen, the item's id), and its chevron is `"files-src-toggle"`.
 - A `Pairs` editor: `("orba-pairs-key", row)`, `("orba-pairs-value", row)`, `("orba-pairs-on", row)`, `("orba-pairs-secret", row)`, `("orba-pairs-remove", row)`.
 - A `select`'s trailing items: `("<id>-item", index)`. A `Drawer`'s close button: its id with `-close`.
 - To press a command's shortcut, set the registry and call `orba::app::bind_commands(cx)` first.
 - `Loading`'s Cancel button is `"orba-loading-cancel"`.
 - Code behind a `Debounce`, and anything else that waits on a timer, runs once the clock is moved: `cx.executor().advance_clock(Duration::from_millis(300)); cx.run_until_parked();`
 - To check the app's own settings page, open `orba::settings::SettingsPage` in a test window with the app's plugin registered (`let mut registry = Registry::default(); MyPlugin.register(&mut registry); cx.set_global(registry);`), go to the page with `page.update(cx, |page, cx| page.open("name", cx))`, and click its controls. A switch in a row has the id `"check"`.
+
+## Something kept for the next launch
+
+Take two app contexts in one test and give both the same settings store. What the first remembers is written a moment after the last change, so write it with `orba::memory::flush` before starting the second:
+
+```rust,ignore
+#[gpui_kit::test]
+fn open_tabs_come_back(first: &mut TestAppContext, second: &mut TestAppContext) {
+    let settings = Settings::in_memory();
+    first.update(|cx| cx.set_global(AppSettings(settings.clone())));
+    // ... open the view in `first`, open some tabs ...
+    first.update(orba::memory::flush);
+
+    second.update(|cx| cx.set_global(AppSettings(settings.clone())));
+    // ... open the view in `second` and check the tabs are there ...
+}
+```
 
 ## Things that go wrong
 

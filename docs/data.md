@@ -97,6 +97,8 @@ assert_eq!(passwords.get(&id)?.as_deref(), Some("hunter2"));
 
 // Saving again without retyping the password leaves it as it is.
 passwords.save(None, || Ok(id), |_| Ok(()))?;
+// To change an existing record, store the secret first, then the row.
+passwords.set(&id, Some("correct horse"))?;
 // Deleting the record deletes its secret.
 passwords.delete(&id)?;
 # Ok(())
