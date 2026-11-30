@@ -178,6 +178,23 @@ fn go_dark(window: &mut Window, cx: &mut App) {
 
 `Orba::themes(json)` registers custom themes (the kit's theme JSON format); `Orba::default_themes(light, dark)` makes the app start in two of them, until the user picks others on the settings page. `theme::available(cx)` lists them and `theme::select(name, cx)` chooses one. Colours in views always come from `cx.theme()`, so every view follows the theme.
 
+## Interface size
+
+Text, icons and rows grow and shrink together with the interface size: Appearance › Interface size in settings, or Cmd-plus, Cmd-minus and Cmd-0 (Ctrl off macOS) from the View menu. It starts at the size the system asks for where the system has a text-size setting (Windows, GNOME); macOS has none, so there it starts at 100%, which is about the size of a JetBrains IDE's interface.
+
+What follows it by itself: every size in rems (the kit's text and icon sizes, `text_sm()`, `gap_2()`), `orba::ui::space` and `height` (also rems), rows drawn with `orba::density::spacing(cx)`, and the measurements in `orba::look::look(cx)`. A fixed size in pixels does not; multiply one that should grow by `orba::scale::factor(cx)`, or use rems.
+
+## What an app can change
+
+| To change | Use |
+|---|---|
+| Colours, fonts, corner rounding, the code editor's colours | A theme: `Orba::themes(json)` in GPUI Kit's theme format, and `Orba::default_themes(light, dark)` |
+| The sizes of Orba's own parts a theme does not hold: the sidebar's width, how wide tabs grow, the tool-window strips and sides | `Orba::look(Look { sidebar_width: px(240.), ..Look::default() })` |
+| How roomy lists are | `Orba::density(Density::Compact)` |
+| How big everything is | The user's interface size; `orba::scale::set(Some(125), cx)` from code |
+
+Orba's own parts take every colour from the theme, so a theme restyles all of them; none draws a colour of its own.
+
 ## Density
 
 Lists, trees and tables can be compact, comfortable (the default) or relaxed: more rows on screen, or more room and larger text in each. `Orba::density(Density::Relaxed)` sets where an app starts; the user can change it on the settings page, and their choice is kept. The shell's sidebar and `DataGrid` follow it. A view of the app's own follows it by drawing its rows with `orba::density::spacing(cx)`:

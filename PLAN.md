@@ -16,6 +16,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, `Notice` (a message with the button that puts it right), tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
 | Editor pieces | `orba::ui` | `Tabs` and `TabStrip` for open documents, `TreeState` and `TreeView` for a list with folders and a filter, `Drawer` for a panel under a page, `Pairs` for a table of keys and values, `Fields` for a form's text boxes, `Choice` for options with a mark, a group or switched off |
 | IDE layout | `orba::ui` | `TabStrip` with the full tab menu (close others, unmodified, left and right; pin; copy path; split), a list of all tabs and dragging; `EditorArea` for groups of tabs split right or down; `ToolWindows` for tool windows at the left, right and bottom that open, hide, move between sides and resize, with the layout remembered |
+| Interface size and look | `orba::scale`, `orba::look` | One setting (and Cmd-plus, Cmd-minus, Cmd-0) for how big text, icons and rows are, starting from the system's text size on Windows and GNOME; `Look` for the sizes of Orba's own parts a theme does not hold |
 | Commands | `orba::MenuCommand` | One declaration puts a command in a menu, on a shortcut and in the palette, with its hint text |
 | Memory and tasks | `orba::memory`, `orba::task` | The window's size and place, the shell's last page and sidebar, split sizes and anything a view asks to keep, remembered between runs; `Loader` for what a view loads (latest answer wins, cancel stops the work, the old value stays while reloading) and `Debounce` |
 | Languages | `orba::locale` | One catalogue of strings per language for Orba's text and the app's; plural forms; numbers written the language's way; the system's language at first, the user's choice after. Orba's text is in English, German, Spanish, French, Japanese, Brazilian Portuguese and Simplified Chinese |
@@ -160,6 +161,12 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - `orba::app::bind` keeps each binding's keys for the life of the app, so it is for start-up, not for making bindings over and over.
 - `Loader` stops replaced or cancelled work by dropping it. Work that ignores being dropped (a blocking call on a thread of its own) runs to its end unseen.
 - What is remembered is written 400 ms after the last change and when the app quits; a crash inside that time loses it.
+
+### Interface size and look
+
+- macOS has no system text-size setting an app can read, so there the interface starts at 100%. The Windows and GNOME readings run a command (`reg`, `gsettings`) once at start and have not been tried on either system.
+- What is drawn in fixed pixels does not grow: GPUI Kit's own fixed sizes, an app's `px(..)`, and a side of tool windows the user dragged (kept at the size dragged).
+- The code editor's text follows the theme's monospace size, which the interface size scales; an app's own editor font setting would be on top of that.
 
 ### Tabs, trees and the other larger pieces
 

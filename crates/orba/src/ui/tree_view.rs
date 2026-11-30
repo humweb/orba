@@ -429,7 +429,7 @@ impl RenderOnce for TreeView {
                 .child(chevron)
                 .when_some(row.icon.clone(), |this, icon| this.child(icon.text_color(row.icon_color.unwrap_or(muted)).with_size(spacing.icon)))
                 .when_some(row.badge.clone(), |this, (text, color)| {
-                    this.child(div().flex_none().min_w(px(32.)).text_size(px(10.)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text))
+                    this.child(div().flex_none().min_w(px(32.)).text_size(rems(0.625)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text))
                 })
                 .child(div().flex_1().min_w_0().truncate().child(row.label.clone()))
                 .when_some(row.detail.clone(), |this, detail| this.child(div().flex_shrink(1.).min_w_0().max_w(relative(0.5)).truncate().text_xs().text_color(muted).child(detail)))

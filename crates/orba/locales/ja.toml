@@ -52,6 +52,9 @@ minimize = "しまう"
 zoom = "拡大/縮小"
 search_commands = "コマンドを検索…"
 help = "ヘルプ"
+bigger = "インターフェイスを大きく"
+smaller = "インターフェイスを小さく"
+reset_size = "インターフェイスのサイズをリセット"
 
 [orba.about]
 version = "バージョン {version}"
@@ -140,6 +143,9 @@ dark_theme = "ダークテーマ"
 layout = "レイアウト"
 density = "密度"
 density_help = "リストと表で各行に割り当てる余白の広さです。"
+size = "インターフェイスのサイズ"
+size_help = "テキスト、アイコン、行をまとめて変更します。Cmd-プラスとCmd-マイナスでも変更できます。"
+size_system = "システムと同じ（{percent}%）"
 
 [orba.settings.model]
 title = "モデル"

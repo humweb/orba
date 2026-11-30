@@ -11,7 +11,9 @@ pub mod dialog;
 pub mod files;
 pub mod format;
 pub mod locale;
+pub mod look;
 pub mod memory;
+pub mod scale;
 pub mod task;
 pub mod grid;
 pub mod icons;
@@ -56,13 +58,14 @@ pub struct Orba {
     density: Option<density::Density>,
     translations: Vec<(String, String)>,
     language: Option<String>,
+    look: Option<look::Look>,
     menu_builder: Option<app::BuildMenus>,
     keep_running: bool,
 }
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, menu_builder: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, look: None, menu_builder: None, keep_running: false }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -140,6 +143,14 @@ impl Orba {
         self
     }
 
+    /// The measurements of Orba's own parts that a theme does not hold:
+    /// the sidebar's width, how wide tabs grow, the tool-window strips.
+    /// See [`look`].
+    pub fn look(mut self, look: look::Look) -> Self {
+        self.look = Some(look);
+        self
+    }
+
     /// The language to start in, instead of the system's, until the user
     /// chooses one on the settings page.
     pub fn language(mut self, language: impl Into<String>) -> Self {
@@ -197,7 +208,7 @@ let folder = orba_data::app_data_dir(app_name)?;
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, density, translations, language, menu_builder, keep_running } = self;
+        let Self { title, plugins, chat_history, settings, secrets, themes, default_themes, icons, menus, version, density, translations, language, look, menu_builder, keep_running } = self;
         gpui_kit::application()
             .with_assets(icons::OrbaAssets { icons })
             .run(move |cx| {
@@ -238,9 +249,14 @@ let folder = orba_data::app_data_dir(app_name)?;
                 app::init(cx);
                 grid::init(cx);
                 memory::init(cx);
+                // Text and icons at the size the user chose, or the system asks for.
+                scale::init(cx);
                 cx.set_global(app::AppInfo { name: title.clone(), version: version.clone() });
                 if let Some(density) = density {
                     cx.set_global(density::DefaultDensity(density));
+                }
+                if let Some(look) = look {
+                    cx.set_global(look);
                 }
                 for (language, strings) in &translations {
                     if let Err(error) = locale::add(language, strings) {

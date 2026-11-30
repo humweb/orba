@@ -578,6 +578,7 @@ impl RenderOnce for TabStrip {
         }
         let close_id: SharedString = format!("{id}-close").into();
         let count = labels.len();
+        let tab_max_width = crate::look::look(cx).tab_max_width;
         // Each request goes to its own handler if the view gave one, else
         // to `on_command`.
         let select: Option<OnTab> = on_select.clone().or_else(|| on_command.clone().map(|command| Rc::new(move |index: &usize, window: &mut Window, cx: &mut App| command(&TabCommand::Select(*index), window, cx)) as OnTab));
@@ -610,8 +611,8 @@ impl RenderOnce for TabStrip {
                 .cursor_pointer()
                 .map(|this| if selected { this.bg(shown).text_color(foreground) } else { this.text_color(muted).hover(|this| this.bg(hover.opacity(0.5))) })
                 .when_some(label.icon, |this, icon| this.child(icon.small()))
-                .when_some(label.badge, |this, (text, color)| this.child(div().flex_none().text_size(px(10.)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text)))
-                .child(div().max_w(px(180.)).truncate().child(label.title.clone()))
+                .when_some(label.badge, |this, (text, color)| this.child(div().flex_none().text_size(rems(0.625)).font_semibold().font_family(mono.clone()).text_color(color.unwrap_or(muted)).child(text)))
+                .child(div().max_w(tab_max_width).truncate().child(label.title.clone()))
                 .when_some(select.clone(), |this, select| this.on_click(move |_, window, cx| select(&index, window, cx)))
                 .child(
                     // The close button, or in its place the pin of a pinned

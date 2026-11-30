@@ -339,9 +339,9 @@ fn the_default_menus_are_the_ones_each_platform_expects() {
     let view = menus.iter().find(|menu| menu.name.as_ref() == "View").unwrap();
     if cfg!(target_os = "macos") {
         // macOS adds its own Enter Full Screen; a second would show twice.
-        assert_eq!(item_names(view), ["Command Palette\u{2026}", "Toggle Sidebar"]);
+        assert_eq!(item_names(view), ["Command Palette\u{2026}", "Toggle Sidebar", "-", "Increase Interface Size", "Decrease Interface Size", "Reset Interface Size"]);
     } else {
-        assert_eq!(item_names(view), ["Command Palette\u{2026}", "Toggle Sidebar", "-", "Full Screen"]);
+        assert_eq!(item_names(view), ["Command Palette\u{2026}", "Toggle Sidebar", "-", "Increase Interface Size", "Decrease Interface Size", "Reset Interface Size", "-", "Full Screen"]);
     }
     let window = menus.iter().find(|menu| menu.name.as_ref() == "Window").unwrap();
     assert_eq!(item_names(window), ["Minimize", "Zoom", "-", "Close Window"]);

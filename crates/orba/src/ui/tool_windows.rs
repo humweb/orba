@@ -373,7 +373,10 @@ impl ToolWindows {
 
     /// How big a side is: its width, or the height of the bottom or top.
     pub fn size(&self, side: Side) -> Pixels {
-        px(self.layout.sizes.get(&side).copied().unwrap_or(if side.across() { 240. } else { 280. }))
+        self.layout.sizes.get(&side).copied().map(px).unwrap_or_else(|| {
+            let look = crate::look::look_default();
+            if side.across() { look.tool_across } else { look.tool_side }
+        })
     }
 
     /// Sets how big a side is.
@@ -691,8 +694,6 @@ fn close_window(window: AnyWindowHandle, cx: &mut App) {
     });
 }
 
-/// The width of the strips at the edges.
-const STRIP: Pixels = px(40.);
 
 impl Render for ToolWindows {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -706,6 +707,7 @@ impl Render for ToolWindows {
                 cx.notify();
             });
         }
+        let strip_width = crate::look::look(cx).tool_strip;
         let theme = cx.theme();
         let (border, stripe) = (theme.border, theme.sidebar);
         let (left, right, bottom, top) = (self.side(Side::Left, window, cx), self.side(Side::Right, window, cx), self.side(Side::Bottom, window, cx), self.side(Side::Top, window, cx));
@@ -713,7 +715,7 @@ impl Render for ToolWindows {
         let pair = |first: AnyElement, second: AnyElement| div().w_full().v_flex().items_center().child(first).child(divider()).child(second);
         let left_strip = div()
             .flex_none()
-            .w(STRIP)
+            .w(strip_width)
             .h_full()
             .v_flex()
             .justify_between()
@@ -724,7 +726,7 @@ impl Render for ToolWindows {
             .child(pair(self.zone(Place::new(Side::Bottom), cx), self.zone(Place::second(Side::Bottom), cx)));
         let right_strip = div()
             .flex_none()
-            .w(STRIP)
+            .w(strip_width)
             .h_full()
             .v_flex()
             .justify_between()
@@ -750,12 +752,12 @@ impl Render for ToolWindows {
             )
             .child(right_strip)
             // While an edge is dragged, the side follows the pointer.
-            .on_drag_move(cx.listener(|tools, event: &DragMoveEvent<Resize>, _, cx| {
+            .on_drag_move(cx.listener(move |tools, event: &DragMoveEvent<Resize>, _, cx| {
                 let side = event.drag(cx).0;
                 let (bounds, at) = (event.bounds, event.event.position);
                 let size = match side {
-                    Side::Left => at.x - bounds.left() - STRIP,
-                    Side::Right => bounds.right() - STRIP - at.x,
+                    Side::Left => at.x - bounds.left() - strip_width,
+                    Side::Right => bounds.right() - strip_width - at.x,
                     Side::Bottom => bounds.bottom() - at.y,
                     Side::Top => at.y - bounds.top(),
                 };

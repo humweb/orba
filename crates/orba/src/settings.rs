@@ -180,6 +180,7 @@ pub(crate) type BuildGroup = Rc<dyn Fn(&App) -> SettingGroup>;
 pub(crate) fn apply_saved(cx: &mut App) {
     theme::apply_saved(cx);
     crate::locale::apply_saved(cx);
+    crate::scale::apply(cx);
     let _ = models::activate_saved(cx);
 }
 
@@ -458,8 +459,16 @@ impl SettingsPage {
                 }
             })
         });
+        // The interface size: the system's, or a size of the user's own.
+        let size = SettingField::render(|_, _, cx| {
+            let system = crate::scale::system_percent();
+            let mut options: Vec<(Option<u16>, SharedString)> = vec![(None, crate::t!("orba.settings.appearance.size_system", percent = system))];
+            options.extend(crate::scale::SIZES.map(|percent| (Some(percent), SharedString::from(format!("{percent}%")))));
+            select("orba-settings-size", options, &crate::scale::chosen(cx), |percent: &Option<u16>, _, cx| crate::scale::set(*percent, cx))
+        });
         let layout = SettingGroup::new()
             .title(t("orba.settings.appearance.layout"))
+            .item(SettingItem::new(t("orba.settings.appearance.size"), size).description(t("orba.settings.appearance.size_help")).keywords(["zoom", "font", "text size", "scale", "bigger"]))
             .item(SettingItem::new(t("orba.settings.appearance.density"), roomy).description(t("orba.settings.appearance.density_help")).keywords(["compact", "spacing", "rows"]));
         SettingPage::new(t("orba.settings.appearance.title")).icon(Lucide::Palette).group(look).group(layout)
     }

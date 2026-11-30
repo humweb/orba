@@ -113,8 +113,16 @@ pub fn current(cx: &App) -> Density {
 }
 
 /// The measurements of the density in use.
+/// They grow with the interface size ([`crate::scale`]).
 pub fn spacing(cx: &App) -> Spacing {
-    current(cx).spacing()
+    current(cx).spacing().scaled(crate::scale::factor(cx))
+}
+
+impl Spacing {
+    /// Every measurement multiplied by `factor`; the table's size is kept.
+    pub fn scaled(self, factor: f32) -> Self {
+        Self { row: self.row * factor, pad_x: self.pad_x * factor, pad_y: self.pad_y * factor, gap: self.gap * factor, text: self.text * factor, icon: self.icon * factor, indent: self.indent * factor, table: self.table }
+    }
 }
 
 /// Uses a density from now on, saving it as the user's choice, and redraws.

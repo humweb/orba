@@ -1,24 +1,26 @@
 //! The measurements every Orba app shares, so screens line up with each
 //! other and with Orba's own. See the design guide for when to use which.
 
-use gpui_kit::{Pixels, px};
+use gpui_kit::{Pixels, Rems, px};
 
-/// Gaps and padding, on a 4-pixel grid. Use these instead of numbers.
+/// Gaps and padding, in rems, so they grow with the interface size: at
+/// GPUI Kit's own size 4, 8, 12, 16, 24 and 32 pixels. Use these instead
+/// of numbers.
 pub mod space {
     use super::*;
 
     /// Between an icon and its label; inside a compact control.
-    pub const XS: Pixels = px(4.);
+    pub const XS: Rems = Rems(0.25);
     /// Between controls in a row; between a label and its field.
-    pub const SM: Pixels = px(8.);
+    pub const SM: Rems = Rems(0.5);
     /// Between fields in a form.
-    pub const MD: Pixels = px(12.);
+    pub const MD: Rems = Rems(0.75);
     /// Padding inside a panel or card.
-    pub const LG: Pixels = px(16.);
+    pub const LG: Rems = Rems(1.0);
     /// Padding around a page; between sections.
-    pub const XL: Pixels = px(24.);
+    pub const XL: Rems = Rems(1.5);
     /// Between the major parts of a page.
-    pub const XXL: Pixels = px(32.);
+    pub const XXL: Rems = Rems(2.0);
 }
 
 /// Widths that keep text and forms readable on a wide window.
@@ -35,13 +37,14 @@ pub mod width {
     pub const LABEL: Pixels = px(140.);
 }
 
-/// Heights of bars. Rows of lists follow the user's density instead; see
+/// Heights of bars, in rems, so they grow with the interface size. Rows
+/// of lists follow the user's density instead; see
 /// [`density`](crate::density).
 pub mod height {
     use super::*;
 
     /// A toolbar or a tab strip inside a page.
-    pub const BAR: Pixels = px(36.);
+    pub const BAR: Rems = Rems(2.25);
     /// A status line at the foot of a page.
-    pub const STATUS: Pixels = px(26.);
+    pub const STATUS: Rems = Rems(1.625);
 }

@@ -18,6 +18,12 @@ actions!(
         About,
         /// Goes to the app shell's settings page.
         OpenSettings,
+        /// Makes text, icons and rows one size bigger.
+        BiggerInterface,
+        /// Makes text, icons and rows one size smaller.
+        SmallerInterface,
+        /// Puts the interface size back to the system's.
+        ResetInterface,
         /// Closes the tab showing in the group of tabs that has the
         /// keyboard: Cmd-W (Ctrl-W off macOS) inside an editor area.
         CloseTab,
@@ -154,7 +160,14 @@ pub fn default_menus(app_name: impl Into<SharedString>) -> Vec<Menu> {
         MenuItem::os_action(t("orba.menu.paste"), Paste, OsAction::Paste),
         MenuItem::os_action(t("orba.menu.select_all"), SelectAll, OsAction::SelectAll),
     ]));
-    let mut view = vec![MenuItem::action(t("orba.menu.command_palette"), CommandPalette), MenuItem::action(t("orba.menu.toggle_sidebar"), ToggleSidebar)];
+    let mut view = vec![
+        MenuItem::action(t("orba.menu.command_palette"), CommandPalette),
+        MenuItem::action(t("orba.menu.toggle_sidebar"), ToggleSidebar),
+        MenuItem::separator(),
+        MenuItem::action(t("orba.menu.bigger"), BiggerInterface),
+        MenuItem::action(t("orba.menu.smaller"), SmallerInterface),
+        MenuItem::action(t("orba.menu.reset_size"), ResetInterface),
+    ];
     // macOS adds Enter Full Screen to a menu named View by itself.
     if !mac {
         view.extend([MenuItem::separator(), MenuItem::action(t("orba.menu.full_screen"), ToggleFullScreen)]);
@@ -321,6 +334,9 @@ pub fn init(cx: &mut App) {
     });
     cx.on_action(|_: &About, cx| show_about(cx));
     cx.on_action(|_: &OpenSettings, cx| navigate("settings", None, cx));
+    cx.on_action(|_: &BiggerInterface, cx| crate::scale::step(true, cx));
+    cx.on_action(|_: &SmallerInterface, cx| crate::scale::step(false, cx));
+    cx.on_action(|_: &ResetInterface, cx| crate::scale::set(None, cx));
     cx.on_action(|_: &Hide, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -352,6 +368,8 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(keys[4], OpenSettings, None),
         KeyBinding::new(keys[5], ToggleSidebar, None),
     ]);
+    // As browsers and editors do: Cmd-plus, Cmd-minus, Cmd-0.
+    cx.bind_keys([bind("cmd-=", BiggerInterface, None), bind("cmd-+", BiggerInterface, None), bind("cmd--", SmallerInterface, None), bind("cmd-0", ResetInterface, None)]);
     // Inside a group of tabs the same keys close a tab rather than the
     // window, as editors do.
     // A binding without a context counts as matching at the deepest

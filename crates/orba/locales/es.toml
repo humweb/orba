@@ -53,6 +53,9 @@ minimize = "Minimizar"
 zoom = "Zoom"
 search_commands = "Buscar comandos…"
 help = "Ayuda"
+bigger = "Aumentar la interfaz"
+smaller = "Reducir la interfaz"
+reset_size = "Restablecer el tamaño de la interfaz"
 
 [orba.about]
 version = "Versión {version}"
@@ -146,6 +149,9 @@ dark_theme = "Tema oscuro"
 layout = "Disposición"
 density = "Densidad"
 density_help = "Cuánto espacio dan las listas y las tablas a cada fila."
+size = "Tamaño de la interfaz"
+size_help = "Texto, iconos y filas a la vez. También con Cmd-más y Cmd-menos."
+size_system = "Igual que el sistema ({percent} %)"
 
 [orba.settings.model]
 title = "Modelo"

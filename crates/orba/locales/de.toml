@@ -53,6 +53,9 @@ minimize = "Minimieren"
 zoom = "Zoomen"
 search_commands = "Befehle suchen …"
 help = "Hilfe"
+bigger = "Oberfläche vergrößern"
+smaller = "Oberfläche verkleinern"
+reset_size = "Oberflächengröße zurücksetzen"
 
 [orba.about]
 version = "Version {version}"
@@ -146,6 +149,9 @@ dark_theme = "Dunkles Thema"
 layout = "Layout"
 density = "Dichte"
 density_help = "Wie viel Platz Listen und Tabellen jeder Zeile geben."
+size = "Oberflächengröße"
+size_help = "Text, Symbole und Zeilen zusammen. Auch mit Befehl-Plus und Befehl-Minus."
+size_system = "Wie das System ({percent} %)"
 
 [orba.settings.model]
 title = "Modell"

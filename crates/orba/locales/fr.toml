@@ -54,6 +54,9 @@ minimize = "Réduire"
 zoom = "Zoom"
 search_commands = "Rechercher des commandes…"
 help = "Aide"
+bigger = "Agrandir l’interface"
+smaller = "Réduire l’interface"
+reset_size = "Réinitialiser la taille de l’interface"
 
 [orba.about]
 version = "Version {version}"
@@ -147,6 +150,9 @@ dark_theme = "Thème sombre"
 layout = "Disposition"
 density = "Densité"
 density_help = "L’espace que les listes et les tableaux accordent à chaque ligne."
+size = "Taille de l’interface"
+size_help = "Texte, icônes et lignes ensemble. Aussi avec Cmd-plus et Cmd-moins."
+size_system = "Comme le système ({percent} %)"
 
 [orba.settings.model]
 title = "Modèle"

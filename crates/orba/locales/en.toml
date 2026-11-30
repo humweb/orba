@@ -53,6 +53,9 @@ minimize = "Minimize"
 zoom = "Zoom"
 search_commands = "Search Commands…"
 help = "Help"
+bigger = "Increase Interface Size"
+smaller = "Decrease Interface Size"
+reset_size = "Reset Interface Size"
 
 [orba.about]
 version = "Version {version}"
@@ -146,6 +149,9 @@ dark_theme = "Dark theme"
 layout = "Layout"
 density = "Density"
 density_help = "How much room lists and tables give each row."
+size = "Interface size"
+size_help = "Text, icons and rows together. Cmd-plus and Cmd-minus change it too."
+size_system = "Match system ({percent}%)"
 
 [orba.settings.model]
 title = "Model"

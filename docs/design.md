@@ -64,6 +64,8 @@ impl Render for Backups {
 
 Rows of lists and tables do not use these: they follow the density the user chose. Draw them with `orba::density::spacing(cx)`; see [The app shell](app-shell.md).
 
+Every size here grows with the user's interface size: `space` and `height` are in rems. See [The app shell](app-shell.md#interface-size).
+
 Text sizes are the kit's: `text_xl` for a page title, `text_sm` semibold for a section title, `text_sm` for body and labels, `text_xs` for captions. Monospace only for code, ids and data the user may copy.
 
 ## Colour and state

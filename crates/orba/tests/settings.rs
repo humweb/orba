@@ -456,7 +456,8 @@ fn density_is_chosen_on_the_settings_page_and_kept(cx: &mut TestAppContext) {
     fixture.click(cx, ("orba-settings-density", 2usize));
     assert_eq!(cx.read(density::current), Density::Relaxed);
     assert_eq!(fixture.settings.get::<Density>(DENSITY_SETTING).unwrap(), Some(Density::Relaxed));
-    assert_eq!(cx.read(density::spacing).row, gpui_kit::px(36.));
+    // Relaxed rows are 36 px, grown by the interface size.
+    assert_eq!(cx.read(density::spacing).row, gpui_kit::px(36.) * cx.read(orba::scale::factor));
     fixture.click(cx, ("orba-settings-density", 0usize));
     assert_eq!(cx.read(density::spacing).table, gpui_kit::component::Size::XSmall);
 }

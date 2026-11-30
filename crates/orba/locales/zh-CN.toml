@@ -53,6 +53,9 @@ minimize = "最小化"
 zoom = "缩放"
 search_commands = "搜索命令…"
 help = "帮助"
+bigger = "放大界面"
+smaller = "缩小界面"
+reset_size = "重置界面大小"
 
 [orba.about]
 version = "版本 {version}"
@@ -141,6 +144,9 @@ dark_theme = "深色主题"
 layout = "布局"
 density = "密度"
 density_help = "列表和表格中每一行所占的空间。"
+size = "界面大小"
+size_help = "文本、图标和行一起调整。也可用 Cmd-加号 和 Cmd-减号。"
+size_system = "跟随系统（{percent}%）"
 
 [orba.settings.model]
 title = "模型"
