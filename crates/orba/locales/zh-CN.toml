@@ -242,9 +242,18 @@ filter = "过滤…"
 no_matches = "没有匹配项"
 
 [orba.workbench]
-move_left = "移到左侧"
-move_right = "移到右侧"
-move_bottom = "移到底部"
 hide = "隐藏"
 hide_all = "隐藏所有工具窗口"
 options = "选项"
+float = "浮动"
+dock = "停靠"
+
+[orba.workbench.place]
+left = "左上"
+left2 = "左下"
+right = "右上"
+right2 = "右下"
+bottom = "底部左侧"
+bottom2 = "底部右侧"
+top = "顶部左侧"
+top2 = "顶部右侧"

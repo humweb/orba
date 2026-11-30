@@ -22,7 +22,7 @@ use orba::ui::input::{Input, InputEvent, InputState};
 use orba::ui::switch::Switch;
 use orba::memory::Split;
 use orba::ui::status_bar::StatusBar;
-use orba::ui::{EditorArea, GroupId, Side, TabCommand, ToolWindow, ToolWindows};
+use orba::ui::{EditorArea, GroupId, Place, Side, TabCommand, ToolWindow, ToolWindows};
 use orba::ui::{Choice, Drawer, Pair, Pairs, TabLabel, TabStrip, Tabs, TreeItem, TreeState, TreeView, h_resizable, resizable_panel};
 use orba::ui::Sizable as _;
 use orba::ui::{ActiveTheme as _, EmptyState, Loading, Notice, Page, Section, Stat, StyledExt as _, Tone, dot, segmented, select, space, width};
@@ -402,7 +402,7 @@ fn ide(_: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| {
         ToolWindows::new("patterns-ide", cx)
             .tool(ToolWindow::new("project", "Project", Lucide::FolderTree, Side::Left, move |_, cx| ProjectTree { tree: TreeState::new().open_by_default().remembered("patterns.ide.tree", cx), editor: tree_editor.clone() }).open_at_first())
-            .tool(ToolWindow::new("structure", "Structure", Lucide::ListTree, Side::Right, |_, _| Note("The outline of the open file.")))
+            .tool(ToolWindow::new("structure", "Structure", Lucide::ListTree, Place::second(Side::Left), |_, _| Note("The outline of the open file.")).open_at_first())
             .tool(ToolWindow::new("terminal", "Terminal", Lucide::SquareTerminal, Side::Bottom, |_, _| Note("$ cargo run")).open_at_first())
             .tool(ToolWindow::new("problems", "Problems", Lucide::TriangleAlert, Side::Bottom, |_, _| Note("No problems.")))
             .center(editor)

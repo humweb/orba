@@ -254,9 +254,18 @@ filter = "Filtrer…"
 no_matches = "Aucun résultat"
 
 [orba.workbench]
-move_left = "Déplacer à gauche"
-move_right = "Déplacer à droite"
-move_bottom = "Déplacer en bas"
 hide = "Masquer"
 hide_all = "Masquer toutes les fenêtres d’outils"
 options = "Options"
+float = "Flottante"
+dock = "Ancrer"
+
+[orba.workbench.place]
+left = "Gauche en haut"
+left2 = "Gauche en bas"
+right = "Droite en haut"
+right2 = "Droite en bas"
+bottom = "Bas à gauche"
+bottom2 = "Bas à droite"
+top = "Haut à gauche"
+top2 = "Haut à droite"

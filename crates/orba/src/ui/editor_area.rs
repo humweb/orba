@@ -6,7 +6,10 @@ use gpui_kit::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use super::tabs::{TabCommand, TabLabel, TabStrip, Tabs};
+
+use super::tabs::{DraggedTab, TABS_CONTEXT, TabCommand, TabLabel, TabStrip, Tabs};
+use crate::app::CloseTab;
+use crate::memory::Split;
 
 /// Names one group of tabs in an [`EditorArea`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -102,13 +105,16 @@ pub struct EditorArea<K> {
     layout: Node,
     active: GroupId,
     next: u64,
+    /// Where the area is kept between runs, which is also where the
+    /// sizes of its splits are kept.
+    memory_key: Option<String>,
 }
 
 impl<K: PartialEq + Clone> EditorArea<K> {
     /// `id` names the area's elements: each group's tab strip is the id
     /// with `-` and the group's number after it (`editor-0`).
     pub fn new(id: impl Into<SharedString>) -> Self {
-        Self { id: id.into(), groups: vec![(GroupId(0), Tabs::new())], layout: Node::Group(GroupId(0)), active: GroupId(0), next: 1 }
+        Self { id: id.into(), groups: vec![(GroupId(0), Tabs::new())], layout: Node::Group(GroupId(0)), active: GroupId(0), next: 1, memory_key: None }
     }
 
     /// The id of a group's tab strip, for tests: `("editor-1", 0)` is the
@@ -194,6 +200,23 @@ impl<K: PartialEq + Clone> EditorArea<K> {
                 self.active = new;
                 Vec::new()
             }
+            TabCommand::SplitFrom { from_strip, from, down } => {
+                let Some(source) = self.group_of_strip(from_strip) else { return Vec::new() };
+                let Some(key) = self.tabs(source).and_then(|tabs| tabs.keys().get(*from).cloned()) else { return Vec::new() };
+                // A group's only tab dropped by its own edge: nothing to split.
+                if source == group && self.tabs(group).is_some_and(|tabs| tabs.len() == 1) {
+                    return Vec::new();
+                }
+                self.tabs_mut(source).map(|tabs| tabs.close(*from));
+                let new = GroupId(self.next);
+                self.next += 1;
+                let mut tabs = Tabs::new();
+                tabs.open(key);
+                self.groups.push((new, tabs));
+                self.layout.split(group, new, *down);
+                self.active = new;
+                Vec::new()
+            }
             TabCommand::Moved { from_strip, from, to } => {
                 match self.group_of_strip(from_strip) {
                     Some(source) if source != group => {
@@ -258,11 +281,15 @@ impl<K: PartialEq + Clone> EditorArea<K> {
         cx: &mut App,
     ) -> AnyElement {
         let on_command: Rc<dyn Fn(&(GroupId, TabCommand), &mut Window, &mut App)> = Rc::new(on_command);
+        // The area takes the keyboard when clicked, so Cmd-W closes a tab.
+        let focus = window.use_keyed_state(SharedString::from(format!("{}-focus", self.id)), cx, |_, cx| cx.focus_handle()).read(cx).clone();
+        let drop_mark = cx.theme().primary;
         let mut draw_group = |group: GroupId, window: &mut Window, cx: &mut App| -> AnyElement {
             let Some(tabs) = self.tabs(group) else { return div().into_any_element() };
             let labels: Vec<TabLabel> = tabs.keys().iter().enumerate().map(|(index, key)| label(key, tabs.is_pinned(index))).collect();
             let command = on_command.clone();
-            let strip = TabStrip::new(self.strip_id(group), labels, tabs.active_index()).splits().on_command(move |request, window, cx| command(&(group, request.clone()), window, cx));
+            let strip_id = self.strip_id(group);
+            let strip = TabStrip::new(strip_id.clone(), labels, tabs.active_index()).splits().close_shortcut().on_command(move |request, window, cx| command(&(group, request.clone()), window, cx));
             let strip = if copy_path { strip.copy_path() } else { strip };
             let content = match tabs.active() {
                 Some(key) => body(key, window, cx),
@@ -270,13 +297,40 @@ impl<K: PartialEq + Clone> EditorArea<K> {
             };
             let command = on_command.clone();
             let showing = tabs.active_index().unwrap_or(0);
+            let focus = focus.clone();
+            // A tab dropped by a group's right or bottom edge opens in a
+            // new group there. The edges take nothing but drops.
+            let edge = |down: bool| {
+                let command = on_command.clone();
+                let edge = div()
+                    .id(SharedString::from(format!("{strip_id}-drop-{}", if down { "down" } else { "right" })))
+                    .test_support()
+                    .absolute()
+                    .drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_mark.opacity(0.15)))
+                    .on_drop(move |tab: &DraggedTab, window, cx| command(&(group, TabCommand::SplitFrom { from_strip: tab.strip.clone(), from: tab.index, down }), window, cx));
+                if down { edge.left_0().right_0().bottom_0().h(relative(0.25)) } else { edge.top_0().bottom_0().right_0().w(relative(0.25)) }
+            };
             div()
                 .size_full()
                 .v_flex()
                 .child(strip)
                 // A click anywhere in a group makes it the one new
-                // documents open in.
-                .child(div().flex_1().min_h_0().child(content).on_mouse_down(MouseButton::Left, move |_, window, cx| command(&(group, TabCommand::Select(showing)), window, cx)))
+                // documents open in, and gives the area the keyboard.
+                .child(
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_h_0()
+                        .child(content)
+                        .child(edge(false))
+                        .child(edge(true))
+                        .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                            if !focus.contains_focused(window, cx) {
+                                window.focus(&focus, cx);
+                            }
+                            command(&(group, TabCommand::Select(showing)), window, cx)
+                        }),
+                )
                 .into_any_element()
         };
         fn draw<K: PartialEq + Clone>(area: &EditorArea<K>, node: &Node, path: &str, draw_group: &mut dyn FnMut(GroupId, &mut Window, &mut App) -> AnyElement, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -284,14 +338,48 @@ impl<K: PartialEq + Clone> EditorArea<K> {
                 Node::Group(group) => draw_group(*group, window, cx),
                 Node::Split { down, children } => {
                     let id: SharedString = format!("{}-split{path}", area.id).into();
-                    let panels: Vec<_> = children.iter().enumerate().map(|(index, child)| resizable_panel().child(draw(area, child, &format!("{path}-{index}"), draw_group, window, cx))).collect();
+                    // A split's sizes are kept where the area is, and keyed
+                    // by where the split is in the layout.
+                    let kept = area.memory_key.as_ref().map(|key| {
+                        let key = format!("{key}.split{path}");
+                        window.use_keyed_state(id.clone(), cx, move |_, cx| Split::new(key, cx))
+                    });
+                    let panels: Vec<_> = children
+                        .iter()
+                        .enumerate()
+                        .map(|(index, child)| {
+                            let panel = resizable_panel();
+                            // The last part takes what is left.
+                            let last = index + 1 == children.len();
+                            let panel = match kept.as_ref().and_then(|kept| kept.read(cx).saved(index)).filter(|_| !last) {
+                                Some(size) => panel.size(size),
+                                None => panel,
+                            };
+                            panel.child(draw(area, child, &format!("{path}-{index}"), draw_group, window, cx))
+                        })
+                        .collect();
                     let split = if *down { v_resizable(id) } else { h_resizable(id) };
+                    let split = match &kept {
+                        Some(kept) => split.with_state(&kept.read(cx).state().clone()),
+                        None => split,
+                    };
                     split.children(panels).into_any_element()
                 }
             }
         }
-        let border = cx.theme().border;
-        div().size_full().border_color(border).child(draw(self, &self.layout, "", &mut draw_group, window, cx)).into_any_element()
+        let active = (self.active, self.tabs(self.active).and_then(|tabs| tabs.active_index()));
+        let command = on_command.clone();
+        div()
+            .size_full()
+            .track_focus(&focus)
+            .key_context(TABS_CONTEXT)
+            .on_action(move |_: &CloseTab, window, cx| {
+                if let (group, Some(index)) = active {
+                    command(&(group, TabCommand::Close(index)), window, cx);
+                }
+            })
+            .child(draw(self, &self.layout, "", &mut draw_group, window, cx))
+            .into_any_element()
     }
 }
 
@@ -302,6 +390,10 @@ struct Kept<K> {
     groups: Vec<(GroupId, Vec<K>, Option<usize>)>,
     active: GroupId,
     next: u64,
+    /// How many tabs at the front of each group are pinned. Absent in
+    /// what versions before pinning kept.
+    #[serde(default)]
+    pinned: Vec<(GroupId, usize)>,
 }
 
 impl<K: PartialEq + Clone + Serialize + DeserializeOwned> EditorArea<K> {
@@ -310,6 +402,7 @@ impl<K: PartialEq + Clone + Serialize + DeserializeOwned> EditorArea<K> {
     /// view's own check that each still exists ([`Self::close_everywhere`]).
     pub fn recall(id: impl Into<SharedString>, key: &str, cx: &App) -> Self {
         let mut area = Self::new(id);
+        area.memory_key = Some(key.to_string());
         let Some(kept) = crate::memory::recall::<Kept<K>>(key, cx) else { return area };
         let groups: Vec<(GroupId, Tabs<K>)> = kept
             .groups
@@ -319,6 +412,10 @@ impl<K: PartialEq + Clone + Serialize + DeserializeOwned> EditorArea<K> {
                 let mut tabs = Tabs::new();
                 for key in keys {
                     tabs.open_at_end(key);
+                }
+                let pinned = kept.pinned.iter().find(|(pinned, _)| *pinned == group).map_or(0, |(_, count)| *count);
+                for index in 0..pinned.min(tabs.len()) {
+                    tabs.set_pinned(index, true);
                 }
                 if let Some(active) = active {
                     tabs.select(active);
@@ -337,10 +434,12 @@ impl<K: PartialEq + Clone + Serialize + DeserializeOwned> EditorArea<K> {
         area
     }
 
-    /// Keeps the groups and tabs under `key` for next time. Pinned tabs
-    /// are not kept as pinned.
+    /// Keeps the groups, their tabs and which are pinned under `key` for
+    /// next time. The sizes of the splits are kept there too, as the user
+    /// drags them, once the area was made with [`Self::recall`].
     pub fn remember(&self, key: &str, cx: &mut App) {
-        let kept = Kept { layout: self.layout.clone(), groups: self.groups.iter().map(|(group, tabs)| (*group, tabs.keys().to_vec(), tabs.active_index())).collect(), active: self.active, next: self.next };
+        let pinned = self.groups.iter().map(|(group, tabs)| (*group, (0..tabs.len()).take_while(|index| tabs.is_pinned(*index)).count())).collect();
+        let kept = Kept { layout: self.layout.clone(), groups: self.groups.iter().map(|(group, tabs)| (*group, tabs.keys().to_vec(), tabs.active_index())).collect(), active: self.active, next: self.next, pinned };
         crate::memory::remember(key, &kept, cx);
     }
 }

@@ -241,9 +241,18 @@ filter = "フィルタ…"
 no_matches = "一致する項目はありません"
 
 [orba.workbench]
-move_left = "左に移動"
-move_right = "右に移動"
-move_bottom = "下に移動"
 hide = "隠す"
 hide_all = "すべてのツールウィンドウを隠す"
 options = "オプション"
+float = "フロート"
+dock = "ドッキング"
+
+[orba.workbench.place]
+left = "左上"
+left2 = "左下"
+right = "右上"
+right2 = "右下"
+bottom = "下部左"
+bottom2 = "下部右"
+top = "上部左"
+top2 = "上部右"

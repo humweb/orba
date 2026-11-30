@@ -166,11 +166,11 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - `TreeView` draws every row it is given; a tree of many thousands of open rows is not drawn a screenful at a time as the data grid is.
 - A tree's `count` is what the app gives it; it is not recounted for what a filter lets through.
 - What is remembered per record under a key the app builds (`workspace.tabs.<id>`) stays until the app calls `memory::forget`.
-- Tabs are dragged within a strip and between an `EditorArea`'s groups, not out of the window. A tab dropped beside a group does not split it: splitting is from the tab menu.
-- The list at the end of a strip is always there with two or more tabs, not only when some are out of sight.
-- `EditorArea` remembers its groups and tabs but not the sizes of its splits, nor which tabs were pinned. Its groups split evenly when made.
-- Tool windows dock to three sides and one shows per side at a time. They cannot float in a window of their own, be split two to a side, or be docked to the top. Dragging a side's edge has not been tried with the pointer, only by setting the size.
-- Shortcuts for the tab menu (⌘W to close a tab) are not bound: ⌘W still closes the window.
+- Tabs are dragged within a strip, between an `EditorArea`'s groups and onto a group's right or bottom edge to split it; not out of the window.
+- The list of all tabs shows from the frame after the tabs first run past the strip's end.
+- A split's sizes are kept by where the split is in the layout; a split that moves (because a group beside it closed) starts even again.
+- Tool windows dock to two places on each of four sides, or float. A floating window's size and place are not kept, and it does not follow the main window when that moves. A tool window cannot be split into tabs of its own.
+- Cmd-W closes a tab inside an `EditorArea` or a view that sets `TABS_CONTEXT`; elsewhere it still closes the window.
 - `Pairs` has two columns. A table with more (a certificate's host, file and key) is still the app's own.
 - `Choice`'s mark is one of the five tones, not any colour.
 - `MenuCommand` titles and menus are read when the menus are built: at start and when the language changes. A command cannot be ticked, switched off or hidden while the app runs.

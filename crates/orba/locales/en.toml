@@ -253,9 +253,18 @@ filter = "Filter…"
 no_matches = "No matches"
 
 [orba.workbench]
-move_left = "Move to Left"
-move_right = "Move to Right"
-move_bottom = "Move to Bottom"
 hide = "Hide"
 hide_all = "Hide All Tool Windows"
 options = "Options"
+float = "Float"
+dock = "Dock"
+
+[orba.workbench.place]
+left = "Left Top"
+left2 = "Left Bottom"
+right = "Right Top"
+right2 = "Right Bottom"
+bottom = "Bottom Left"
+bottom2 = "Bottom Right"
+top = "Top Left"
+top2 = "Top Right"

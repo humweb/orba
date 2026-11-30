@@ -80,7 +80,16 @@ pub enum TabCommand {
     /// A tab was dragged to the place `to` of this strip, from the place
     /// `from` of the strip called `from_strip` (this one or another).
     Moved { from_strip: SharedString, from: usize, to: usize },
+    /// A tab was dropped by the right or bottom edge of this group, which
+    /// asks for a new group there holding it. From an [`EditorArea`](super::EditorArea).
+    SplitFrom { from_strip: SharedString, from: usize, down: bool },
 }
+
+/// The key context of a group of tabs, in which Cmd-W closes a tab
+/// ([`CloseTab`](crate::app::CloseTab)) rather than the window. An
+/// [`EditorArea`](super::EditorArea) sets it; a view with tabs of its
+/// own sets it with `.key_context(TABS_CONTEXT)` and handles `CloseTab`.
+pub const TABS_CONTEXT: &str = "OrbaTabs";
 
 impl<K: PartialEq> Tabs<K> {
     pub fn new() -> Self {
@@ -247,7 +256,7 @@ impl<K: PartialEq> Tabs<K> {
                 self.move_tab(*from, *to);
                 Vec::new()
             }
-            TabCommand::CopyPath(_) | TabCommand::Split { .. } => Vec::new(),
+            TabCommand::CopyPath(_) | TabCommand::Split { .. } | TabCommand::SplitFrom { .. } => Vec::new(),
         }
     }
 
@@ -439,6 +448,7 @@ pub struct TabStrip {
     on_command: Option<Rc<dyn Fn(&TabCommand, &mut Window, &mut App)>>,
     copy_path: bool,
     splits: bool,
+    close_hint: bool,
     trailing: Vec<AnyElement>,
 }
 
@@ -462,7 +472,7 @@ impl Render for DragPreview {
 
 impl TabStrip {
     pub fn new(id: impl Into<SharedString>, labels: impl IntoIterator<Item = TabLabel>, active: Option<usize>) -> Self {
-        Self { id: id.into(), labels: labels.into_iter().collect(), active, on_select: None, on_close: None, on_close_others: None, on_close_all: None, on_command: None, copy_path: false, splits: false, trailing: Vec::new() }
+        Self { id: id.into(), labels: labels.into_iter().collect(), active, on_select: None, on_close: None, on_close_others: None, on_close_all: None, on_command: None, copy_path: false, splits: false, close_hint: false, trailing: Vec::new() }
     }
 
     /// Called with a tab's place when it is clicked.
@@ -522,6 +532,13 @@ impl TabStrip {
         self
     }
 
+    /// Shows Cmd-W beside Close in the tab menu, for a strip inside a view
+    /// that closes a tab on [`CloseTab`](crate::app::CloseTab).
+    pub fn close_shortcut(mut self) -> Self {
+        self.close_hint = true;
+        self
+    }
+
     /// Something at the end of the strip, after the tabs: a New button.
     pub fn trailing(mut self, element: impl IntoElement) -> Self {
         self.trailing.push(element.into_any_element());
@@ -530,11 +547,18 @@ impl TabStrip {
 }
 
 impl RenderOnce for TabStrip {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let theme = cx.theme();
         let (border, muted, foreground, shown, hover, warning, drop_mark) = (theme.border, theme.muted_foreground, theme.foreground, theme.background, theme.accent, theme.warning, theme.primary);
         let mono = theme.mono_font_family.clone();
-        let Self { id, labels, active, on_select, on_close, on_close_others, on_close_all, on_command, copy_path, splits, trailing } = self;
+        let Self { id, labels, active, on_select, on_close, on_close_others, on_close_all, on_command, copy_path, splits, close_hint, trailing } = self;
+        // Kept between frames, to know whether the tabs run past the
+        // strip's end, and to bring the one showing into sight.
+        let scroll = window.use_keyed_state(SharedString::from(format!("{id}-scroll")), cx, |_, _| ScrollHandle::new()).read(cx).clone();
+        let overflowing = scroll.max_offset().x > px(0.);
+        if let Some(active) = active {
+            scroll.scroll_to_item(active);
+        }
         let close_id: SharedString = format!("{id}-close").into();
         let count = labels.len();
         // Each request goes to its own handler if the view gave one, else
@@ -629,7 +653,20 @@ impl RenderOnce for TabStrip {
                 let item = move |label: &str, request: TabCommand| {
                     let command = command.clone();
                     let (text, id): (SharedString, SharedString) = (t(label), format!("{menu_id}-{}", label.rsplit('.').next().unwrap_or(label)).into());
-                    PopupMenuItem::element(move |_, _| div().id(id.clone()).test_support().aria_label(text.clone()).child(text.clone())).on_click(move |_, window, cx| command(&request, window, cx))
+                    // Close shows its shortcut where the view binds one.
+                    let hint = (close_hint && label == "orba.tabs.close").then(|| crate::format::shortcut("cmd-w"));
+                    PopupMenuItem::element(move |_, cx| {
+                        div()
+                            .id(id.clone())
+                            .test_support()
+                            .aria_label(text.clone())
+                            .h_flex()
+                            .justify_between()
+                            .gap(space::XL)
+                            .child(text.clone())
+                            .when_some(hint.clone(), |this, hint| this.child(div().text_color(cx.theme().muted_foreground).child(hint)))
+                    })
+                    .on_click(move |_, window, cx| command(&request, window, cx))
                 };
                 menu = menu
                     .item(item("orba.tabs.close", TabCommand::Close(index)).disabled(pinned))
@@ -652,8 +689,8 @@ impl RenderOnce for TabStrip {
                 menu.separator().item(if pinned { item("orba.tabs.unpin", TabCommand::Unpin(index)) } else { item("orba.tabs.pin", TabCommand::Pin(index)) })
             })
         });
-        // A list of every tab, for when there are more than fit.
-        let all = on_command.clone().filter(|_| count > 1).map(|command| {
+        // A list of every tab, when there are more than fit.
+        let all = on_command.clone().filter(|_| count > 1 && overflowing).map(|command| {
             let list_id: SharedString = format!("{id}-all").into();
             Button::new(list_id.clone()).ghost().xsmall().icon(Lucide::ChevronDown).tooltip(t("orba.tabs.all")).dropdown_menu(move |mut menu, _, _| {
                 for (index, (title, pinned)) in titles.iter().cloned().enumerate() {
@@ -685,6 +722,7 @@ impl RenderOnce for TabStrip {
                     .h_full()
                     .h_flex()
                     .overflow_x_scroll()
+                    .track_scroll(&scroll)
                     .children(tabs)
                     .when_some(end_drop, |this, end_drop| {
                         this.child(div().id(SharedString::from(format!("{id}-end"))).test_support().flex_1().h_full().min_w(px(24.)).drag_over::<DraggedTab>(move |style, _, _, _| style.bg(drop_mark.opacity(0.08))).on_drop(end_drop))

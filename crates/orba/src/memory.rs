@@ -219,6 +219,11 @@ impl Split {
         &self.state
     }
 
+    /// The size the pane at `index` had last time, if it was ever dragged.
+    pub fn saved(&self, index: usize) -> Option<Pixels> {
+        self.saved.get(index).copied().filter(|size| *size >= 1.0).map(px)
+    }
+
     /// The size the pane at `index` had last time, or `default` if it has
     /// never been dragged. Panes are counted from zero.
     pub fn size(&self, index: usize, default: Pixels) -> Pixels {

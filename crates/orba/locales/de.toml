@@ -253,9 +253,18 @@ filter = "Filtern …"
 no_matches = "Keine Treffer"
 
 [orba.workbench]
-move_left = "Nach links verschieben"
-move_right = "Nach rechts verschieben"
-move_bottom = "Nach unten verschieben"
 hide = "Ausblenden"
 hide_all = "Alle Werkzeugfenster ausblenden"
 options = "Optionen"
+float = "Schwebend"
+dock = "Andocken"
+
+[orba.workbench.place]
+left = "Links oben"
+left2 = "Links unten"
+right = "Rechts oben"
+right2 = "Rechts unten"
+bottom = "Unten links"
+bottom2 = "Unten rechts"
+top = "Oben links"
+top2 = "Oben rechts"

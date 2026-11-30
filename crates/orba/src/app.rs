@@ -18,6 +18,9 @@ actions!(
         About,
         /// Goes to the app shell's settings page.
         OpenSettings,
+        /// Closes the tab showing in the group of tabs that has the
+        /// keyboard: Cmd-W (Ctrl-W off macOS) inside an editor area.
+        CloseTab,
         /// Hides the app (macOS).
         Hide,
         /// Hides every other app (macOS).
@@ -349,6 +352,9 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(keys[4], OpenSettings, None),
         KeyBinding::new(keys[5], ToggleSidebar, None),
     ]);
+    // Inside a group of tabs the same keys close a tab rather than the
+    // window, as editors do.
+    cx.bind_keys([bind("cmd-w", CloseTab, Some(crate::ui::TABS_CONTEXT))]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([KeyBinding::new("cmd-h", Hide, None), KeyBinding::new("alt-cmd-h", HideOthers, None)]);
     #[cfg(not(target_os = "macos"))]

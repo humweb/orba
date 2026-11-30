@@ -333,7 +333,11 @@ impl Render for Docs {
 }
 ```
 
-**Groups of tabs.** `EditorArea<K>` holds groups of tabs the user splits right or down, as in an IDE. `area.element(label, body, empty, on_command, copy_path, window, cx)` draws them, and `area.apply(group, command, may_close, modified)` does what any group's strip asks, including the splits and a tab dragged from one group to another; a group whose last tab closes goes away. `area.open(key)` opens in the group worked in last, or shows the tab where it already is. `EditorArea::recall` and `remember` keep the groups between runs.
+**Groups of tabs.** `EditorArea<K>` holds groups of tabs the user splits right or down, as in an IDE. `area.element(label, body, empty, on_command, copy_path, window, cx)` draws them, and `area.apply(group, command, may_close, modified)` does what any group's strip asks: the splits, a tab dragged from one group to another, and a tab dropped by a group's right or bottom edge, which opens a new group there. A group whose last tab closes goes away. `area.open(key)` opens in the group worked in last, or shows the tab where it already is. Inside the area Cmd-W (Ctrl-W off macOS) closes the tab showing instead of the window. `EditorArea::recall` and `remember` keep the groups, their tabs, which are pinned and the sizes of the splits between runs.
+
+A view with tabs of its own, outside an `EditorArea`, gets the same Cmd-W by setting `.key_context(orba::ui::TABS_CONTEXT)` on an element that holds the keyboard and handling `orba::app::CloseTab`; `TabStrip::close_shortcut()` shows the shortcut beside Close.
+
+The list of all tabs at the end of a strip shows once the tabs run past its end, and the strip scrolls the tab showing into sight.
 
 **Tool windows.** `ToolWindows` puts tool windows (a project tree, a terminal, problems) at the left, right and bottom around the main content, each with a button on the strip at the window's edge:
 
@@ -361,11 +365,11 @@ fn ide(window: &mut Window, cx: &mut App) -> Entity<ToolWindows> {
 }
 ```
 
-- A tool window's button opens it, or hides it if it is the one showing; one shows on each side at a time. Its view is made the first time it opens, and kept.
-- Right-clicking the button, or the menu in its header, moves it to another side or hides it. So does dragging the button onto another strip: the left strip's top for the left, its bottom for the bottom, the right strip for the right.
+- A tool window's button opens it, or hides it if it is showing. Each side (left, right, bottom, top) has two places, upper and lower or left and right, so two tool windows can show on one side: `Place::second(Side::Left)` is the lower half of the left. Its view is made the first time it opens, and kept.
+- Right-clicking the button, or the menu in its header, moves it to any of the eight places, floats it in a window of its own (with a Dock button to bring it back), or hides it. Dragging the button onto another part of a strip moves it too: the left strip holds the left side's places at its top and the bottom's at its foot, the right strip the right side's and the top's.
 - Each side's edge can be dragged to resize it.
-- Where each tool window is, which are open and how big each side is are kept between runs.
-- `tools.toggle(id, cx)`, `show`, `hide`, `hide_all` and `move_to(id, side, cx)` do the same from code: give a tool window a shortcut with a `MenuCommand` whose action calls `toggle`.
+- Where each tool window is, which are open or floating and how big each side is are kept between runs.
+- `tools.toggle(id, cx)`, `show`, `hide`, `hide_all`, `move_to(id, place, cx)`, `float(id, window, cx)` and `dock(id, cx)` do the same from code: give a tool window a shortcut with a `MenuCommand` whose action calls `toggle`.
 
 ### Options with a mark, a group or switched off
 
