@@ -258,9 +258,11 @@ impl Render for LogView {
             )
             .child(if self.wrap {
                 let view = cx.entity().downgrade();
+                // A list's rows don't take the list's text style: each line is given it.
+                let font = mono.clone();
                 list(self.wrapped.clone(), move |index, _, cx| {
                     let line = view.upgrade().and_then(|view| view.read(cx).shown.get(index).cloned()).unwrap_or_default();
-                    Self::line(line, cx).into_any_element()
+                    Self::line(line, cx).font_family(font.clone()).text_xs().into_any_element()
                 })
                 .flex_1()
                 .min_h_0()
