@@ -1583,3 +1583,23 @@ fn a_narrow_column_keeps_its_width_when_the_others_give_way(cx: &mut TestAppCont
     let age = in_window(cx, window, |window, _| window.find("table-cell-0:1").bounds());
     assert!((age.size.width - px(70.)).abs() < px(2.), "{age:?}");
 }
+
+#[gpui_kit::test]
+fn a_meter_is_drawn_with_its_text_and_sorts_by_how_full_it_is(cx: &mut TestAppContext) {
+    let (window, grid) = open(cx, DataGrid::new);
+    let columns = vec![GridColumn::new("node", "Node"), GridColumn::new("cpu", "CPU")];
+    let rows = vec![
+        vec!["a".into(), Cell::meter(0.9, "90%")],
+        vec!["b".into(), Cell::meter(0.05, "5%")],
+        // Out of range is held to full.
+        vec!["c".into(), Cell::meter(1.7, "170%")],
+    ];
+    grid.update(cx, |grid, cx| {
+        grid.set_data(columns, rows, cx);
+        grid.sort_by(Some((1, SortOrder::Ascending)), cx);
+    });
+    // 5%, 90%, then the full one; not "170%" < "5%" < "90%" as text would sort.
+    assert_eq!(names(cx, &grid), ["b", "a", "c"]);
+    assert_eq!(in_window(cx, window, |window, _| window.find(("orba-grid-meter", 4096usize + 1)).label().map(str::to_owned)), Some("90%".into()));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row(2, cx).unwrap()[1].clone()), Cell::Meter(1.0, "170%".into()));
+}

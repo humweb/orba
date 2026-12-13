@@ -110,11 +110,13 @@ fn describe(cell: &Cell) -> String {
         Cell::Text(text) => text.to_string(),
         // A short status drawn as a pill in its tone: `Cell::status("Running", Tone::Success)`.
         Cell::Status(text, _tone) => text.to_string(),
+        // How full something is, drawn as a bar with its text: `Cell::meter(0.35, "35%")`.
+        Cell::Meter(_fraction, text) => text.to_string(),
     }
 }
 ```
 
-A `Cell::Status` sorts, searches and exports by its text and is not edited in place. In tests it is `("orba-grid-status", row * 4096 + column)` with the row as shown, and its label is its text.
+A `Cell::Status` sorts, searches and exports by its text and is not edited in place. A `Cell::Meter` sorts by its fraction (held between 0 and 1), searches and exports by its text, turns amber from three quarters and red from nine tenths, and is not edited in place; in tests it is `("orba-grid-meter", row * 4096 + column)`. In tests it is `("orba-grid-status", row * 4096 + column)` with the row as shown, and its label is its text.
 
 `cell.text()` gives any cell as the text the user sees (`NULL` for no value).
 
@@ -269,7 +271,7 @@ fn sql(cell: &Cell) -> Value {
         Cell::Bool(yes) => Value::Integer((*yes).into()),
         Cell::Int(whole) => Value::Integer(*whole),
         Cell::Float(number) => Value::Real(*number),
-        Cell::Text(text) | Cell::Status(text, _) => Value::Text(text.to_string()),
+        Cell::Text(text) | Cell::Status(text, _) | Cell::Meter(_, text) => Value::Text(text.to_string()),
     }
 }
 
