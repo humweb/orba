@@ -9,6 +9,7 @@ use std::rc::Rc;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::StyledExt as _;
 use gpui_kit::component::chart::AreaChart;
+use gpui_kit::component::plot::AxisLabelPlacement;
 use gpui_kit::*;
 
 /// One series: what it is called, its colour, whether the area under it is
@@ -34,9 +35,43 @@ impl Series {
     }
 }
 
+/// Something that happened at a time, marked on the chart with a line and a
+/// dot that tells what it was when hovered (a Warning event, a deploy).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Marker {
+    /// Seconds since 1970.
+    pub time: f64,
+    pub label: SharedString,
+}
+
+impl Marker {
+    pub fn new(time: f64, label: impl Into<SharedString>) -> Self {
+        Self { time, label: label.into() }
+    }
+}
+
+/// Where a time falls along the chart, from 0 (its first moment) to 1 (its
+/// last), the moments being evenly spaced whatever their times; `None`
+/// outside them.
+fn position_of(time: f64, times: &[f64]) -> Option<f32> {
+    let (first, last) = (*times.first()?, *times.last()?);
+    if times.len() < 2 || time < first || time > last {
+        return None;
+    }
+    let after = times.iter().position(|t| *t >= time)?;
+    let index = if after == 0 {
+        0.0
+    } else {
+        let (a, b) = (times[after - 1], times[after]);
+        (after - 1) as f64 + if b > a { (time - a) / (b - a) } else { 0.0 }
+    };
+    Some((index / (times.len() - 1) as f64) as f32)
+}
+
 /// One moment of the chart: its time and each series' value then.
 #[derive(Clone, Debug)]
 struct Moment {
+    time: f64,
     label: SharedString,
     values: Vec<f64>,
 }
@@ -60,7 +95,7 @@ fn moments(series: &[Series], time_label: &dyn Fn(f64) -> String) -> Vec<Moment>
                     last[index] = *value;
                 }
             }
-            Moment { label: time_label(*time as f64).into(), values: last.clone() }
+            Moment { time: *time as f64, label: time_label(*time as f64).into(), values: last.clone() }
         })
         .collect()
 }
@@ -85,11 +120,12 @@ pub struct TimeSeriesChart {
     time_label: Rc<dyn Fn(f64) -> String>,
     height: Pixels,
     binary: bool,
+    markers: Vec<Marker>,
 }
 
 impl TimeSeriesChart {
     pub fn new(id: impl Into<SharedString>, series: Vec<Series>) -> Self {
-        Self { id: id.into(), series, format: Rc::new(|value| format!("{value}")), time_label: Rc::new(clock_time), height: px(180.), binary: false }
+        Self { id: id.into(), series, format: Rc::new(|value| format!("{value}")), time_label: Rc::new(clock_time), height: px(180.), binary: false, markers: Vec::new() }
     }
 
     /// How a value is written on the axis and in the tooltip.
@@ -98,8 +134,9 @@ impl TimeSeriesChart {
         self
     }
 
-    /// How a time (seconds since 1970) is written along the bottom; the
-    /// hour and minute in UTC unless given.
+    /// How a time (seconds since 1970) is written along the bottom and on
+    /// the markers; the local hour and minute ([`clock_time`]) unless given,
+    /// [`date_time`] for charts that span days.
     pub fn time_label(mut self, label: impl Fn(f64) -> String + 'static) -> Self {
         self.time_label = Rc::new(label);
         self
@@ -107,6 +144,12 @@ impl TimeSeriesChart {
 
     pub fn height(mut self, height: Pixels) -> Self {
         self.height = height;
+        self
+    }
+
+    /// Mark these moments on the chart; those outside its times are left out.
+    pub fn markers(mut self, markers: Vec<Marker>) -> Self {
+        self.markers = markers;
         self
     }
 
@@ -143,22 +186,43 @@ fn nice_top(max: f64, binary: bool) -> f64 {
     step * Y_INTERVALS as f64
 }
 
-/// `14:05`, for a time in seconds since 1970 (UTC).
+/// `14:05`, for a time in seconds since 1970, in the computer's time zone.
 pub fn clock_time(seconds: f64) -> String {
-    let minutes = (seconds / 60.0).floor() as i64;
-    format!("{:02}:{:02}", minutes.div_euclid(60).rem_euclid(24), minutes.rem_euclid(60))
+    clock_time_in(seconds, &jiff::tz::TimeZone::system())
+}
+
+/// `Dec 13 14:05`, for charts that span days, in the computer's time zone.
+pub fn date_time(seconds: f64) -> String {
+    date_time_in(seconds, &jiff::tz::TimeZone::system())
+}
+
+/// [`clock_time`] in a given time zone.
+pub fn clock_time_in(seconds: f64, zone: &jiff::tz::TimeZone) -> String {
+    written(seconds, zone, "%H:%M")
+}
+
+/// [`date_time`] in a given time zone.
+pub fn date_time_in(seconds: f64, zone: &jiff::tz::TimeZone) -> String {
+    written(seconds, zone, "%b %-d %H:%M")
+}
+
+fn written(seconds: f64, zone: &jiff::tz::TimeZone, format: &str) -> String {
+    jiff::Timestamp::from_second(seconds.floor() as i64).map(|at| at.to_zoned_datetime(zone.clone()).strftime(format).to_string()).unwrap_or_default()
 }
 
 impl RenderOnce for TimeSeriesChart {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, series, format, time_label, height, binary } = self;
+        let Self { id, series, format, time_label, height, binary, markers } = self;
         let data = moments(&series, time_label.as_ref());
+        let times: Vec<f64> = data.iter().map(|m| m.time).collect();
         let max = data.iter().flat_map(|m| m.values.iter().copied()).fold(0.0, f64::max);
         let mut chart = AreaChart::new(data)
             .id(SharedString::from(format!("{id}-chart")))
             .x(|m: &Moment| m.label.clone())
             .linear()
             .y_axis(true)
+            // Inside the plot, so the plot spans the chart's width and the markers can be placed on it.
+            .y_axis_label_placement(AxisLabelPlacement::Inside)
             .y_domain(0.0, nice_top(max, binary))
             .y_padding(0., 0.)
             .y_tick_count(Y_INTERVALS + 1)
@@ -176,14 +240,61 @@ impl RenderOnce for TimeSeriesChart {
         let legend = div().h_flex().flex_wrap().gap_3().text_xs().text_color(muted).children(series.iter().map(|s| {
             div().h_flex().gap_1().items_center().child(div().size_2().rounded_full().bg(s.color)).child(s.label.clone())
         }));
-        div().id(id).v_flex().gap_2().w_full().child(div().h(height).w_full().child(chart)).child(legend)
+        let danger = cx.theme().danger;
+        // Above the x axis's labels (the kit keeps 18px for them).
+        let plot_height = (height - px(18.)).max(px(0.));
+        let pins = markers.into_iter().enumerate().filter_map(|(index, marker)| {
+            let at = position_of(marker.time, &times)?;
+            let text = format!("{} {}", time_label(marker.time), marker.label);
+            Some(
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(relative(at))
+                    .h(plot_height)
+                    .w(px(9.))
+                    .ml(px(-4.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("{id}-marker-{index}")))
+                            .size(px(9.))
+                            .rounded_full()
+                            .bg(danger)
+                            .cursor_pointer()
+                            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(window, cx)),
+                    )
+                    .child(div().flex_1().w(px(1.)).bg(danger.opacity(0.5))),
+            )
+        });
+        let plot = div().relative().h(height).w_full().child(chart).children(pins);
+        div().id(id).v_flex().gap_2().w_full().child(plot).child(legend)
     }
 }
 
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: the glob of `gpui_kit` brings a `test` that clashes with `#[test]`.
-    use super::{Series, clock_time, moments, nice_top};
+    use super::{Series, clock_time_in, date_time_in, moments, nice_top, position_of};
+    use jiff::tz::TimeZone;
+
+    fn utc(seconds: f64) -> String {
+        clock_time_in(seconds, &TimeZone::UTC)
+    }
+
+    #[test]
+    fn a_marker_falls_between_the_moments_around_it() {
+        let times = [0.0, 60.0, 180.0];
+        assert_eq!(position_of(0.0, &times), Some(0.0));
+        assert_eq!(position_of(30.0, &times), Some(0.25));
+        // Halfway from the second moment to the third: index 1.5 of 2.
+        assert_eq!(position_of(120.0, &times), Some(0.75));
+        assert_eq!(position_of(180.0, &times), Some(1.0));
+        assert_eq!(position_of(200.0, &times), None);
+        assert_eq!(position_of(10.0, &[5.0]), None);
+    }
 
     #[test]
     fn the_value_axis_ends_on_a_round_number() {
@@ -202,7 +313,7 @@ mod tests {
         let red = gpui_kit::red();
         let a = Series::new("a", red, vec![(60.0, 1.0), (120.0, 2.0), (180.0, 3.0)]);
         let b = Series::new("b", red, vec![(120.0, 10.0)]);
-        let lined = moments(&[a, b], &clock_time);
+        let lined = moments(&[a, b], &utc);
         let rows: Vec<(String, Vec<f64>)> = lined.into_iter().map(|m| (m.label.to_string(), m.values)).collect();
         // b is 0 before its first point and keeps its last value after.
         assert_eq!(rows, [("00:01".into(), vec![1.0, 0.0]), ("00:02".into(), vec![2.0, 10.0]), ("00:03".into(), vec![3.0, 10.0])]);
@@ -210,7 +321,10 @@ mod tests {
 
     #[test]
     fn times_are_written_as_hours_and_minutes() {
-        assert_eq!(clock_time(1_700_000_000.0), "22:13");
-        assert_eq!(clock_time(0.0), "00:00");
+        assert_eq!(utc(1_700_000_000.0), "22:13");
+        assert_eq!(utc(0.0), "00:00");
+        assert_eq!(date_time_in(1_700_000_000.0, &TimeZone::UTC), "Nov 14 22:13");
+        let tokyo = TimeZone::get("Asia/Tokyo").unwrap();
+        assert_eq!(clock_time_in(0.0, &tokyo), "09:00");
     }
 }

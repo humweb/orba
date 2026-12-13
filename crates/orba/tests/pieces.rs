@@ -84,6 +84,7 @@ impl Render for Choices {
                 this.view = view;
                 cx.notify();
             })))
+            .child(select("range", [(1, "1h"), (2, "2h")], &1, |_: &i32, _, _| {}).disabled(true))
     }
 }
 
@@ -105,6 +106,10 @@ fn options_can_be_marked_grouped_switched_off_and_followed_by_an_action(cx: &mut
     choices.click(cx, "env");
     choices.click(cx, ("env-item", 0usize));
     choices.view.read_with(cx, |choices, _| assert_eq!((choices.env, choices.managed), ("prod", 1)));
+    // A dropdown switched off shows its choice and does not open.
+    assert_eq!(choices.in_window(cx, |window, _| window.find("range").label().map(str::to_owned)), Some("1h".into()));
+    choices.click(cx, "range");
+    assert!(!choices.shown(cx, ("range", 1usize)));
 }
 
 struct Variables {

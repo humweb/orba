@@ -160,7 +160,7 @@ Two short fields that belong together (a host and its port, a first and last nam
 
 A switch carries its own label when it is not in a `field`: `Switch::new("notify").label("Keep me posted")`. So does `Checkbox`.
 
-`segmented` returns the kit's `ButtonGroup` and `select` returns a `Select`; in a toolbar make either smaller with `.small()` (import `orba::ui::Sizable as _`). A `select` is as wide as its text; `.fill()` makes it as wide as the form's text boxes, and `.placeholder("Choose…")` is what it says while nothing is chosen.
+`segmented` returns the kit's `ButtonGroup` and `select` returns a `Select`; in a toolbar make either smaller with `.small()` (import `orba::ui::Sizable as _`). A `select` is as wide as its text; `.fill()` makes it as wide as the form's text boxes, and `.placeholder("Choose…")` is what it says while nothing is chosen. `.disabled(true)` shows the choice without opening, while choosing makes no sense (a time range for a source that only keeps the present).
 
 A dense editor with many short fields (an inspector, a side panel) may put labels beside fields instead: `h_form().label_width(orba::ui::width::LABEL)` in place of `v_form()`. Keep one way per form.
 

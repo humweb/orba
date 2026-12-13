@@ -207,6 +207,7 @@ pub fn select<T: PartialEq + 'static>(
         size: Size::default(),
         fill: false,
         ghost: false,
+        disabled: false,
         extra: Vec::new(),
         style: StyleRefinement::default(),
         on_change: Rc::new(move |index, window, cx| {
@@ -229,6 +230,7 @@ pub struct Select {
     size: Size,
     fill: bool,
     ghost: bool,
+    disabled: bool,
     extra: Vec<(SharedString, Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>)>,
     style: StyleRefinement,
     on_change: Rc<dyn Fn(usize, &mut Window, &mut App)>,
@@ -253,6 +255,13 @@ impl Select {
     /// bar where a boxed control would be too heavy.
     pub fn ghost(mut self) -> Self {
         self.ghost = true;
+        self
+    }
+
+    /// Shows the current choice but does not open, while choosing makes no
+    /// sense (a time range for a source that keeps only now).
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -281,7 +290,7 @@ impl Styled for Select {
 
 impl RenderOnce for Select {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, options, selected, placeholder, size, fill, ghost, extra, style, on_change } = self;
+        let Self { id, options, selected, placeholder, size, fill, ghost, disabled, extra, style, on_change } = self;
         let chosen = selected.map(|index| options[index].clone());
         let base = Button::new(id.clone()).with_size(size).dropdown_caret(true);
         let base = if ghost { base.ghost() } else { base.outline() };
@@ -292,6 +301,12 @@ impl RenderOnce for Select {
             None => base.label(placeholder.unwrap_or_default()),
         };
         let base = if fill { base.w_full() } else { base };
+        if disabled {
+            let button = base.disabled(true);
+            let mut frame = if fill { div().w_full().child(button) } else { div().flex().child(button) };
+            frame.style().refine(&style);
+            return frame;
+        }
         let extra = Rc::new(extra);
         let button = base.dropdown_menu(move |mut menu, _, _| {
             let mut group: Option<SharedString> = None;

@@ -267,7 +267,7 @@ Something about each of many items (the tab last shown for each request) is kept
 | `EmptyState`, `Loading` | `orba::ui::{EmptyState, Loading}` | What a view shows with nothing in it, and while it waits |
 | `Notice` | `orba::ui::Notice` | `Notice::error("id", message).title("What failed").action(button)`; also `warning`, `info`, `success`; `.banner()`, `.on_dismiss(..)` |
 | Confirming | `orba::dialog::{confirm_delete, confirm_discard, Confirm}` | Ask before destroying something |
-| Values over time | `orba::ui::chart::{TimeSeriesChart, Series}` | Lines or filled areas per series, a legend, values written the app's way (`.format(..)`); the value axis ends on a round number, in powers of two for bytes (`.binary()`) |
+| Values over time | `orba::ui::chart::{TimeSeriesChart, Series}` | Lines or filled areas per series, a legend, values written the app's way (`.format(..)`); the value axis ends on a round number, in powers of two for bytes (`.binary()`); `.markers(vec![Marker::new(time, "BackOff: ..")])` marks moments (a dot that tells what happened when hovered); times are local, `.time_label(date_time)` for charts that span days |
 | A status or a label | `orba::ui::{pill, chip}` | `pill` tints a short status with its `Tone`; `chip` is a quiet `key=value` or tag |
 | A form in a dialog | `orba::dialog::{Form, Submit}` | The app's own form view; submitting returns `Done`, `Invalid(why)` or `Later(task)`, and the dialog closes only once it worked |
 | Asking for one value | `orba::dialog::Prompt` | A count, a name: one text box, an optional check, Enter submits |
