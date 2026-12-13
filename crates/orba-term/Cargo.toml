@@ -1,0 +1,27 @@
+[package]
+name = "orba-term"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+readme = "README.md"
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+description = "A terminal for Orba apps: Ghostty's terminal core (libghostty-vt) on a local PTY or any byte stream, drawn by GPUI."
+
+[dependencies]
+gpui-kit.workspace = true
+futures.workspace = true
+crossbeam-channel = "0.5.17"
+# Builds Ghostty from source: needs Zig 0.15.2 on PATH (0.16 does not work with this version).
+libghostty-vt = { version = "=0.2.2", features = ["kitty-graphics"] }
+memchr = "2"
+parking_lot = "0.12.5"
+png = "0.18.1"
+portable-pty = "0.9"
+libc = "0.2"
+tracing = "0.1.44"
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }

@@ -26,6 +26,7 @@ orba-plugin = { path = "crates/orba-plugin", version = "0.0.1" }
 orba-retrieval = { path = "crates/orba-retrieval", version = "0.0.1" }
 orba-server = { path = "crates/orba-server", version = "0.0.1" }
 orba-sync = { path = "crates/orba-sync", version = "0.0.1" }
+orba-term = { path = "crates/orba-term", version = "0.0.1" }
 gpui-kit = "0.11.0"
 anyhow = "1"
 futures = "0.3"

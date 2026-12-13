@@ -341,6 +341,8 @@ pub fn menu_item(name: impl Into<SharedString>, action: impl Action) -> MenuItem
 /// Sets up what the menus and shortcuts do. Orba calls this when an app
 /// starts; tests that press shortcuts call it themselves.
 pub fn init(cx: &mut App) {
+    #[cfg(feature = "terminal")]
+    orba_term::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| {
         if let Some(window) = cx.active_window() {

@@ -23,10 +23,11 @@ Guides are in `docs/` (start with `docs/README.md`); skills are in `.claude/skil
 | `crates/orba-mcp` | MCP servers and their skills |
 | `crates/orba-data` | SQLite, settings, keychain, vector store, synced documents |
 | `crates/orba-db` | SQLite, PostgreSQL, MySQL, SQL Server behind one interface |
+| `crates/orba-term` | A terminal: libghostty-vt on a PTY or any byte stream, and its GPUI view (Orba's `terminal` feature; needs Zig 0.15.2) |
 | `crates/orba-retrieval`, `orba-sync`, `orba-net`, `orba-server`, `orba-plugin`, `orba-macros` | As named |
 | `crates/orba-cli` | The `orba` command: `new`, `templates`, `skills`, `package` |
 | `templates/` | The apps `orba new` starts from; real crates, built with the workspace |
-| `examples/` | `hello`, `chat`, `gallery`, `patterns` (the design guide's reference app), `studio`, `dbclient`, `ops`, `plugins`, `server`, `stream_bench` |
+| `examples/` | `hello`, `chat`, `gallery`, `patterns` (the design guide's reference app), `studio`, `dbclient`, `ops`, `plugins`, `server`, `terminal`, `stream_bench` |
 | `docs/`, `.claude/skills/` | Guides and skills, copied into every new app |
 | `site/`, `scripts/site.sh` | The website (mdBook), published to GitHub Pages: a front page (`site/home.md`), the guides, and its look (`site/theme/orba.css`) |
 | `scripts/release.sh` | Checks and publishes every crate together |

@@ -38,6 +38,8 @@ pub use orba_net as net;
 pub use orba_retrieval as retrieval;
 #[cfg(feature = "sync")]
 pub use orba_sync as sync;
+#[cfg(feature = "terminal")]
+pub use orba_term as term;
 pub use gpui_kit as kit;
 pub use plugin::{Command, MenuCommand, Plugin, Registry};
 

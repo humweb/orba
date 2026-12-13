@@ -20,6 +20,7 @@ orba-mcp = { workspace = true, optional = true }
 orba-net.workspace = true
 orba-retrieval = { workspace = true, optional = true }
 orba-sync = { workspace = true, optional = true }
+orba-term = { workspace = true, optional = true }
 futures.workspace = true
 anyhow.workspace = true
 serde_json = "1"
@@ -63,11 +64,14 @@ sync = ["dep:orba-sync", "sqlite"]
 # an app adds the languages it shows through GPUI Kit's own features, such
 # as `gpui-kit = { version = "0.11", features = ["tree-sitter-rust"] }`.
 code = ["gpui-kit/tree-sitter"]
+# A terminal (`orba::term`): Ghostty's terminal core on a local shell or any
+# byte stream, drawn in a view. Building it needs Zig 0.15.2 on PATH.
+terminal = ["dep:orba-term"]
 # Kept so apps that turned it on still build: `orba::files::watch` is
 # now always there.
 watch = []
 # Everything, as the guides and Orba's own tests use it.
-full = ["sqlite", "postgres", "mysql", "sqlserver", "mcp", "agents", "retrieval", "sync", "watch", "code"]
+full = ["sqlite", "postgres", "mysql", "sqlserver", "mcp", "agents", "retrieval", "sync", "watch", "code", "terminal"]
 
 [[test]]
 name = "agent_chat"

@@ -24,6 +24,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Settings | `orba::settings`, `orba::models` | A settings page with a searchable menu of pages (General, Model, Appearance, and the app's own), where a change applies at once; preferences declared as `Setting<T>`; model providers chosen in-app and extensible by plugins. Built in: Anthropic, OpenAI, xAI, Gemini, Mistral, DeepSeek, Groq, OpenRouter, Ollama, the coding agents, an Orba server |
 | Models | `orba-ai` | Claude, OpenAI-compatible servers, Ollama, an Orba server, an offline stand-in; agent loop with tools; structured output; batch; embeddings |
 | Coding agents | `orba-acp` | Claude Code, Codex, Gemini CLI, OpenCode or any agent that speaks the Agent Client Protocol, run as its own program and used as a chat model: its replies, reasoning and tool use are shown, and it asks before changing anything |
+| Terminal | `orba-term` (`terminal` feature) | Ghostty's terminal core (libghostty-vt) on a local PTY or any byte stream, drawn by `TerminalView` in the theme's colours: selection, copy and paste, mouse reporting, the alternate screen, wide characters, input methods |
 | Tools | `orba-mcp`, `orba-plugin` | MCP servers, including the skills they publish, checked before use; JavaScript plugins with approval and their own tools |
 | Local data | `orba-data` | Settings and chat history in JSON files, or in SQLite with the `sqlite` feature; SQLite with migrations; OS keychain; vector store; synced documents |
 | Databases | `orba-db` | One interface to SQLite, PostgreSQL, MySQL and SQL Server: values bound apart from the SQL, all-or-nothing groups of statements, column details; other databases are added as drivers |
@@ -32,11 +33,11 @@ This file records what is built, what is left, and the known limits of what is b
 | Networking | `orba-net` | Typed calls and streams between app and server |
 | Server | `orba-server` | Model proxy, auth, usage tracking and limits, TLS, Anthropic and OpenAI wire formats |
 
-An app turns on what it uses with Orba's features: `sqlite`, `postgres`, `mysql`, `sqlserver`, `agents`, `mcp`, `retrieval`, `sync`, `code` (code highlighting), or `full` for all. With none, it has the shell, chat, grid, logs, themes and the assistant, and keeps its settings and chat history in JSON files. HTTPS everywhere uses the system's TLS (`native-tls`); only the SQL Server driver brings a second TLS library.
+An app turns on what it uses with Orba's features: `sqlite`, `postgres`, `mysql`, `sqlserver`, `agents`, `mcp`, `retrieval`, `sync`, `code` (code highlighting), `terminal`, or `full` for all. With none, it has the shell, chat, grid, logs, themes and the assistant, and keeps its settings and chat history in JSON files. HTTPS everywhere uses the system's TLS (`native-tls`); only the SQL Server driver brings a second TLS library.
 
 Guides for people and AI coding agents are in `docs/`, with skills for Claude Code in `.claude/skills/`. `orba new` copies both into every new app, with a `CLAUDE.md`; `orba skills` refreshes them. The code in them is compiled with the tests.
 
-Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone app), `dbclient` (database client), `ops` (cluster console), `stream_bench`.
+Examples: `hello`, `chat`, `gallery`, `plugins`, `server`, `studio` (standalone app), `dbclient` (database client), `ops` (cluster console), `terminal`, `stream_bench`.
 
 ## Remaining
 
@@ -226,6 +227,17 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Settings and chat history kept in JSON files are not moved into SQLite when an app later turns on `sqlite`, or back: the app starts with empty ones.
 - Sync is pull-based. The server does not push changes.
 - Deletion markers are only dropped when an app or server calls `forget_deletions`; nothing does it on a schedule. A copy that syncs after a marker is dropped keeps the deleted document.
+
+### Terminal
+
+- Building needs Zig 0.15.2 on `PATH` (libghostty-vt 0.2.2 builds Ghostty from source; Zig 0.16 does not work). CI installs it with `mlugg/setup-zig`, which has not run yet.
+- Seen working on macOS: a zsh prompt with colours and a right-hand prompt, bold, underline, wide Japanese characters in their columns, `vi` on the alternate screen with the arrow keys, typing, and the window closing when the shell exits. Linux and Windows are untried; on Windows the PTY is ConPTY through `portable-pty`, untested here.
+- Kitty graphics are decoded by the session (`Frame::placements`) but `TerminalView` does not draw images.
+- The view draws every row each frame; it does not keep shaped rows between frames. Fine for a terminal's size, not measured against a busy full-screen program.
+- No search box: the session can search its scrollback (`Session::search`), but the view has no bar for it. Hyperlinks are underlined but not opened by a click. No blinking cursor.
+- Text being composed by an input method is drawn at the cursor; only typing through the platform's input path was tried, not a real CJK input method.
+- Option is taken as making characters on macOS, never as Alt; there is no setting for it yet.
+- The session code started as Witty's terminal crate (by the same author); fixes there are not shared automatically.
 
 ### Coding agents (Agent Client Protocol)
 

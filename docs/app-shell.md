@@ -267,3 +267,60 @@ fn app() -> anyhow::Result<Orba> {
 ```
 
 Show one with `orba::icons::custom("brand/logo")`, or on a page with `.custom_icon("brand/logo")`.
+
+## A terminal
+
+With Orba's `terminal` feature (building it needs Zig 0.15.2 on `PATH`), `orba::term::TerminalView` is a terminal: Ghostty's terminal core, drawn in the theme's colours and monospace font, sized to the space it is given. It runs the user's shell, or any program, on a local PTY:
+
+```rust
+use orba::kit::*;
+use orba::term::{Geometry, SessionConfig, TerminalEvent, TerminalView};
+
+fn shell(window: &mut Window, cx: &mut App) -> Entity<TerminalView> {
+    let terminal = cx.new(|cx| {
+        let mut view = TerminalView::new(window, cx);
+        // The size is a first guess; the terminal takes the size of its view when drawn.
+        let config = SessionConfig::shell(Geometry { cols: 80, rows: 24, cell_width: 8, cell_height: 16 });
+        if let Err(error) = view.spawn(config, cx) {
+            eprintln!("the shell did not start: {error}");
+        }
+        view
+    });
+    // Its title, bell and end arrive as events.
+    cx.subscribe(&terminal, |_, event: &TerminalEvent, _| {
+        if let TerminalEvent::Exited(code) = event {
+            println!("the shell ended with {code:?}");
+        }
+    })
+    .detach();
+    terminal
+}
+```
+
+For a shell somewhere else (a container, a machine over SSH), give `TerminalView::attach` a `Remote`: what the program writes, where keys go, how to resize and stop it, and its exit code. When the output arrives as messages rather than from a reader, `orba::term::output_channel()` makes the reader and a sender to push into it, and `InputFn` turns a function into the input:
+
+```rust
+use orba::kit::*;
+use orba::term::{Geometry, InputFn, OutputSender, Remote, SessionConfig, TerminalView};
+
+fn remote_shell(send_keys: impl FnMut(&[u8]) -> bool + Send + 'static, window: &mut Window, cx: &mut App) -> (Entity<TerminalView>, OutputSender) {
+    let (output, reader) = orba::term::output_channel();
+    let remote = Remote {
+        output: Box::new(reader),
+        input: Box::new(InputFn(send_keys)),
+        resize: Box::new(|cols, rows| println!("now {cols}x{rows}")),
+        stop: Box::new(|| {}),
+        exit_code: Box::new(|| None),
+    };
+    let config = SessionConfig::shell(Geometry { cols: 80, rows: 24, cell_width: 8, cell_height: 16 });
+    let terminal = cx.new(|cx| {
+        let mut view = TerminalView::new(window, cx);
+        view.attach(remote, config, cx).expect("a remote terminal starts");
+        view
+    });
+    // Push what the remote program writes with `output.send(bytes)`; dropping `output` ends the terminal.
+    (terminal, output)
+}
+```
+
+Cmd-C, Cmd-V, Cmd-A and Cmd-K (Ctrl-Shift and the letter elsewhere) copy, paste, select all and clear; other Cmd shortcuts are left to the app. `examples/terminal` is a window running the shell.

@@ -1,0 +1,9 @@
+[package]
+name = "terminal"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+orba = { workspace = true, features = ["terminal"] }
+anyhow.workspace = true
