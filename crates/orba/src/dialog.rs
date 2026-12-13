@@ -1,4 +1,5 @@
-//! Asking before doing something that cannot be undone.
+//! Asking before doing something that cannot be undone, and asking for
+//! one value ([`Prompt`]).
 //!
 //! An action that destroys the user's work (deleting a record, discarding
 //! edits, overwriting a file) asks first, in a dialog whose title names
@@ -16,7 +17,10 @@
 
 use gpui_kit::component::WindowExt as _;
 use gpui_kit::component::button::ButtonVariant;
-use gpui_kit::{App, SharedString, Window};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::{ActiveTheme as _, StyledExt as _};
+use gpui_kit::TestSupportExt as _;
+use gpui_kit::*;
 use std::rc::Rc;
 
 use crate::locale::t;
@@ -99,4 +103,174 @@ pub fn confirm_discard(window: &mut Window, cx: &mut App, on_confirm: impl Fn(&m
         .cancel_label(t("orba.confirm.keep_editing"))
         .destructive()
         .show(window, cx, on_confirm);
+}
+
+/// Checks what was typed into a [`Prompt`]: `None` lets it through, an
+/// error message keeps the dialog open and shows the message.
+type Check = Rc<dyn Fn(&str) -> Option<SharedString>>;
+
+/// Asks for one value in a small dialog: a replica count, a name for a
+/// copy. Enter or the confirm button submits it; Escape or Cancel drops it.
+///
+/// ```no_run
+/// # use orba::kit::*;
+/// # fn scale(window: &mut Window, cx: &mut App) {
+/// orba::dialog::Prompt::new("Scale web")
+///     .body("How many replicas?")
+///     .value("2")
+///     .confirm_label("Scale")
+///     .check(|text| text.trim().parse::<u32>().is_err().then(|| "A whole number, 0 or more".into()))
+///     .show(window, cx, |replicas, _window, _cx| {
+///         // Scale to `replicas`.
+///         let _ = replicas;
+///     });
+/// # }
+/// ```
+pub struct Prompt {
+    title: SharedString,
+    body: Option<SharedString>,
+    value: SharedString,
+    placeholder: Option<SharedString>,
+    confirm: SharedString,
+    cancel: SharedString,
+    check: Option<Check>,
+}
+
+impl Prompt {
+    /// `title` says what the value is for: "Scale web", "Rename report".
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), body: None, value: SharedString::default(), placeholder: None, confirm: t("orba.action.ok"), cancel: t("orba.action.cancel"), check: None }
+    }
+
+    /// A sentence above the text box saying what to type.
+    pub fn body(mut self, body: impl Into<SharedString>) -> Self {
+        self.body = Some(body.into());
+        self
+    }
+
+    /// What the text box starts with, all of it selected.
+    pub fn value(mut self, value: impl Into<SharedString>) -> Self {
+        self.value = value.into();
+        self
+    }
+
+    pub fn placeholder(mut self, placeholder: impl Into<SharedString>) -> Self {
+        self.placeholder = Some(placeholder.into());
+        self
+    }
+
+    /// The word on the button that submits: the action's verb, "Scale".
+    pub fn confirm_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.confirm = label.into();
+        self
+    }
+
+    pub fn cancel_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = label.into();
+        self
+    }
+
+    /// Refuses some values: `check` returns why, and the dialog stays
+    /// open with the reason under the text box.
+    pub fn check(mut self, check: impl Fn(&str) -> Option<SharedString> + 'static) -> Self {
+        self.check = Some(Rc::new(check));
+        self
+    }
+
+    /// Shows the dialog. `on_submit` is given the text (as typed, not
+    /// trimmed) once it passes the check; nothing happens on cancel.
+    pub fn show(self, window: &mut Window, cx: &mut App, on_submit: impl Fn(String, &mut Window, &mut App) + 'static) {
+        let Self { title, body, value, placeholder, confirm, cancel, check } = self;
+        let on_submit: Rc<dyn Fn(String, &mut Window, &mut App)> = Rc::new(on_submit);
+        let field = cx.new(|cx| PromptField::new(value, placeholder, check, on_submit, window, cx));
+        let focus = std::cell::Cell::new(true);
+        window.open_alert_dialog(cx, move |dialog, window, cx| {
+            if focus.replace(false) {
+                field.read(cx).input.read(cx).focus_handle(cx).focus(window, cx);
+            }
+            let submit = field.clone();
+            let mut dialog = dialog.confirm().title(title.clone()).ok_text(confirm.clone()).cancel_text(cancel.clone()).on_ok(move |_, window, cx| submit.update(cx, |field, cx| field.submit(window, cx)));
+            if let Some(body) = &body {
+                dialog = dialog.description(body.clone());
+            }
+            let field = field.clone();
+            dialog.content(move |content, _, _| content.child(field.clone()))
+        });
+    }
+}
+
+/// The text box of a [`Prompt`], with the reason its value was refused.
+struct PromptField {
+    input: Entity<InputState>,
+    error: Option<SharedString>,
+    check: Option<Check>,
+    on_submit: Rc<dyn Fn(String, &mut Window, &mut App)>,
+    /// Set once the value is handed on: Enter reaches both the text box
+    /// and the dialog, and the value goes only once.
+    submitted: bool,
+    _subscription: Subscription,
+}
+
+impl PromptField {
+    fn new(
+        value: SharedString,
+        placeholder: Option<SharedString>,
+        check: Option<Check>,
+        on_submit: Rc<dyn Fn(String, &mut Window, &mut App)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let input = cx.new(|cx| {
+            let mut input = InputState::new(window, cx);
+            if let Some(placeholder) = placeholder {
+                input = input.placeholder(placeholder);
+            }
+            input.set_value(value, window, cx);
+            input.select_all(window, cx);
+            input
+        });
+        let subscription = cx.subscribe_in(&input, window, |this, _, event: &InputEvent, window, cx| match event {
+            // Enter submits, and closes the dialog if the value passes.
+            InputEvent::PressEnter { .. } => {
+                if this.submit(window, cx) {
+                    window.close_dialog(cx);
+                }
+            }
+            InputEvent::Change if this.error.is_some() => {
+                this.error = None;
+                cx.notify();
+            }
+            _ => {}
+        });
+        Self { input, error: None, check, on_submit, submitted: false, _subscription: subscription }
+    }
+
+    /// Hands the value on if it passes the check; says whether it did.
+    fn submit(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.submitted {
+            return true;
+        }
+        let text = self.input.read(cx).value().to_string();
+        if let Some(error) = self.check.as_ref().and_then(|check| check(&text)) {
+            self.error = Some(error);
+            cx.notify();
+            return false;
+        }
+        self.submitted = true;
+        (self.on_submit)(text, window, cx);
+        true
+    }
+}
+
+impl Render for PromptField {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("orba-prompt")
+            .test_support()
+            .v_flex()
+            .gap_1()
+            .w_full()
+            .child(Input::new(&self.input))
+            .children(self.error.clone().map(|error| div().id("orba-prompt-error").test_support().text_sm().text_color(cx.theme().danger).child(error)))
+    }
 }

@@ -267,6 +267,7 @@ Something about each of many items (the tab last shown for each request) is kept
 | `EmptyState`, `Loading` | `orba::ui::{EmptyState, Loading}` | What a view shows with nothing in it, and while it waits |
 | `Notice` | `orba::ui::Notice` | `Notice::error("id", message).title("What failed").action(button)`; also `warning`, `info`, `success`; `.banner()`, `.on_dismiss(..)` |
 | Confirming | `orba::dialog::{confirm_delete, confirm_discard, Confirm}` | Ask before destroying something |
+| Asking for one value | `orba::dialog::Prompt` | A count, a name: one text box, an optional check, Enter submits |
 | `Card` | `orba::ui::{Card, CardHeader, CardTitle, CardContent, CardFooter}` | A bordered panel |
 | Headings | `orba::ui::typography::{h1, h2, h3, p, muted}` | `muted("text", cx)` |
 | `TabBar`, `Tab` | `orba::ui::tab::{Tab, TabBar}` | `.selected_index(n).on_click(cx.listener(|this, index: &usize, _, cx| ...))` |

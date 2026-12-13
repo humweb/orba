@@ -401,3 +401,59 @@ fn a_job_says_what_it_is_doing_and_a_loader_can_be_failed_outright(cx: &mut Test
     list.update(cx, |list, cx| list.fail("The file could not be read.", cx));
     list.read_with(cx, |list, _| assert_eq!(list.error().unwrap(), "The file could not be read."));
 }
+
+/// A view with a button that asks for a replica count, recording what was given.
+struct Scaler {
+    given: Vec<String>,
+}
+
+impl Render for Scaler {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity();
+        div().size_full().child(Button::new("scale").label("Scale").on_click(move |_, window, cx| {
+            let this = this.clone();
+            orba::dialog::Prompt::new("Scale web")
+                .value("2")
+                .confirm_label("Scale")
+                .check(|text| text.trim().parse::<u32>().is_err().then(|| "A whole number".into()))
+                .show(window, cx, move |text, _, cx| this.update(cx, |scaler, _| scaler.given.push(text)));
+        }))
+    }
+}
+
+#[gpui_kit::test]
+fn a_prompt_hands_on_only_a_value_that_passes_its_check(cx: &mut TestAppContext) {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Scaler { given: Vec::new() })).unwrap();
+        (window.into(), view)
+    });
+    let scaler = Fixture { window, view };
+    let type_and = |cx: &mut TestAppContext, text: &str, key: &str| {
+        scaler.in_window(cx, |window, cx| {
+            window.press(&orba::app::shortcut("a"), cx);
+            window.input(text, cx);
+            window.press(key, cx);
+        });
+        cx.run_until_parked();
+    };
+
+    // Cancelling gives nothing.
+    scaler.click(cx, "scale");
+    scaler.click(cx, "cancel");
+    scaler.view.read_with(cx, |scaler, _| assert!(scaler.given.is_empty()));
+
+    // A refused value keeps the dialog open and says why; Enter on a good one submits and closes.
+    scaler.click(cx, "scale");
+    type_and(cx, "many", "enter");
+    assert!(scaler.shown(cx, "orba-prompt-error"));
+    scaler.view.read_with(cx, |scaler, _| assert!(scaler.given.is_empty()));
+    type_and(cx, "4", "enter");
+    scaler.view.read_with(cx, |scaler, _| assert_eq!(scaler.given, ["4"]));
+    assert!(!scaler.shown(cx, "orba-prompt"));
+
+    // The button submits too, with the value it started with.
+    scaler.click(cx, "scale");
+    scaler.click(cx, "ok");
+    scaler.view.read_with(cx, |scaler, _| assert_eq!(scaler.given, ["4", "2"]));
+}

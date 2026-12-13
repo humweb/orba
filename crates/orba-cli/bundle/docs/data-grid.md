@@ -116,6 +116,22 @@ fn describe(cell: &Cell) -> String {
 
 From a local SQLite database: `let (columns, rows) = orba::grid::query(&db, "SELECT ...")?;`. From any database: `orba::grid::from_result(result)`.
 
+### A row's menu
+
+An app adds its own items to the menu a row opens on right-click with `set_row_menu`. The builder is given the row as it was given (whatever the sort or search), so `key_of(row)` names the thing:
+
+```rust
+use orba::kit::*;
+use orba::grid::DataGrid;
+use orba::ui::menu::PopupMenuItem;
+
+fn wire(grid: &mut DataGrid, cx: &mut Context<DataGrid>) {
+    grid.set_row_menu(|row, menu, _window, _cx| menu.item(PopupMenuItem::new("Open").on_click(move |_, _, _| println!("open row {row}"))), cx);
+}
+```
+
+A grid that keeps changes puts its own Duplicate row / Delete row after the app's items. In tests, a read-only grid's cell is `"table-cell-{row}:{column}"` with the row as shown: `window.right_click("table-cell-0:1", cx)`.
+
 ## Editing
 
 ```rust
