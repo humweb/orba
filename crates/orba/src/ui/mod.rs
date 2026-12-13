@@ -14,6 +14,7 @@ mod choice;
 mod drawer;
 mod editor_area;
 mod fields;
+pub mod chart;
 pub mod layout;
 mod notice;
 mod page;
