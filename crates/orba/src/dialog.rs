@@ -274,3 +274,150 @@ impl Render for PromptField {
             .children(self.error.clone().map(|error| div().id("orba-prompt-error").test_support().text_sm().text_color(cx.theme().danger).child(error)))
     }
 }
+
+/// What submitting a [`Form`] came to.
+pub enum Submit {
+    /// It is done: the dialog closes.
+    Done,
+    /// It cannot be done as it stands: the dialog stays open and says why.
+    Invalid(SharedString),
+    /// It is under way: the dialog waits, then closes if it worked or says
+    /// why it did not. Make it with `cx.spawn(async move |cx| { .. })`.
+    Later(Task<Result<(), SharedString>>),
+}
+
+/// A dialog holding a form the app makes (a view of text boxes, choices,
+/// key/value rows), with a button to submit it and one to cancel.
+///
+/// ```no_run
+/// # use orba::kit::*;
+/// # struct NewNote { title: Entity<orba::ui::input::InputState> }
+/// # impl Render for NewNote { fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement { div() } }
+/// # fn ask(form: Entity<NewNote>, window: &mut Window, cx: &mut App) {
+/// use orba::dialog::{Form, Submit};
+///
+/// Form::new("New note").confirm_label("Create").show(form, window, cx, |form, _window, cx| {
+///     let title = form.read(cx).title.read(cx).value();
+///     if title.is_empty() {
+///         return Submit::Invalid("A note needs a title".into());
+///     }
+///     // Save it here, or return `Submit::Later(task)` for work that takes a while.
+///     Submit::Done
+/// });
+/// # }
+/// ```
+pub struct Form {
+    title: SharedString,
+    confirm: SharedString,
+    cancel: SharedString,
+    width: Pixels,
+}
+
+impl Form {
+    pub fn new(title: impl Into<SharedString>) -> Self {
+        Self { title: title.into(), confirm: t("orba.action.ok"), cancel: t("orba.action.cancel"), width: px(520.) }
+    }
+
+    /// The word on the button that submits: the action's verb, "Create".
+    pub fn confirm_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.confirm = label.into();
+        self
+    }
+
+    pub fn cancel_label(mut self, label: impl Into<SharedString>) -> Self {
+        self.cancel = label.into();
+        self
+    }
+
+    /// How wide the dialog is (520 by default).
+    pub fn width(mut self, width: Pixels) -> Self {
+        self.width = width;
+        self
+    }
+
+    /// Shows the form. `on_submit` runs when the user submits it and says
+    /// whether the dialog may close; nothing happens if they cancel.
+    pub fn show<V: Render>(self, form: Entity<V>, window: &mut Window, cx: &mut App, on_submit: impl Fn(&Entity<V>, &mut Window, &mut App) -> Submit + 'static) {
+        let Self { title, confirm, cancel, width } = self;
+        let typed = form.clone();
+        let frame = cx.new(|_| FormFrame { form: form.into(), error: None, busy: false });
+        let on_submit = Rc::new(on_submit);
+        window.open_alert_dialog(cx, move |dialog, _, _| {
+            let (frame_for_ok, typed, on_submit) = (frame.clone(), typed.clone(), on_submit.clone());
+            let shown = frame.clone();
+            dialog
+                .confirm()
+                .title(title.clone())
+                .width(width)
+                .ok_text(confirm.clone())
+                .cancel_text(cancel.clone())
+                .on_ok(move |_, window, cx| FormFrame::submit(&frame_for_ok, &typed, on_submit.as_ref(), window, cx))
+                .content(move |content, _, _| content.child(shown.clone()))
+        });
+    }
+}
+
+/// A [`Form`]'s view inside its dialog, with the reason it was refused.
+struct FormFrame {
+    form: AnyView,
+    error: Option<SharedString>,
+    busy: bool,
+}
+
+impl FormFrame {
+    /// Submits the form; says whether the dialog may close now.
+    fn submit<V: 'static>(frame: &Entity<FormFrame>, form: &Entity<V>, on_submit: &dyn Fn(&Entity<V>, &mut Window, &mut App) -> Submit, window: &mut Window, cx: &mut App) -> bool {
+        if frame.read(cx).busy {
+            return false;
+        }
+        match on_submit(form, window, cx) {
+            Submit::Done => true,
+            Submit::Invalid(reason) => {
+                frame.update(cx, |frame, cx| {
+                    frame.error = Some(reason);
+                    cx.notify();
+                });
+                false
+            }
+            Submit::Later(task) => {
+                frame.update(cx, |frame, cx| {
+                    frame.busy = true;
+                    frame.error = None;
+                    cx.notify();
+                });
+                let frame = frame.downgrade();
+                window
+                    .spawn(cx, async move |cx| {
+                        let result = task.await;
+                        let _ = cx.update(|window, cx| {
+                            let still_open = frame.update(cx, |frame, cx| {
+                                frame.busy = false;
+                                if let Err(reason) = &result {
+                                    frame.error = Some(reason.clone());
+                                }
+                                cx.notify();
+                            });
+                            if still_open.is_ok() && result.is_ok() {
+                                window.close_dialog(cx);
+                            }
+                        });
+                    })
+                    .detach();
+                false
+            }
+        }
+    }
+}
+
+impl Render for FormFrame {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("orba-form")
+            .test_support()
+            .v_flex()
+            .gap_2()
+            .w_full()
+            .child(self.form.clone())
+            .children(self.error.clone().map(|error| div().id("orba-form-error").test_support().text_sm().text_color(cx.theme().danger).child(error)))
+    }
+}

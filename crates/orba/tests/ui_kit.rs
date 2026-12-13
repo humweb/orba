@@ -457,3 +457,83 @@ fn a_prompt_hands_on_only_a_value_that_passes_its_check(cx: &mut TestAppContext)
     scaler.click(cx, "ok");
     scaler.view.read_with(cx, |scaler, _| assert_eq!(scaler.given, ["4", "2"]));
 }
+
+/// A form with one text box.
+struct NoteForm {
+    title: Entity<orba::ui::input::InputState>,
+}
+
+impl Render for NoteForm {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(orba::ui::input::Input::new(&self.title))
+    }
+}
+
+/// A view with a button that opens the form; what was submitted is kept, and how many tries.
+struct Notebook {
+    saved: Vec<String>,
+    tries: usize,
+    form: Option<Entity<NoteForm>>,
+}
+
+impl Render for Notebook {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let this = cx.entity();
+        div().size_full().child(Button::new("new").label("New").on_click(move |_, window, cx| {
+            let this = this.clone();
+            let form = cx.new(|cx| NoteForm { title: cx.new(|cx| orba::ui::input::InputState::new(window, cx)) });
+            this.update(cx, |book, _| book.form = Some(form.clone()));
+            orba::dialog::Form::new("New note").confirm_label("Create").show(form, window, cx, move |form, _, cx| {
+                use orba::dialog::Submit;
+                let title = form.read(cx).title.read(cx).value().to_string();
+                if title.is_empty() {
+                    return Submit::Invalid("A note needs a title".into());
+                }
+                let first = this.update(cx, |book, _| {
+                    book.tries += 1;
+                    book.tries == 1
+                });
+                let this = this.clone();
+                // The first try fails on the "server"; the next one saves.
+                Submit::Later(cx.spawn(async move |cx| {
+                    if first {
+                        return Err("The server is busy".into());
+                    }
+                    let _ = this.update(cx, |book, _| book.saved.push(title));
+                    Ok(())
+                }))
+            });
+        }))
+    }
+}
+
+#[gpui_kit::test]
+fn a_form_closes_only_once_what_was_submitted_is_done(cx: &mut TestAppContext) {
+    let (window, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let (window, view) = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Notebook { saved: Vec::new(), tries: 0, form: None })).unwrap();
+        (window.into(), view)
+    });
+    let book = Fixture { window, view };
+    book.click(cx, "new");
+    assert!(book.shown(cx, "orba-form"));
+
+    // Nothing typed: refused, and the dialog says why.
+    book.click(cx, "ok");
+    assert!(book.shown(cx, "orba-form-error"));
+
+    let form = book.view.read_with(cx, |book, _| book.form.clone().unwrap());
+    let title = form.read_with(cx, |form, _| form.title.clone());
+    book.in_window(cx, |window, cx| title.update(cx, |title, cx| title.set_value("Groceries", window, cx)));
+    cx.run_until_parked();
+
+    // The work fails: still open, with its reason.
+    book.click(cx, "ok");
+    assert!(book.shown(cx, "orba-form") && book.shown(cx, "orba-form-error"));
+    book.view.read_with(cx, |book, _| assert!(book.saved.is_empty()));
+
+    // It works: saved, and the dialog is gone.
+    book.click(cx, "ok");
+    book.view.read_with(cx, |book, _| assert_eq!(book.saved, ["Groceries"]));
+    assert!(!book.shown(cx, "orba-form"));
+}

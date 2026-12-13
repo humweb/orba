@@ -268,6 +268,7 @@ Something about each of many items (the tab last shown for each request) is kept
 | `Notice` | `orba::ui::Notice` | `Notice::error("id", message).title("What failed").action(button)`; also `warning`, `info`, `success`; `.banner()`, `.on_dismiss(..)` |
 | Confirming | `orba::dialog::{confirm_delete, confirm_discard, Confirm}` | Ask before destroying something |
 | A status or a label | `orba::ui::{pill, chip}` | `pill` tints a short status with its `Tone`; `chip` is a quiet `key=value` or tag |
+| A form in a dialog | `orba::dialog::{Form, Submit}` | The app's own form view; submitting returns `Done`, `Invalid(why)` or `Later(task)`, and the dialog closes only once it worked |
 | Asking for one value | `orba::dialog::Prompt` | A count, a name: one text box, an optional check, Enter submits |
 | `Card` | `orba::ui::{Card, CardHeader, CardTitle, CardContent, CardFooter}` | A bordered panel |
 | Headings | `orba::ui::typography::{h1, h2, h3, p, muted}` | `muted("text", cx)` |
