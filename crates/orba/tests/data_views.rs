@@ -10,7 +10,7 @@ use std::time::Instant;
 use orba::grid::{Cell, CellEdit, CellKind, DataGrid, GridColumn, GridEvent, RowChange, SortOrder};
 use orba::logs::LogView;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-use gpui_kit::{AnyWindowHandle, App, AppContext as _, Bounds, Entity, Point, Render, TestAppContext, Window, WindowBounds, WindowOptions, px, size};
+use gpui_kit::{AnyWindowHandle, App, AppContext as _, Bounds, Entity, Point, Render, SharedString, TestAppContext, Window, WindowBounds, WindowOptions, px, size};
 
 fn open<V: Render>(cx: &mut TestAppContext, build: impl FnOnce(&mut Window, &mut gpui_kit::Context<V>) -> V + 'static) -> (AnyWindowHandle, Entity<V>) {
     cx.update(|cx| {
@@ -1340,4 +1340,67 @@ fn shortcuts_undo_redo_and_change_rows_in_a_grid_keeping_changes(cx: &mut TestAp
     cx.run_until_parked();
     assert_eq!(*saves.borrow(), 1);
     assert_eq!(value(cx, &grid, 1, 1), Cell::Int(8));
+}
+
+/// Rows with keys, as a stream of changes (a Kubernetes watch, a feed) gives them.
+fn keyed(name: &str, score: i64) -> (SharedString, Vec<Cell>) {
+    (SharedString::from(name.to_lowercase()), vec![name.into(), score.into()])
+}
+
+#[gpui_kit::test]
+fn keyed_rows_change_in_place_and_keep_the_sort_search_and_chosen_row(cx: &mut TestAppContext) {
+    let (_, grid) = open(cx, DataGrid::new);
+    let announced = Rc::new(std::cell::Cell::new(0));
+    let count = announced.clone();
+    cx.update(|cx| {
+        cx.subscribe(&grid, move |_, event: &GridEvent, _| {
+            if matches!(event, GridEvent::RowSelected(_)) {
+                count.set(count.get() + 1);
+            }
+        })
+        .detach()
+    });
+    grid.update(cx, |grid, cx| {
+        grid.set_data(vec![GridColumn::new("name", "Name"), GridColumn::new("score", "Score")], Vec::new(), cx);
+        grid.upsert_rows(vec![keyed("Ada", 3), keyed("Grace", 1), keyed("Linus", 2)], cx);
+        grid.sort_by(Some((1, SortOrder::Ascending)), cx);
+    });
+    assert_eq!(names(cx, &grid), ["Grace", "Linus", "Ada"]);
+    let grace = grid.read_with(cx, |grid, cx| grid.row_of("grace", cx)).unwrap();
+    grid.update(cx, |grid, cx| grid.select(grace, cx));
+    cx.run_until_parked();
+    assert_eq!(announced.get(), 1);
+
+    // Grace's score changes and a new row arrives: the sort places both,
+    // and Grace stays chosen without being announced again.
+    grid.update(cx, |grid, cx| grid.upsert_rows(vec![keyed("Grace", 9), keyed("Barbara", 0)], cx));
+    cx.run_until_parked();
+    assert_eq!(names(cx, &grid), ["Barbara", "Linus", "Ada", "Grace"]);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected_key(cx)), Some("grace".into()));
+    assert_eq!(announced.get(), 1, "the same row staying chosen is not news");
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.row_count(cx)), 4);
+
+    // Removing a row before Grace renumbers her; her key still finds her.
+    grid.update(cx, |grid, cx| grid.remove_rows(&["ada".into(), "nobody".into()], cx));
+    assert_eq!(names(cx, &grid), ["Barbara", "Linus", "Grace"]);
+    let grace = grid.read_with(cx, |grid, cx| grid.row_of("grace", cx)).unwrap();
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(grace));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.key_of(grace, cx)), Some("grace".into()));
+
+    // A search in force covers rows that change and rows that arrive.
+    grid.update(cx, |grid, cx| {
+        grid.set_filter("a", cx);
+        grid.upsert_rows(vec![keyed("Linus", 4), keyed("Alan", 5)], cx);
+    });
+    assert_eq!(names(cx, &grid), ["Barbara", "Alan", "Grace"]);
+    grid.update(cx, |grid, cx| grid.upsert_rows(vec![("barbara".into(), vec!["Bob".into(), 0.into()])], cx));
+    assert_eq!(names(cx, &grid), ["Alan", "Grace"], "Bob no longer matches the search");
+
+    // A full list starting over drops what it no longer holds, and keeps Grace chosen.
+    grid.update(cx, |grid, cx| {
+        grid.set_filter("", cx);
+        grid.replace_keyed_rows(vec![keyed("Grace", 9), keyed("Edsger", 7)], cx);
+    });
+    assert_eq!(names(cx, &grid), ["Edsger", "Grace"]);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected_key(cx)), Some("grace".into()));
 }

@@ -11,7 +11,7 @@ This file records what is built, what is left, and the known limits of what is b
 | UI | `orba` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
 | App shell | `orba::shell` | Sidebar navigation, pages that keep their state, command palette, status line |
 | Chat | `orba::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
-| Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
+| Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, rows kept up to date by key from a stream of changes, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; themes an app ships and the pair it starts in; the user's own themes in a folder every Orba app shares and watches, imported, exported, deleted, or made in the theme editor; a JSON Schema for theme files; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
 | Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, `Notice` (a message with the button that puts it right), tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
 | Editor pieces | `orba::ui` | `Tabs` and `TabStrip` for open documents, `TreeState` and `TreeView` for a list with folders and a filter, `Drawer` for a panel under a page, `Pairs` for a table of keys and values, `Fields` for a form's text boxes, `Choice` for options with a mark, a group or switched off |
@@ -134,6 +134,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Shortcuts were pressed for real on macOS only. Their Ctrl forms for Windows and Linux are bound but untested.
 - The time editor works in whole seconds. The date-and-time editor picks the day from the calendar; the time is typed. Neither offers a time zone.
 - Rows added to a grid stay at the bottom until saved. Pending changes live in memory: replacing the grid's data, or quitting, drops them.
+- Rows given by key (`upsert_rows`, `remove_rows`) are arranged again in full for each call, sort included: a call per burst of changes, not per change. Removing rows renumbers those after them. Keyed rows and kept changes do not mix: keyed rows drop the changes.
 - The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.
 - There is no Orba wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.
 - The database client's SQL box is a single line, with no highlighting or completion.

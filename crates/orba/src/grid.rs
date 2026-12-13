@@ -30,7 +30,7 @@
 //! ```
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::calendar::{Calendar, CalendarEvent, CalendarState};
@@ -435,6 +435,11 @@ pub struct Rows {
     /// Whether each column holds only numbers, and so lines up on the right.
     numeric: Vec<bool>,
     rows: Vec<Vec<Cell>>,
+    /// Each row's key, when the rows were given with keys (see
+    /// [`DataGrid::upsert_rows`]); empty otherwise.
+    keys: Vec<SharedString>,
+    /// Where each key's row is in `rows`.
+    by_key: HashMap<SharedString, usize>,
     /// The rows on screen, top to bottom, as positions in `rows`.
     order: Vec<usize>,
     sort: Option<(usize, SortOrder)>,
@@ -466,6 +471,9 @@ pub struct Rows {
     /// Set when an edit ends by the keyboard or a pick, so that the
     /// grid takes the keyboard back and the next key works.
     refocus: bool,
+    /// Set while keyed rows put the chosen row back where it moved to:
+    /// the same row stays chosen, so nothing is announced.
+    reselecting: bool,
 }
 
 enum Outgoing {
@@ -519,6 +527,29 @@ enum Editor {
 
 /// Keeps one cell's text from running into the next in a row's search text.
 const CELL_BREAK: char = '\u{1f}';
+
+/// A row's cells as one lower-case string for searching, written straight
+/// into one string with no intermediate text for each cell.
+fn haystack(row: &[Cell]) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(row.len() * 12);
+    for cell in row {
+        match cell {
+            Cell::Null => text.push_str("null"),
+            Cell::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
+            Cell::Int(value) => drop(write!(text, "{value}")),
+            Cell::Float(value) => drop(write!(text, "{value}")),
+            Cell::Text(value) if value.is_ascii() => {
+                let start = text.len();
+                text.push_str(value);
+                text[start..].make_ascii_lowercase();
+            }
+            Cell::Text(value) => text.extend(value.chars().flat_map(char::to_lowercase)),
+        }
+        text.push(CELL_BREAK);
+    }
+    text
+}
 
 /// A cell reduced to what sorting compares, worked out once per row
 /// rather than on every comparison. The order is: nothing first, then
@@ -881,6 +912,66 @@ impl Rows {
         }
     }
 
+    /// Forgets the rows' keys: rows given without keys replaced them.
+    fn forget_keys(&mut self) {
+        self.keys.clear();
+        self.by_key.clear();
+    }
+
+    /// Adds or replaces rows by key. Search text already worked out is
+    /// kept up to date rather than worked out again for every row.
+    fn upsert(&mut self, rows: Vec<(SharedString, Vec<Cell>)>) {
+        if self.keys.len() != self.rows.len() {
+            // Rows given without keys are replaced by keyed ones.
+            self.rows.clear();
+            self.haystacks.clear();
+            self.forget_keys();
+        }
+        let searchable = self.haystacks.len() == self.rows.len();
+        for (key, mut cells) in rows {
+            cells.resize(self.columns.len(), Cell::Null);
+            match self.by_key.get(&key) {
+                Some(&row) => {
+                    if searchable {
+                        self.haystacks[row] = haystack(&cells);
+                    }
+                    self.rows[row] = cells;
+                }
+                None => {
+                    if searchable {
+                        self.haystacks.push(haystack(&cells));
+                    }
+                    self.by_key.insert(key.clone(), self.rows.len());
+                    self.keys.push(key);
+                    self.rows.push(cells);
+                }
+            }
+        }
+        self.editing = None;
+        self.arrange();
+    }
+
+    /// Removes rows by key; keys not in the grid are passed over. The rows
+    /// after a removed one move up a number, keeping their order.
+    fn remove(&mut self, keys: &[SharedString]) {
+        let gone: HashSet<usize> = keys.iter().filter_map(|key| self.by_key.get(key).copied()).collect();
+        if gone.is_empty() {
+            return;
+        }
+        let searchable = self.haystacks.len() == self.rows.len();
+        let mut row = 0;
+        self.rows.retain(|_| (!gone.contains(&row), row += 1).0);
+        row = 0;
+        self.keys.retain(|_| (!gone.contains(&row), row += 1).0);
+        if searchable {
+            row = 0;
+            self.haystacks.retain(|_| (!gone.contains(&row), row += 1).0);
+        }
+        self.by_key = self.keys.iter().enumerate().map(|(row, key)| (key.clone(), row)).collect();
+        self.editing = None;
+        self.arrange();
+    }
+
     /// Forgets everything worked out from the rows, because they changed.
     fn rows_changed(&mut self) {
         // A cell being edited may no longer be where it was.
@@ -897,32 +988,7 @@ impl Rows {
         if self.haystacks.len() == self.rows.len() {
             return;
         }
-        use std::fmt::Write as _;
-        self.haystacks = self
-            .rows
-            .iter()
-            .map(|row| {
-                // Written straight into one string per row, with no
-                // intermediate text for each cell.
-                let mut text = String::with_capacity(row.len() * 12);
-                for cell in row {
-                    match cell {
-                        Cell::Null => text.push_str("null"),
-                        Cell::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
-                        Cell::Int(value) => drop(write!(text, "{value}")),
-                        Cell::Float(value) => drop(write!(text, "{value}")),
-                        Cell::Text(value) if value.is_ascii() => {
-                            let start = text.len();
-                            text.push_str(value);
-                            text[start..].make_ascii_lowercase();
-                        }
-                        Cell::Text(value) => text.extend(value.chars().flat_map(char::to_lowercase)),
-                    }
-                    text.push(CELL_BREAK);
-                }
-                text
-            })
-            .collect();
+        self.haystacks = self.rows.iter().map(|row| haystack(row)).collect();
     }
 
     /// Works out which rows show and in what order, from scratch.
@@ -1502,6 +1568,8 @@ impl DataGrid {
             columns: Vec::new(),
             numeric: Vec::new(),
             rows: Vec::new(),
+            keys: Vec::new(),
+            by_key: HashMap::new(),
             order: Vec::new(),
             sort: None,
             filter: String::new(),
@@ -1516,6 +1584,7 @@ impl DataGrid {
             redo: Vec::new(),
             cursor: None,
             refocus: false,
+            reselecting: false,
         };
         let table = cx.new(|cx| TableState::new(rows, window, cx));
         // What happens inside the table is left by it for the grid to announce.
@@ -1558,11 +1627,14 @@ impl DataGrid {
                 TableEvent::SelectRow(row) => {
                     if let Some(row) = original(*row, cx) {
                         // The keyboard's cell goes with the chosen row, keeping its column.
-                        table.update(cx, |table, _| {
+                        let reselected = table.update(cx, |table, _| {
                             let data = table.delegate_mut();
                             data.cursor = Some((row, data.cursor.map_or(0, |(_, column)| column)));
+                            std::mem::take(&mut data.reselecting)
                         });
-                        cx.emit(GridEvent::RowSelected(row));
+                        if !reselected {
+                            cx.emit(GridEvent::RowSelected(row));
+                        }
                     }
                 }
                 TableEvent::DoubleClickedRow(row) => {
@@ -1594,6 +1666,7 @@ impl DataGrid {
             data.columns = columns;
             data.numeric = numeric;
             data.rows = rows;
+            data.forget_keys();
             data.sort = None;
             data.loading = false;
             data.forget_changes();
@@ -1616,6 +1689,7 @@ impl DataGrid {
                 row.resize(data.columns.len(), Cell::Null);
             }
             data.rows = rows;
+            data.forget_keys();
             data.loading = false;
             data.forget_changes();
             data.rows_changed();
@@ -2007,10 +2081,84 @@ impl DataGrid {
                 row.resize(data.columns.len(), Cell::Null);
             }
             data.rows.extend(rows);
+            data.forget_keys();
             data.rows_changed();
             // The chosen row may have moved under the sort.
             match selected.and_then(|row| table.delegate().order.iter().position(|&shown| shown == row)) {
                 Some(view_row) => table.set_selected_row(view_row, cx),
+                None => table.clear_selection(cx),
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Adds rows that each have a key of their own (a record's id), or
+    /// replaces the row already there with that key: what a view kept up
+    /// to date by a stream of changes wants. The sort, the search, the
+    /// scroll position and the chosen row stay; a new row takes its place
+    /// in the sort. Rows given earlier without keys are replaced. Changes
+    /// being kept ([`track_changes`](Self::track_changes)) are dropped.
+    ///
+    /// Give a burst of changes in one call: the rows are arranged once.
+    pub fn upsert_rows(&mut self, rows: Vec<(SharedString, Vec<Cell>)>, cx: &mut Context<Self>) {
+        self.keyed(cx, |data| data.upsert(rows));
+    }
+
+    /// Removes the rows with these keys, keeping the view as
+    /// [`upsert_rows`](Self::upsert_rows) does. Rows after a removed one
+    /// move up a number: hold on to a row by its key, not its number.
+    pub fn remove_rows(&mut self, keys: &[SharedString], cx: &mut Context<Self>) {
+        self.keyed(cx, |data| data.remove(keys));
+    }
+
+    /// Replaces every row with these keyed rows, keeping the view: a full
+    /// list arriving (a watch starting over) where earlier rows may be gone.
+    pub fn replace_keyed_rows(&mut self, rows: Vec<(SharedString, Vec<Cell>)>, cx: &mut Context<Self>) {
+        self.keyed(cx, |data| {
+            let fresh: HashSet<&SharedString> = rows.iter().map(|(key, _)| key).collect();
+            let stale: Vec<SharedString> = data.keys.iter().filter(|key| !fresh.contains(key)).cloned().collect();
+            if data.keys.len() != data.rows.len() {
+                data.rows.clear();
+                data.haystacks.clear();
+                data.forget_keys();
+            }
+            data.remove(&stale);
+            data.upsert(rows);
+        });
+    }
+
+    /// A row's key, if the rows were given with keys.
+    pub fn key_of(&self, row: usize, cx: &App) -> Option<SharedString> {
+        self.table.read(cx).delegate().keys.get(row).cloned()
+    }
+
+    /// The row with this key, numbered as the rows now stand.
+    pub fn row_of(&self, key: &str, cx: &App) -> Option<usize> {
+        self.table.read(cx).delegate().by_key.get(key).copied()
+    }
+
+    /// The key of the chosen row.
+    pub fn selected_key(&self, cx: &App) -> Option<SharedString> {
+        self.selected(cx).and_then(|row| self.key_of(row, cx))
+    }
+
+    /// Changes keyed rows and keeps the chosen row chosen, by its key.
+    fn keyed(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Rows)) {
+        let selected = self.selected_key(cx);
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            data.loading = false;
+            data.forget_changes();
+            change(data);
+            let data = table.delegate();
+            let view_row = selected.and_then(|key| data.by_key.get(&key).copied()).and_then(|row| data.order.iter().position(|&shown| shown == row));
+            match view_row {
+                Some(view_row) if table.selected_row() == Some(view_row) => {}
+                Some(view_row) => {
+                    table.delegate_mut().reselecting = true;
+                    table.set_selected_row(view_row, cx);
+                }
                 None => table.clear_selection(cx),
             }
             cx.notify();

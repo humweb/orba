@@ -49,6 +49,10 @@ Rows are numbered as they were given, whatever the sort or search on screen. `gr
 | Replace everything (drops pending changes) | `set_data(columns, rows, cx)` | |
 | Refresh rows, keeping the user's sort and search (drops pending changes) | `set_rows(rows, cx)` | |
 | Add a page of rows | `append_rows(rows, cx)` | |
+| Add or replace rows by key, keeping the view | `upsert_rows(vec![(key, cells)], cx)` | |
+| Remove rows by key | `remove_rows(&[key], cx)` | |
+| Replace all rows by key (a full list arrives again) | `replace_keyed_rows(rows, cx)` | |
+| A row's key; the row with a key; the chosen row's key | `key_of(n, cx)`, `row_of(key, cx)`, `selected_key(cx)` | `Option<..>` |
 | Search every column | `set_filter("text", cx)` | |
 | Sort from code | `sort_by(Some((column, SortOrder::Ascending)), cx)` | |
 | Show a placeholder while loading | `set_loading(true, cx)` | |
@@ -60,7 +64,38 @@ Rows are numbered as they were given, whatever the sort or search on screen. `gr
 | The rows on screen, top to bottom | `shown_rows(cx)` | `Vec<usize>` |
 | Export what is on screen | `to_csv(cx)` | `String` |
 
-A cell is one of five things. This is every case:
+### Rows that change while shown
+
+When rows arrive as a stream of changes (a watch on a server, a feed), give each row a key, its record's id, and hand the grid each burst of changes as it comes. The sort, the search, the scroll position and the chosen row stay put; a changed row moves to its new place in the sort.
+
+```rust
+use orba::grid::{Cell, DataGrid};
+use orba::kit::*;
+
+enum Change {
+    Upserted { id: SharedString, name: String, restarts: i64 },
+    Deleted { id: SharedString },
+}
+
+fn apply(grid: &Entity<DataGrid>, changes: Vec<Change>, cx: &mut App) {
+    let mut upserts: Vec<(SharedString, Vec<Cell>)> = Vec::new();
+    let mut removals = Vec::new();
+    for change in changes {
+        match change {
+            Change::Upserted { id, name, restarts } => upserts.push((id, vec![name.into(), restarts.into()])),
+            Change::Deleted { id } => removals.push(id),
+        }
+    }
+    grid.update(cx, |grid, cx| {
+        grid.upsert_rows(upserts, cx);
+        grid.remove_rows(&removals, cx);
+    });
+}
+```
+
+Removing a row moves the rows after it up a number, so hold on to a row by its key (`selected_key`, `row_of`) rather than its number. When the whole list arrives again, `replace_keyed_rows` drops the rows it no longer holds. Keyed rows are for showing; changes being kept for saving are dropped when they arrive.
+
+ This is every case:
 
 ```rust
 use orba::grid::Cell;
