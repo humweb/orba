@@ -108,9 +108,13 @@ fn describe(cell: &Cell) -> String {
         Cell::Float(number) => format!("{number}"),
         // A SharedString: `text.to_string()` for a String, `text.as_ref()` for a &str.
         Cell::Text(text) => text.to_string(),
+        // A short status drawn as a pill in its tone: `Cell::status("Running", Tone::Success)`.
+        Cell::Status(text, _tone) => text.to_string(),
     }
 }
 ```
+
+A `Cell::Status` sorts, searches and exports by its text and is not edited in place. In tests it is `("orba-grid-status", row * 4096 + column)` with the row as shown, and its label is its text.
 
 `cell.text()` gives any cell as the text the user sees (`NULL` for no value).
 

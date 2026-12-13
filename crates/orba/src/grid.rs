@@ -124,6 +124,9 @@ pub enum Cell {
     Int(i64),
     Float(f64),
     Text(SharedString),
+    /// A short status ("Running", "Failed"), drawn as a pill in its tone.
+    /// Sorted, searched and exported by its text; not edited in place.
+    Status(SharedString, crate::ui::Tone),
 }
 
 impl Cell {
@@ -134,8 +137,13 @@ impl Cell {
             Cell::Bool(value) => if *value { "true" } else { "false" }.into(),
             Cell::Int(value) => value.to_string().into(),
             Cell::Float(value) => value.to_string().into(),
-            Cell::Text(value) => value.clone(),
+            Cell::Text(value) | Cell::Status(value, _) => value.clone(),
         }
+    }
+
+    /// A status shown as a pill in `tone`.
+    pub fn status(text: impl Into<SharedString>, tone: crate::ui::Tone) -> Self {
+        Cell::Status(text.into(), tone)
     }
 
     fn is_number(&self) -> bool {
@@ -572,12 +580,12 @@ fn haystack(row: &[Cell]) -> String {
             Cell::Bool(value) => text.push_str(if *value { "true" } else { "false" }),
             Cell::Int(value) => drop(write!(text, "{value}")),
             Cell::Float(value) => drop(write!(text, "{value}")),
-            Cell::Text(value) if value.is_ascii() => {
+            Cell::Text(value) | Cell::Status(value, _) if value.is_ascii() => {
                 let start = text.len();
                 text.push_str(value);
                 text[start..].make_ascii_lowercase();
             }
-            Cell::Text(value) => text.extend(value.chars().flat_map(char::to_lowercase)),
+            Cell::Text(value) | Cell::Status(value, _) => text.extend(value.chars().flat_map(char::to_lowercase)),
         }
         text.push(CELL_BREAK);
     }
@@ -613,14 +621,18 @@ impl SortKey {
             Some(Cell::Bool(value)) => SortKey::Bool(*value),
             Some(Cell::Int(value)) => SortKey::Number(*value as f64),
             Some(Cell::Float(value)) => SortKey::Number(*value),
-            Some(Cell::Text(text)) => SortKey::Text(text.to_lowercase(), text.clone()),
+            Some(Cell::Text(text) | Cell::Status(text, _)) => SortKey::Text(text.to_lowercase(), text.clone()),
         }
     }
 }
 
 impl Rows {
     fn can_edit(&self, row: usize, column: usize) -> bool {
-        self.editable && self.columns.get(column).is_some_and(|column| column.editable && column.kind != CellKind::Age) && !self.states.get(&row).is_some_and(|state| state.deleted || state.gone)
+        self.editable
+            && self.columns.get(column).is_some_and(|column| column.editable && column.kind != CellKind::Age)
+            && !self.states.get(&row).is_some_and(|state| state.deleted || state.gone)
+            // A status is the app's to set, not the user's.
+            && !matches!(self.rows.get(row).and_then(|cells| cells.get(column)), Some(Cell::Status(..)))
     }
 
     /// Puts an editor in a cell, of the sort its column calls for,
@@ -1467,7 +1479,19 @@ impl TableDelegate for Rows {
             (Cell::Int(moment), _) if spec.is_some_and(|spec| spec.kind == CellKind::Age) => crate::format::age(crate::format::now_unix() - moment),
             _ => cell.text(),
         };
-        let text = div().truncate().when(cell == Cell::Null, |this| this.text_color(muted.opacity(0.6))).when(deleted, |this| this.line_through().text_color(muted)).child(shown.clone());
+        let text = match &cell {
+            // A status is a pill in its tone, named for tests by the row as shown and the column.
+            Cell::Status(_, tone) => div()
+                .id(("orba-grid-status", row * 4096 + column))
+                .test_support()
+                .aria_label(shown.clone())
+                .flex()
+                .min_w_0()
+                .child(crate::ui::pill(shown.clone(), *tone, cx).truncate())
+                .when(deleted, |this| this.line_through())
+                .into_any_element(),
+            _ => div().truncate().when(cell == Cell::Null, |this| this.text_color(muted.opacity(0.6))).when(deleted, |this| this.line_through().text_color(muted)).child(shown.clone()).into_any_element(),
+        };
         let Some(original) = original.filter(|_| self.editable) else {
             return if changed { marked(div().w_full()).child(text).into_any_element() } else { text.into_any_element() };
         };
@@ -1562,7 +1586,7 @@ impl From<&Cell> for orba_db::Value {
             Cell::Bool(value) => orba_db::Value::Bool(*value),
             Cell::Int(value) => orba_db::Value::Int(*value),
             Cell::Float(value) => orba_db::Value::Float(*value),
-            Cell::Text(text) => orba_db::Value::Text(text.to_string()),
+            Cell::Text(text) | Cell::Status(text, _) => orba_db::Value::Text(text.to_string()),
         }
     }
 }

@@ -1475,3 +1475,26 @@ fn an_app_adds_its_own_items_to_a_row_s_menu(cx: &mut TestAppContext) {
     assert_eq!(grid.read_with(cx, |grid, cx| grid.row(row, cx).unwrap()[0].text().to_string()), top);
     assert_ne!(row, 0);
 }
+
+#[gpui_kit::test]
+fn a_status_is_drawn_as_a_pill_and_sorts_and_searches_by_its_text(cx: &mut TestAppContext) {
+    use orba::ui::Tone;
+    let (window, grid) = open(cx, DataGrid::new);
+    let columns = vec![GridColumn::new("name", "Name"), GridColumn::new("status", "Status")];
+    let rows = vec![
+        vec!["web".into(), Cell::status("Running", Tone::Success)],
+        vec!["api".into(), Cell::status("CrashLoopBackOff", Tone::Danger)],
+        vec!["job".into(), Cell::status("Completed", Tone::Neutral)],
+    ];
+    grid.update(cx, |grid, cx| {
+        grid.set_data(columns, rows, cx);
+        grid.sort_by(Some((1, SortOrder::Ascending)), cx);
+    });
+    // Completed, CrashLoopBackOff, Running.
+    assert_eq!(names(cx, &grid), ["job", "api", "web"]);
+    // Shown as the text it says, on the row as shown.
+    assert_eq!(in_window(cx, window, |window, _| window.find(("orba-grid-status", 4096usize + 1)).label().map(str::to_owned)), Some("CrashLoopBackOff".into()));
+    grid.update(cx, |grid, cx| grid.set_filter("crash", cx));
+    assert_eq!(names(cx, &grid), ["api"]);
+    assert!(grid.read_with(cx, |grid, cx| grid.to_csv(cx)).contains("CrashLoopBackOff"));
+}
