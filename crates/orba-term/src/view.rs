@@ -40,6 +40,33 @@ pub fn init(cx: &mut App) {
     ]);
 }
 
+/// How every terminal looks and behaves, beyond the theme: set with
+/// [`set_options`] (an app's settings, say); terminals follow at once.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Options {
+    /// The font, instead of the theme's monospace font.
+    pub font_family: Option<SharedString>,
+    /// The font size, instead of the theme's monospace size.
+    pub font_size: Option<Pixels>,
+    /// Copies the selection to the clipboard as soon as it is made.
+    pub copy_on_select: bool,
+}
+
+impl Global for Options {}
+
+/// Sets how every terminal looks and behaves, and redraws the open ones.
+pub fn set_options(options: Options, cx: &mut App) {
+    if cx.try_global::<Options>() != Some(&options) {
+        cx.set_global(options);
+        cx.refresh_windows();
+    }
+}
+
+/// The terminals' options (the defaults until [`set_options`] is called).
+pub fn options(cx: &App) -> Options {
+    cx.try_global::<Options>().cloned().unwrap_or_default()
+}
+
 /// What a terminal tells the view it is in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TerminalEvent {
@@ -301,10 +328,11 @@ impl Render for TerminalView {
             self.colors = Some(colors);
         }
         let theme = cx.theme();
+        let options = cx.try_global::<Options>();
         let style = Style {
             background: theme.background,
-            font: Font { family: theme.mono_font_family.clone(), ..Font::default() },
-            font_size: theme.mono_font_size,
+            font: Font { family: options.and_then(|o| o.font_family.clone()).filter(|f| !f.is_empty()).unwrap_or_else(|| theme.mono_font_family.clone()), ..Font::default() },
+            font_size: options.and_then(|o| o.font_size).unwrap_or(theme.mono_font_size),
             selection: theme.selection,
             caret: theme.caret,
             search: theme.yellow.opacity(0.35),
@@ -342,6 +370,11 @@ impl Render for TerminalView {
                 cx.listener(|this, event: &MouseUpEvent, _, cx| {
                     this.pressed = false;
                     this.mouse(MouseAction::Release, Some(event.button), event.position, event.modifiers);
+                    if cx.try_global::<Options>().is_some_and(|o| o.copy_on_select)
+                        && let Some(text) = this.session.as_ref().and_then(|s| s.selection_text()).filter(|t| !t.is_empty())
+                    {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
                     cx.notify();
                 }),
             )

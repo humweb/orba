@@ -28,7 +28,7 @@ pub mod vt;
 pub use frame::{Cell, CellFlags, Cursor, CursorDefaults, CursorShape, Frame, Highlight, ImageLayer, ImagePlacement, KittyImage, Rgb, SearchStatus};
 pub use libghostty_vt::terminal::ScrollViewport;
 pub use session::{CommandSpec, InputFn, Notify, OutputReader, OutputSender, Remote, Session, SessionConfig, SessionEvent, SessionId, output_channel};
-pub use view::{CONTEXT, TerminalEvent, TerminalView, init};
+pub use view::{CONTEXT, Options, TerminalEvent, TerminalView, init, options, set_options};
 pub use vt::{Geometry, TermColors, Vt};
 
 /// Terminal display width of a character (Ghostty's Unicode tables).

@@ -97,3 +97,17 @@ fn two_versions_are_compared_line_by_line(cx: &mut TestAppContext) {
     });
     assert_eq!(view.read_with(cx, |view, _| view.changes()), 3);
 }
+
+#[gpui_kit::test]
+fn open_code_views_follow_the_options(cx: &mut TestAppContext) {
+    let (window, code) = open(cx);
+    let gutter = |cx: &mut TestAppContext| {
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        code.read_with(cx, |code, cx| code.editor().read(cx).text_origin_offset()).unwrap_or_default()
+    };
+    let numbered = gutter(cx);
+    cx.update(|cx| orba::ui::set_code_options(orba::ui::CodeOptions { line_numbers: false, tab_size: 4 }, cx));
+    let plain = gutter(cx);
+    assert!(plain < numbered, "the gutter was {numbered:?} with line numbers and {plain:?} without");
+    assert_eq!(cx.update(|cx| orba::ui::code_options(cx)).tab_size, 4);
+}

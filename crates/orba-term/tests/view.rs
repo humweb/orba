@@ -130,3 +130,30 @@ fn keys_map_to_the_keys_on_a_us_keyboard() {
     assert_eq!(input.key, Key::C);
     assert!(input.text.is_none(), "control characters come from the encoder");
 }
+
+#[gpui_kit::test]
+fn options_change_the_font_of_open_terminals_and_copy_what_is_selected(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt as _;
+    use gpui_kit::{MouseButton, point};
+    let (window, view, wires) = open(cx);
+    let (cols, _) = view.read_with(cx, |view, _| view.grid_size());
+
+    // A font twice the size: about half the columns.
+    cx.update(|cx| orba_term::set_options(orba_term::Options { font_size: Some(px(26.)), copy_on_select: true, ..Default::default() }, cx));
+    cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+    let (bigger, _) = view.read_with(cx, |view, _| view.grid_size());
+    assert!(bigger < cols * 2 / 3, "{cols} columns, then {bigger}");
+
+    // Dragging over text copies it, with no shortcut.
+    assert!(wires.output.send(b"selected\r\n".to_vec()));
+    wait_for(cx, window, &view, "output", |view| view.screen_text().contains("selected"));
+    let at = |x: f32| point(px(x), px(10.));
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_down(at(1.), MouseButton::Left, cx);
+        window.pointer_move(at(400.), Some(MouseButton::Left), cx);
+        window.pointer_up(at(400.), MouseButton::Left, cx);
+    })
+    .unwrap();
+    let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    assert!(copied.contains("selected"), "copied {copied:?}");
+}

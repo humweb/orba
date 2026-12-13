@@ -366,6 +366,19 @@ fn remote_shell(send_keys: impl FnMut(&[u8]) -> bool + Send + 'static, window: &
 
 Cmd-C, Cmd-V, Cmd-A and Cmd-K (Ctrl-Shift and the letter elsewhere) copy, paste, select all and clear; other Cmd shortcuts are left to the app. `examples/terminal` is a window running the shell.
 
+Every terminal follows `orba::term::set_options`: a font and size other than the theme's monospace ones, and copying the selection as soon as it is made. Open terminals change at once, so an app can keep these in its settings and pass them on whenever they change:
+
+```rust
+use orba::kit::*;
+
+fn terminal_settings(font: &str, size: f64, copy_on_select: bool, cx: &mut App) {
+    orba::term::set_options(
+        orba::term::Options { font_family: (!font.is_empty()).then(|| font.to_owned().into()), font_size: Some(px(size as f32)), copy_on_select },
+        cx,
+    );
+}
+```
+
 ## Code and differences
 
 `orba::ui::CodeView` is text in a code editor, with what an app editing a document needs around it: whether the text has changed since it was saved, Cmd-S (Ctrl-S elsewhere) to save, and problems marked at their lines. Highlighting needs Orba's `code` feature and the language's GPUI Kit feature, such as `gpui-kit = { version = "0.11", features = ["tree-sitter-yaml"] }`; without them the text is plain.
@@ -397,5 +410,7 @@ fn manifest(window: &mut Window, cx: &mut App) -> Entity<CodeView> {
 ```
 
 `is_modified` says whether there is anything to save; `set_text` loads the document again (it then counts as saved); `read_only(true)` shows text that cannot be changed.
+
+`orba::ui::set_code_options(CodeOptions { line_numbers, tab_size }, cx)` sets how every code view shows text (line numbers, and the spaces a Tab inserts); open code views follow at once.
 
 `orba::ui::DiffView::new(name, before, after, side_by_side, cx)` shows two versions of a text, side by side or in one column, with the changed words marked: what is about to be saved against what is there now. `orba::ui::unified_diff` gives the same comparison as text.

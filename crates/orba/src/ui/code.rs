@@ -9,7 +9,7 @@
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::component::diff::{Diff, DiffFile, DiffMode, DiffState};
 use gpui_kit::component::highlighter::{Diagnostic, DiagnosticSeverity};
-use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, Position, TabSize};
 use gpui_kit::*;
 
 /// The key context a code view sets; Cmd-S (Ctrl-S elsewhere) is bound in it.
@@ -20,6 +20,43 @@ actions!(orba_code, [SaveCode]);
 /// Binds Cmd-S in code views. `orba::app::init` calls it.
 pub fn init(cx: &mut App) {
     cx.bind_keys([KeyBinding::new(if cfg!(target_os = "macos") { "cmd-s" } else { "ctrl-s" }, SaveCode, Some(CODE_CONTEXT))]);
+}
+
+/// How every code view shows text: set with [`set_options`] (an app's
+/// settings, say); open code views follow at once.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeOptions {
+    /// Numbers the lines in the gutter.
+    pub line_numbers: bool,
+    /// Spaces a Tab inserts and an indent level takes.
+    pub tab_size: usize,
+}
+
+impl Default for CodeOptions {
+    fn default() -> Self {
+        Self { line_numbers: true, tab_size: 2 }
+    }
+}
+
+impl Global for CodeOptions {}
+
+/// Sets how every code view shows text; open ones follow.
+pub fn set_options(options: CodeOptions, cx: &mut App) {
+    if cx.try_global::<CodeOptions>() != Some(&options) {
+        cx.set_global(options);
+    }
+}
+
+/// The code views' options (the defaults until [`set_options`] is called).
+pub fn options(cx: &App) -> CodeOptions {
+    cx.try_global::<CodeOptions>().copied().unwrap_or_default()
+}
+
+fn apply(editor: &Entity<EditorState>, options: CodeOptions, window: &mut Window, cx: &mut App) {
+    editor.update(cx, |editor, cx| {
+        editor.set_line_number(options.line_numbers, window, cx);
+        editor.set_tab_size(TabSize { tab_size: options.tab_size.clamp(1, 16), hard_tabs: false }, cx);
+    });
 }
 
 /// How bad a [`Problem`] is.
@@ -70,7 +107,7 @@ pub struct CodeView {
     /// The text as last saved (or as given), to tell whether it has changed.
     saved: SharedString,
     read_only: bool,
-    _subscription: Subscription,
+    _subscriptions: [Subscription; 2],
 }
 
 impl EventEmitter<CodeEvent> for CodeView {}
@@ -87,18 +124,24 @@ impl CodeView {
     pub fn new(language: impl Into<SharedString>, text: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let text: SharedString = text.into();
         let language = language.into();
+        let options = options(cx);
         let editor = cx.new(|cx| {
-            let mut editor = EditorState::new(window, cx).language(language).line_number(true).soft_wrap(false);
+            let mut editor = EditorState::new(window, cx)
+                .language(language)
+                .line_number(options.line_numbers)
+                .tab_size(TabSize { tab_size: options.tab_size.clamp(1, 16), hard_tabs: false })
+                .soft_wrap(false);
             editor.set_value(text.clone(), window, cx);
             editor
         });
-        let subscription = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
+        let changes = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 cx.emit(CodeEvent::Changed);
                 cx.notify();
             }
         });
-        Self { editor, saved: text, read_only: false, _subscription: subscription }
+        let follow = cx.observe_global_in::<CodeOptions>(window, |this: &mut Self, window, cx| apply(&this.editor, self::options(cx), window, cx));
+        Self { editor, saved: text, read_only: false, _subscriptions: [changes, follow] }
     }
 
     /// Shows the text without letting it be changed.
