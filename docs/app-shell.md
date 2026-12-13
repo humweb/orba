@@ -39,6 +39,21 @@ A page about one thing, reached from where that thing is shown (an account's set
 
 From inside the shell: `shell.open_page("orders", window, cx)`, `shell.set_status(Some("Saved".into()), cx)`.
 
+## Status items
+
+Any part of the app can put a figure or a state at the right of the status line, with an icon, a tooltip and something to do when clicked, without holding the shell. Set it again under the same id to change it; `None` takes it away.
+
+```rust
+use orba::icons::Lucide;
+use orba::kit::*;
+use orba::shell::{StatusItem, set_status_item};
+
+fn show_cost(hourly: f64, cx: &mut App) {
+    let item = StatusItem::new(format!("${hourly:.2}/h")).icon(Lucide::Wallet).tooltip("What this cluster costs").on_click(|_, cx| orba::app::navigate("cost", None, cx));
+    set_status_item("cost", Some(item), cx);
+}
+```
+
 ## Going to a page from anywhere
 
 ```rust

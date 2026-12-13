@@ -179,6 +179,28 @@ fn the_settings_page_is_part_of_the_shell_and_the_status_line_follows_the_model(
 }
 
 #[gpui_kit::test]
+fn parts_of_the_app_put_items_in_the_status_line(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let clicks = Rc::new(Cell::new(0));
+    let counted = clicks.clone();
+    cx.update(|cx| {
+        let item = orba::shell::StatusItem::new("$0.42/h").icon(orba::icons::Lucide::Wallet).tooltip("About $307 a month").on_click(move |_, _| counted.set(counted.get() + 1));
+        orba::shell::set_status_item("cost", Some(item), cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fixture.label(cx, "orba-status-cost"), "$0.42/h");
+    fixture.click(cx, "orba-status-cost");
+    assert_eq!(clicks.get(), 1);
+    // Set again: replaced in place; None: gone.
+    cx.update(|cx| orba::shell::set_status_item("cost", Some(orba::shell::StatusItem::new("$0.50/h")), cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.label(cx, "orba-status-cost"), "$0.50/h");
+    cx.update(|cx| orba::shell::set_status_item("cost", None, cx));
+    cx.run_until_parked();
+    assert!(!fixture.shown(cx, "orba-status-cost"));
+}
+
+#[gpui_kit::test]
 fn the_command_palette_finds_pages_and_plugin_commands(cx: &mut TestAppContext) {
     let fixture = open(cx);
     assert!(!fixture.shown(cx, "orba-palette"));

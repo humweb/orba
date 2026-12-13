@@ -38,6 +38,74 @@ use crate::settings::SettingsPage;
 
 type BuildPage = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 
+/// Something any part of the app shows at the right of the status line: a figure or a state
+/// ("$0.42/h", "3 syncing"), with an icon, that may open something when clicked. Set with
+/// [`set_status_item`].
+///
+/// ```no_run
+/// # use orba::kit::*;
+/// # use orba::icons::Lucide;
+/// # fn show(cx: &mut App) {
+/// let item = orba::shell::StatusItem::new("$0.42/h").icon(Lucide::Wallet).tooltip("About $307 a month").on_click(|_, cx| orba::app::navigate("cost", None, cx));
+/// orba::shell::set_status_item("cost", Some(item), cx);
+/// # }
+/// ```
+#[derive(Clone)]
+pub struct StatusItem {
+    text: SharedString,
+    icon: Option<Lucide>,
+    tooltip: Option<SharedString>,
+    on_click: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
+}
+
+impl StatusItem {
+    pub fn new(text: impl Into<SharedString>) -> Self {
+        Self { text: text.into(), icon: None, tooltip: None, on_click: None }
+    }
+
+    pub fn icon(mut self, icon: Lucide) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// What it means, shown when hovered.
+    pub fn tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    pub fn on_click(mut self, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(run));
+        self
+    }
+}
+
+/// The status items shown, in the order they were first set.
+#[derive(Default)]
+struct StatusItems(Vec<(SharedString, StatusItem)>);
+
+impl Global for StatusItems {}
+
+/// Shows `item` in the status line as `id`, in place of what `id` showed before; `None` takes
+/// it away.
+pub fn set_status_item(id: impl Into<SharedString>, item: Option<StatusItem>, cx: &mut App) {
+    let id = id.into();
+    let items = &mut cx.default_global::<StatusItems>().0;
+    match (items.iter().position(|(shown, _)| *shown == id), item) {
+        (Some(at), Some(item)) => items[at].1 = item,
+        (Some(at), None) => {
+            items.remove(at);
+        }
+        (None, Some(item)) => items.push((id, item)),
+        (None, None) => {}
+    }
+}
+
+/// The text of the status item shown as `id`, if any (for tests).
+pub fn status_item_text(id: &str, cx: &App) -> Option<SharedString> {
+    cx.try_global::<StatusItems>()?.0.iter().find(|(shown, _)| shown == id).map(|(_, item)| item.text.clone())
+}
+
 struct Page {
     id: SharedString,
     title: SharedString,
@@ -177,7 +245,7 @@ impl AppShell {
             status: None,
             sections: Vec::new(),
             focus: cx.focus_handle(),
-            _subscriptions: vec![model_changes, route_changes],
+            _subscriptions: vec![model_changes, route_changes, cx.observe_global::<StatusItems>(|_, cx| cx.notify())],
         }
     }
 
@@ -445,6 +513,28 @@ impl AppShell {
 const LAST_PAGE: &str = "orba.shell.page";
 const SIDEBAR_HIDDEN: &str = "orba.shell.sidebar_hidden";
 
+impl AppShell {
+    /// The items parts of the app put in the status line.
+    fn status_items(&self, cx: &App) -> Vec<AnyElement> {
+        let Some(items) = cx.try_global::<StatusItems>() else { return Vec::new() };
+        let hover = cx.theme().foreground;
+        items
+            .0
+            .iter()
+            .map(|(id, item)| {
+                let mut shown = div().id(ElementId::Name(format!("orba-status-{id}").into())).test_support().h_flex().items_center().gap_1().aria_label(item.text.clone()).children(item.icon.map(|icon| Icon::new(icon).xsmall())).child(item.text.clone());
+                if let Some(tooltip) = item.tooltip.clone() {
+                    shown = shown.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tooltip.clone()).build(window, cx));
+                }
+                if let Some(run) = item.on_click.clone() {
+                    shown = shown.cursor_pointer().hover(move |s| s.text_color(hover)).on_click(move |_, window, cx| run(window, cx));
+                }
+                shown.into_any_element()
+            })
+            .collect()
+    }
+}
+
 impl Render for AppShell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(index) = self.restore.take().and_then(|last| self.pages.iter().position(|page| page.id == last)) {
@@ -625,7 +715,9 @@ impl Render for AppShell {
                     .when(!model_line.is_empty(), |this| this.child(Icon::new(Lucide::Sparkles).xsmall().text_color(if model.is_some() { cx.theme().primary } else { muted })))
                     .child(model_line),
             )
-            .children(self.status.clone().map(|status| div().id("orba-shell-status").test_support().aria_label(status.clone()).child(status)));
+            .child(
+                div().h_flex().items_center().gap_3().children(self.status_items(cx)).children(self.status.clone().map(|status| div().id("orba-shell-status").test_support().aria_label(status.clone()).child(status))),
+            );
 
         let palette = self.palette.as_ref().map(|palette| {
             let matches = self.palette_matches(cx);
