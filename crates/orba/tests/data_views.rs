@@ -1541,3 +1541,25 @@ fn a_column_is_left_out_while_the_grid_is_narrow(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_columns(cx)), ["name", "node", "status"]);
 }
+
+#[gpui_kit::test]
+fn columns_can_be_narrowed_together_to_fit_the_grid(cx: &mut TestAppContext) {
+    let (window, boxed) = open(cx, |window, cx| {
+        let grid = cx.new(|cx| DataGrid::new(window, cx));
+        Boxed { grid, width: 600. }
+    });
+    let grid = boxed.read_with(cx, |boxed, _| boxed.grid.clone());
+    grid.update(cx, |grid, cx| {
+        let columns = ["a", "b", "c"].map(|key| GridColumn::new(key, key.to_uppercase()).width(300.)).to_vec();
+        grid.set_data(columns, vec![vec!["1".into(), "2".into(), "3".into()]], cx);
+        grid.set_fit_width(true, cx);
+    });
+    for _ in 0..3 {
+        in_window(cx, window, |window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let (last, frame) = in_window(cx, window, |window, _| (window.find("table-cell-0:2").bounds(), window.find(("row", 0usize)).bounds()));
+    // The third column ends inside the grid rather than past its edge.
+    assert!(last.origin.x + last.size.width <= frame.origin.x + px(600.), "{last:?} in {frame:?}");
+    assert!(last.size.width > px(100.), "and is still readable: {last:?}");
+}

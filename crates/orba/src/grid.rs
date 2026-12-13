@@ -527,6 +527,10 @@ pub struct Rows {
     shown: Vec<usize>,
     /// How wide the grid was when last drawn.
     width: f32,
+    /// Whether the columns are narrowed together to fit the grid's width.
+    fit_width: bool,
+    /// How much they are narrowed by: 1 for not at all.
+    scale: f32,
     /// Set while keyed rows put the chosen row back where it moved to:
     /// the same row stays chosen, so nothing is announced.
     reselecting: bool,
@@ -1316,9 +1320,23 @@ impl Rows {
     /// Works out which columns fit the grid's width; says whether that changed.
     fn fit_columns(&mut self) -> bool {
         let shown: Vec<usize> = (0..self.columns.len()).filter(|index| self.columns[*index].hide_below.is_none_or(|below| self.width >= below)).collect();
-        let changed = shown != self.shown;
+        let mut changed = shown != self.shown;
         self.shown = shown;
+        // Narrowed together so that all of them fit, but never below a readable width.
+        if self.fit_width {
+            let total: f32 = self.shown.iter().map(|index| self.spec_width(*index)).sum();
+            let scale = if total > 0.0 && self.width < f32::MAX { (self.width / total).clamp(0.5, 1.0) } else { 1.0 };
+            if (scale - self.scale).abs() > 0.01 {
+                self.scale = scale;
+                changed = true;
+            }
+        }
         changed
+    }
+
+    /// A column's width before any narrowing: as given, or worked out from its cells.
+    fn spec_width(&self, index: usize) -> f32 {
+        self.columns[index].width.unwrap_or_else(|| self.natural_width(index))
     }
 
     /// The column at a place on screen.
@@ -1339,7 +1357,9 @@ impl TableDelegate for Rows {
     fn column(&self, index: usize, _: &App) -> Column {
         let index = self.column_at(index);
         let spec = &self.columns[index];
-        let mut column = Column::new(spec.key.clone(), spec.title.clone()).width(px(spec.width.unwrap_or_else(|| self.natural_width(index))));
+        // Less a pixel for each column's edge, so that the columns narrowed to fit do.
+        let width = if self.scale < 1.0 { (self.spec_width(index) * self.scale - 1.0).max(24.0) } else { self.spec_width(index) };
+        let mut column = Column::new(spec.key.clone(), spec.title.clone()).width(px(width));
         if spec.sortable {
             column = match self.sort {
                 Some((sorted, SortOrder::Ascending)) if sorted == index => column.ascending(),
@@ -1702,6 +1722,8 @@ impl DataGrid {
             row_menu: None,
             shown: Vec::new(),
             width: f32::MAX,
+            fit_width: false,
+            scale: 1.0,
             reselecting: false,
         };
         let table = cx.new(|cx| TableState::new(rows, window, cx));
@@ -2455,6 +2477,21 @@ impl DataGrid {
                 table.refresh(cx);
                 cx.notify();
             }
+        });
+    }
+
+    /// Narrows the columns together, when they are wider than the grid, so
+    /// that all of them are in sight; down to half their width at most, then
+    /// the grid scrolls sideways. Off unless asked for: a grid of a
+    /// database's columns usually has more than fit.
+    pub fn set_fit_width(&mut self, fit: bool, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            data.fit_width = fit;
+            data.scale = 1.0;
+            data.fit_columns();
+            table.refresh(cx);
+            cx.notify();
         });
     }
 
