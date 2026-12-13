@@ -84,14 +84,17 @@ struct Shown {
 
 impl Shown {
     /// The mark or icon and the text, as one row.
+    /// The option as drawn: its mark, then its label, cut short with "…"
+    /// when there is no room for all of it.
     fn row(&self, cx: &App) -> Div {
         div()
             .h_flex()
+            .min_w_0()
             .items_center()
             .gap_1p5()
             .when_some(self.tone, |this, tone| this.child(super::state::dot(tone, cx)))
             .when_some(self.icon.clone(), |this, icon| this.child(icon.small()))
-            .child(self.label.clone())
+            .child(div().min_w_0().truncate().child(self.label.clone()))
     }
 
     fn plain(&self) -> bool {
@@ -218,6 +221,9 @@ pub fn select<T: PartialEq + 'static>(
     }
 }
 
+/// The widest a dropdown's list of options grows.
+const MENU_MAX_WIDTH: f32 = 640.;
+
 /// The dropdown [`select`] makes. It is as wide as its text unless told
 /// otherwise, and can be made smaller for a toolbar:
 /// `select(..).small()`, `select(..).fill()`, `select(..).placeholder("Choose…")`.
@@ -309,6 +315,8 @@ impl RenderOnce for Select {
         }
         let extra = Rc::new(extra);
         let button = base.dropdown_menu(move |mut menu, _, _| {
+            // Wide enough for an address beside a name; longer options are cut short.
+            menu = menu.max_w(px(MENU_MAX_WIDTH));
             let mut group: Option<SharedString> = None;
             for index in 0..options.len() {
                 let option = options[index].clone();
@@ -323,7 +331,7 @@ impl RenderOnce for Select {
                 // in the list, so a test can click `("zone", 2)` once the
                 // list is open.
                 let drawn = option.clone();
-                let item = PopupMenuItem::element(move |_, cx| div().id(ElementId::NamedInteger(id.clone(), index as u64)).test_support().aria_label(drawn.label.clone()).child(drawn.row(cx)));
+                let item = PopupMenuItem::element(move |_, cx| div().id(ElementId::NamedInteger(id.clone(), index as u64)).w_full().min_w_0().test_support().aria_label(drawn.label.clone()).child(drawn.row(cx)));
                 menu = menu.item(item.checked(Some(index) == selected).disabled(option.disabled).on_click(move |_, window, cx| on_change(index, window, cx)));
             }
             if !extra.is_empty() {
