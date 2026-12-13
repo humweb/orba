@@ -686,3 +686,23 @@ fn a_long_tree_scrolls_with_the_wheel(cx: &mut TestAppContext) {
     let after = drawn(cx);
     assert!(!after.contains(&0), "the first row is still in view: {after:?}");
 }
+
+/// A drawer holding a view that fills it (a terminal, a details pane).
+struct Filled {
+    split: Split,
+}
+
+impl Render for Filled {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::{InteractiveElement as _, TestSupportExt as _};
+        div().size_full().child(Drawer::new("dock", "Dock", &self.split).main(div().child("page")).child(div().id("filler").test_support().size_full()))
+    }
+}
+
+#[gpui_kit::test]
+fn what_fills_a_drawer_is_as_tall_as_the_drawer(cx: &mut TestAppContext) {
+    let bench = open(cx, None, |_, cx| Filled { split: Split::new("bench.fill", cx) });
+    let (body, filler) = bench.in_window(cx, |window, _| (window.find("dock-body").bounds(), window.find("filler").bounds()));
+    assert!(body.size.height > gpui_kit::px(100.), "{body:?}");
+    assert!((filler.size.height - body.size.height).abs() < gpui_kit::px(2.), "the filler is {filler:?} in a body of {body:?}");
+}
