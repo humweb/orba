@@ -230,6 +230,10 @@ pub struct ChatShell {
     _writer: Option<Task<()>>,
     _rename_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
+    /// Instructions sent with every message, after the model's own.
+    system: Option<String>,
+    /// Prompts offered as buttons while the conversation is empty.
+    suggestions: Vec<SharedString>,
 }
 
 impl ChatShell {
@@ -237,6 +241,18 @@ impl ChatShell {
     /// plugins and, if the app has chat history, reloads the most recent
     /// conversation.
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let store = cx.try_global::<ChatHistory>().map(|history| history.0.clone());
+        Self::with_store(store, window, cx)
+    }
+
+    /// [`Self::new`] keeping its conversations in `store` instead of the
+    /// app's history: one list of conversations per project, per server,
+    /// per anything the app keeps apart. `None` keeps nothing.
+    pub fn with_history(store: Option<ChatStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_store(store, window, cx)
+    }
+
+    fn with_store(store: Option<ChatStore>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let (model, tools) = cx
             .try_global::<Registry>()
             .map(|registry| (registry.models().first().cloned(), registry.tools().to_vec()))
@@ -244,7 +260,6 @@ impl ChatShell {
         // A model chosen in the app's settings takes precedence, now and
         // whenever the choice changes.
         let chosen = cx.try_global::<crate::models::ActiveModel>().and_then(|active| active.0.clone());
-        let store = cx.try_global::<ChatHistory>().map(|history| history.0.clone());
         let mut this = Self::build(chosen.or(model), tools, store, window, cx);
         this._subscriptions.push(cx.observe_global::<crate::models::ActiveModel>(|this, cx| {
             if let Some(model) = cx.global::<crate::models::ActiveModel>().0.clone() {
@@ -356,6 +371,8 @@ impl ChatShell {
             _writer: writer,
             _rename_subscription: None,
             _subscriptions: vec![subscription],
+            system: None,
+            suggestions: Vec::new(),
         };
         this.refresh_conversations();
         if let Some(latest) = this.conversations.first().map(|conversation| conversation.id) {
@@ -538,6 +555,36 @@ impl ChatShell {
     /// Changing the set of tools part-way through a conversation makes the
     /// provider read the whole conversation again at full price, since its
     /// cache is keyed on the tools. Prefer changing them between chats.
+    /// Instructions sent with every message from now on, after any the
+    /// model was built with: what the app is, who the assistant should be,
+    /// what the user is looking at. Agents that run their own turns (Claude
+    /// Code and the like) take none.
+    pub fn set_system(&mut self, system: Option<String>) {
+        self.system = system.filter(|text| !text.trim().is_empty());
+    }
+
+    /// Prompts offered as buttons while the conversation is empty; a click
+    /// sends one.
+    pub fn set_suggestions(&mut self, suggestions: Vec<SharedString>, cx: &mut Context<Self>) {
+        self.suggestions = suggestions;
+        cx.notify();
+    }
+
+    /// Sends `text` as though it had been typed, unless a reply is still coming.
+    pub fn send_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_streaming() {
+            return;
+        }
+        self.input.update(cx, |input, cx| input.set_value(text.to_owned(), window, cx));
+        self.send(window, cx);
+    }
+
+    /// The conversation as Markdown, to save or share: each turn under a
+    /// heading, tool calls folded into `<details>` with what they returned.
+    pub fn markdown(&self) -> String {
+        transcript_markdown(&self.transcript)
+    }
+
     pub fn set_extra_tools(&mut self, tools: Vec<Tool>) {
         self.extra_tools = tools;
     }
@@ -928,6 +975,9 @@ impl ChatShell {
         // the call here along with a channel for the answer.
         let (ask, questions) = mpsc::unbounded();
         let mut agent = Agent::new(model).tools(self.tools.clone()).tools(self.extra_tools.clone());
+        if let Some(system) = &self.system {
+            agent = agent.system(system.clone());
+        }
         // Lets an Orba server add up this chat's usage.
         let key = self.conversation.zip(self.store.as_ref()).and_then(|(id, store)| store.conversation_key(id).ok());
         if let Some(key) = key {
@@ -1249,6 +1299,12 @@ impl Render for ChatShell {
             .h_full()
             .child(header)
             .child(history)
+            .when(self.rows.is_empty() && !self.suggestions.is_empty(), |this| {
+                this.child(div().h_flex().flex_wrap().gap_2().px_3().pb_2().children(self.suggestions.iter().enumerate().map(|(index, text)| {
+                    let prompt = text.clone();
+                    Button::new(("orba-chat-suggestion", index as u64)).small().label(text.clone()).on_click(cx.listener(move |this, _, window, cx| this.send_text(&prompt, window, cx)))
+                })))
+            })
             .when_some(self.storage_error.clone(), |this, error| {
                 this.child(div().px_3().py_1().text_sm().text_color(cx.theme().danger).child(error))
             })
@@ -1355,4 +1411,51 @@ impl Render for ChatShell {
             .children(sidebar)
             .child(main)
     }
+}
+
+/// A conversation as Markdown: `## You` and `## Assistant` turns, tool
+/// calls as `<details>` with their input and what they returned.
+pub fn transcript_markdown(messages: &[ChatMessage]) -> String {
+    // A fence longer than any run of backticks in what it holds.
+    let fence = |text: &str| {
+        let longest = text.split(|c| c != '`').map(str::len).max().unwrap_or(0);
+        "`".repeat(longest.max(2) + 1)
+    };
+    let mut out = String::new();
+    let mut results: HashMap<&str, &ToolResult> = HashMap::new();
+    for message in messages {
+        for part in &message.parts {
+            if let Part::ToolResult(result) = part {
+                results.insert(result.call_id.as_str(), result);
+            }
+        }
+    }
+    for message in messages {
+        let texts: Vec<&str> = message.parts.iter().filter_map(|part| if let Part::Text(text) = part { Some(text.as_str()) } else { None }).collect();
+        let calls: Vec<&ToolCall> = message.parts.iter().filter_map(|part| if let Part::ToolCall(call) = part { Some(call) } else { None }).collect();
+        if texts.iter().all(|t| t.trim().is_empty()) && calls.is_empty() {
+            continue;
+        }
+        out.push_str(match message.role {
+            Role::User => "## You\n\n",
+            _ => "## Assistant\n\n",
+        });
+        for text in texts.iter().filter(|t| !t.trim().is_empty()) {
+            out.push_str(text.trim());
+            out.push_str("\n\n");
+        }
+        for call in calls {
+            let input = serde_json::to_string_pretty(&call.input).unwrap_or_default();
+            out.push_str(&format!("<details><summary>{}</summary>\n\n", call.name));
+            let f = fence(&input);
+            out.push_str(&format!("{f}json\n{input}\n{f}\n\n"));
+            if let Some(result) = results.get(call.id.as_str()) {
+                let f = fence(&result.output);
+                let label = if result.is_error { "Failed:" } else { "Result:" };
+                out.push_str(&format!("{label}\n\n{f}\n{}\n{f}\n\n", result.output.trim_end()));
+            }
+            out.push_str("</details>\n\n");
+        }
+    }
+    out
 }

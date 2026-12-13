@@ -26,12 +26,15 @@ struct Fixture {
     rings: Arc<AtomicUsize>,
     /// The chat name sent with each model request.
     chats_sent: Arc<Mutex<Vec<Option<String>>>>,
+    /// The system prompt sent with each model request.
+    systems_sent: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 /// The offline model, noting which chat each request said it belonged to.
 struct Recording {
     model: MockModel,
     chats_sent: Arc<Mutex<Vec<Option<String>>>>,
+    systems_sent: Arc<Mutex<Vec<Option<String>>>>,
 }
 
 impl ChatModel for Recording {
@@ -41,6 +44,7 @@ impl ChatModel for Recording {
 
     fn stream(&self, request: Request) -> EventStream {
         self.chats_sent.lock().unwrap().push(request.conversation.clone());
+        self.systems_sent.lock().unwrap().push(request.system.clone());
         self.model.stream(request)
     }
 }
@@ -58,7 +62,8 @@ fn open_with(cx: &mut TestAppContext, store: ChatStore) -> Fixture {
     cx.executor().allow_parking();
     let rings = Arc::new(AtomicUsize::new(0));
     let chats_sent = Arc::new(Mutex::new(Vec::new()));
-    let recording = Recording { model: MockModel { delay: Duration::ZERO }, chats_sent: chats_sent.clone() };
+    let systems_sent = Arc::new(Mutex::new(Vec::new()));
+    let recording = Recording { model: MockModel { delay: Duration::ZERO }, chats_sent: chats_sent.clone(), systems_sent: systems_sent.clone() };
 
     let (window, shell) = cx.update(|cx| {
         if !cx.has_global::<Registry>() {
@@ -90,7 +95,7 @@ fn open_with(cx: &mut TestAppContext, store: ChatStore) -> Fixture {
                 .expect("open test window");
         (window.into(), shell)
     });
-    Fixture { window, shell, store, rings, chats_sent }
+    Fixture { window, shell, store, rings, chats_sent, systems_sent }
 }
 
 impl Fixture {
@@ -575,4 +580,47 @@ fn deleting_a_chat_takes_a_second_click_and_removes_it_for_good(cx: &mut TestApp
     // The other chat is untouched and still opens.
     fixture.in_window(cx, |window, cx| window.click(("orba-chat-conversation", kept as u64), cx));
     fixture.shell.read_with(cx, |shell, _| assert_eq!(shell.messages()[0].text(), "keep me"));
+}
+
+
+#[gpui_kit::test]
+fn the_app_gives_instructions_and_suggestions_and_keeps_its_own_history(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let systems_sent = Arc::new(Mutex::new(Vec::new()));
+    let recording = Recording { model: MockModel { delay: Duration::ZERO }, chats_sent: Arc::new(Mutex::new(Vec::new())), systems_sent: systems_sent.clone() };
+    let (app_store, scoped) = (ChatStore::in_memory(), ChatStore::in_memory());
+    let (window, shell) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let mut registry = Registry::default();
+        registry.model(recording);
+        cx.set_global(registry);
+        cx.set_global(ChatHistory(app_store.clone()));
+        let (window, shell) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| cx.new(|cx| ChatShell::with_history(Some(scoped.clone()), window, cx))).unwrap();
+        (AnyWindowHandle::from(window), shell)
+    });
+    shell.update(cx, |shell, cx| {
+        shell.set_system(Some("You help with clusters.".into()));
+        shell.set_suggestions(vec!["Is anything wrong?".into()], cx);
+    });
+    // The suggestion is a button that sends itself, with the instructions.
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click(("orba-chat-suggestion", 0u64), cx);
+    })
+    .unwrap();
+    let wait = Instant::now() + Duration::from_secs(10);
+    loop {
+        cx.run_until_parked();
+        if shell.read_with(cx, |shell, _| !shell.messages().is_empty() && !shell.is_streaming() && !shell.is_saving()) {
+            break;
+        }
+        assert!(Instant::now() < wait, "the reply did not finish");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(systems_sent.lock().unwrap().last().cloned().flatten().as_deref(), Some("You help with clusters."));
+    assert_eq!(scoped.conversations().unwrap().len(), 1, "kept in its own store");
+    assert!(app_store.conversations().unwrap().is_empty(), "not in the app's");
+    let markdown = shell.read_with(cx, |shell, _| shell.markdown());
+    assert!(markdown.starts_with("## You\n\nIs anything wrong?"), "{markdown}");
+    assert!(markdown.contains("## Assistant"), "{markdown}");
 }

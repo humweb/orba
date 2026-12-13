@@ -87,6 +87,7 @@ pub struct Agent {
     conversation: Option<String>,
     tool_timeout: Option<Duration>,
     max_tool_output: usize,
+    system: Option<String>,
 }
 
 impl Agent {
@@ -99,7 +100,16 @@ impl Agent {
             conversation: None,
             tool_timeout: Some(Duration::from_secs(120)),
             max_tool_output: 50_000,
+            system: None,
         }
+    }
+
+    /// Instructions sent with every request of the run, after any the model
+    /// was built with: what the app is, what the user is looking at.
+    pub fn system(mut self, system: impl Into<String>) -> Self {
+        let system = system.into();
+        self.system = (!system.trim().is_empty()).then_some(system);
+        self
     }
 
     pub fn tool(mut self, tool: Tool) -> Self {
@@ -184,6 +194,7 @@ impl Agent {
                 messages: messages.clone(),
                 tools: specs.clone(),
                 conversation: self.conversation.clone(),
+                system: self.system.clone(),
                 ..Request::default()
             });
             let mut finish = None;

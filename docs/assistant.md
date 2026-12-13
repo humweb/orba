@@ -15,6 +15,29 @@ fn assistant(window: &mut Window, cx: &mut App) -> AnyView {
 
 It talks to whichever model the user chose on the settings page, so the app needs `Orba::local_data(...)` (where the choice and the key are kept) and `AppShell::with_settings()` (where the user makes it). See [Getting started](getting-started.md).
 
+An app shapes each chat around what the user is doing:
+
+```rust
+use orba::chat::ChatShell;
+use orba::data::ChatStore;
+use orba::kit::*;
+
+fn project_chat(project: &std::path::Path, window: &mut Window, cx: &mut App) -> Entity<ChatShell> {
+    // This project's conversations, apart from the others'.
+    let store = ChatStore::open(project.join("chats")).ok();
+    cx.new(|cx| {
+        let mut chat = ChatShell::with_history(store, window, cx);
+        // Sent with every message, after the model's own instructions.
+        chat.set_system(Some("You help with the files of this project. Prefer reading before changing.".into()));
+        // Buttons while the conversation is empty.
+        chat.set_suggestions(vec!["What does this project do?".into(), "What changed last?".into()], cx);
+        chat
+    })
+}
+```
+
+`set_system` can change at any time (another file open, another persona) and applies from the next message; agents that take whole turns themselves, such as Claude Code, take no instructions from it. `send_text` sends a prompt as though typed, and `markdown()` gives the conversation as Markdown (turns under headings, tool calls in `<details>` with what they returned) to save or share. `Agent::system(..)` does the same for an agent run without the view.
+
 ## Tools the model can call
 
 A tool is a function. Its doc comment is what the model reads to decide when to call it, so write it for the model. Its arguments are checked before the function runs.
