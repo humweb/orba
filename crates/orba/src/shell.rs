@@ -54,7 +54,55 @@ struct Page {
 #[derive(Clone)]
 struct PaletteItem {
     title: SharedString,
+    /// Quieter text after the title: where an entry from a source is.
+    detail: Option<SharedString>,
     run: Rc<dyn Fn(&mut AppShell, &mut Window, &mut Context<AppShell>)>,
+}
+
+/// An entry an app's [palette source](add_palette_source) offers: a title
+/// the search matches, a quieter detail beside it, and what choosing it does.
+pub struct PaletteEntry {
+    pub title: SharedString,
+    pub detail: Option<SharedString>,
+    pub run: Rc<dyn Fn(&mut Window, &mut App)>,
+}
+
+impl PaletteEntry {
+    pub fn new(title: impl Into<SharedString>, run: impl Fn(&mut Window, &mut App) + 'static) -> Self {
+        Self { title: title.into(), detail: None, run: Rc::new(run) }
+    }
+
+    /// Quieter text after the title, such as where the thing is.
+    pub fn detail(mut self, detail: impl Into<SharedString>) -> Self {
+        self.detail = Some(detail.into());
+        self
+    }
+}
+
+type PaletteSource = Rc<dyn Fn(&str, &App) -> Vec<PaletteEntry>>;
+
+/// The palette's sources, as apps added them.
+#[derive(Default)]
+struct PaletteSources(Vec<PaletteSource>);
+
+impl gpui_kit::Global for PaletteSources {}
+
+/// Adds entries to the command palette that depend on what is open: the
+/// objects of the document shown, the records of a table. `source` is given
+/// what has been typed (in lower case) each time it changes and returns the
+/// entries to offer; the palette keeps those whose title has every word
+/// typed. Keep it quick: it runs on every keystroke.
+///
+/// ```
+/// use orba::kit::*;
+/// use orba::shell::{PaletteEntry, add_palette_source};
+///
+/// fn register(cx: &mut App) {
+///     add_palette_source(cx, |_query, _cx| vec![PaletteEntry::new("Open report.csv", |_, _| println!("open")).detail("Documents")]);
+/// }
+/// ```
+pub fn add_palette_source(cx: &mut App, source: impl Fn(&str, &App) -> Vec<PaletteEntry> + 'static) {
+    cx.default_global::<PaletteSources>().0.push(Rc::new(source));
 }
 
 struct Palette {
@@ -221,6 +269,7 @@ impl AppShell {
                 let id = page.id.clone();
                 PaletteItem {
                     title: crate::t!("orba.shell.go_to", page = crate::locale::text(&page.title)),
+                    detail: None,
                     run: Rc::new(move |shell, window, cx| {
                         shell.open_page(&id, window, cx);
                     }),
@@ -230,13 +279,22 @@ impl AppShell {
         if let Some(registry) = cx.try_global::<Registry>() {
             for command in registry.commands() {
                 let run = command.run.clone();
-                items.push(PaletteItem { title: crate::locale::text(&command.title), run: Rc::new(move |_, window, cx| run(window, cx)) });
+                items.push(PaletteItem { title: crate::locale::text(&command.title), detail: None, run: Rc::new(move |_, window, cx| run(window, cx)) });
             }
             // Commands that are also in a menu: the palette does what the
             // menu item would.
             for command in registry.menu_commands() {
                 let action = command.action.boxed_clone();
-                items.push(PaletteItem { title: crate::locale::text(&command.title), run: Rc::new(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)) });
+                items.push(PaletteItem { title: crate::locale::text(&command.title), detail: None, run: Rc::new(move |_, window, cx| window.dispatch_action(action.boxed_clone(), cx)) });
+            }
+        }
+        if let Some(sources) = cx.try_global::<PaletteSources>() {
+            let query = self.palette.as_ref().map(|palette| palette.query.read(cx).value().trim().to_lowercase()).unwrap_or_default();
+            for source in &sources.0 {
+                for entry in source(&query, cx) {
+                    let run = entry.run.clone();
+                    items.push(PaletteItem { title: entry.title, detail: entry.detail, run: Rc::new(move |_, window, cx| run(window, cx)) });
+                }
             }
         }
         items
@@ -542,7 +600,10 @@ impl Render for AppShell {
                                         cx.stop_propagation();
                                         this.run_palette_item(index, window, cx);
                                     }))
+                                    .h_flex()
+                                    .gap_2()
                                     .child(item.title.clone())
+                                    .children(item.detail.clone().map(|detail| div().truncate().text_color(muted).child(detail)))
                             },
                         )))
                         .when(matches.is_empty(), |this| {

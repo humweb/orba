@@ -101,6 +101,23 @@ fn register(registry: &mut Registry) {
 
 `Registry` also takes `settings_page(...)` and `general_settings(...)` (the app's own pages and rows in settings; see [Settings](settings.md)), `tool(...)` (something the assistant can call), `provider(...)` (a model provider for the settings page), `model(...)` and `mcp_server(...)`. See [The assistant](assistant.md).
 
+## What is open, in the palette
+
+Pages and commands are known when the app starts. For what depends on what is open (the records of a table, the objects in a document), add a palette source: it is given what has been typed, in lower case, and returns entries; the palette keeps those whose title has every word typed.
+
+```rust
+use orba::kit::*;
+use orba::shell::{PaletteEntry, add_palette_source};
+
+fn register(cx: &mut App) {
+    add_palette_source(cx, |_query, _cx| {
+        vec![PaletteEntry::new("Open report.csv", |_window, _cx| println!("open")).detail("Documents")]
+    });
+}
+```
+
+A source runs on every keystroke, so it should look things up rather than load them.
+
 ## One command, everywhere
 
 A command given to `registry.command(..)` is in the palette only. To put the same thing in a menu, on a shortcut and in the palette, define an action, handle it on the view that does the work, and register a `MenuCommand`:

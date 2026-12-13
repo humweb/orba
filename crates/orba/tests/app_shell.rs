@@ -453,3 +453,37 @@ fn a_menu_command_run_from_the_palette_reaches_the_page_that_handles_it(cx: &mut
     act(cx, &|window, cx| window.press("enter", cx));
     assert_eq!(page.read_with(cx, |page, _| page.count), 1, "the command did not reach the page");
 }
+
+#[gpui_kit::test]
+fn an_app_s_own_entries_are_offered_by_what_is_typed(cx: &mut TestAppContext) {
+    let fixture = open(cx);
+    let opened = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let seen = opened.clone();
+    let asked = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let queries = asked.clone();
+    cx.update(|cx| {
+        orba::shell::add_palette_source(cx, move |query, _| {
+            queries.borrow_mut().push(query.to_owned());
+            ["report.csv", "budget.xlsx"]
+                .into_iter()
+                .map(|name| {
+                    let seen = seen.clone();
+                    orba::shell::PaletteEntry::new(format!("Open {name}"), move |_, _| seen.borrow_mut().push(name.to_owned())).detail("Documents")
+                })
+                .collect()
+        })
+    });
+    fixture.click(cx, "orba-shell-palette");
+    fixture.in_window(cx, |window, cx| {
+        window.click("orba-palette-input", cx);
+        window.input("Budget", cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(fixture.in_window(cx, |window, _| window.find(("orba-palette-item", 0u64)).label().map(str::to_owned)).as_deref(), Some("Open budget.xlsx"));
+    assert!(!fixture.shown(cx, ("orba-palette-item", 1u64)));
+    // The source is told what was typed, in lower case.
+    assert_eq!(asked.borrow().last().map(String::as_str), Some("budget"));
+    fixture.click(cx, ("orba-palette-item", 0u64));
+    assert_eq!(*opened.borrow(), ["budget.xlsx"]);
+    assert!(!fixture.shown(cx, "orba-palette"));
+}
