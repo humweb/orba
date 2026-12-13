@@ -1404,3 +1404,46 @@ fn keyed_rows_change_in_place_and_keep_the_sort_search_and_chosen_row(cx: &mut T
     assert_eq!(names(cx, &grid), ["Edsger", "Grace"]);
     assert_eq!(grid.read_with(cx, |grid, cx| grid.selected_key(cx)), Some("grace".into()));
 }
+
+#[gpui_kit::test]
+fn a_column_can_say_how_a_cell_with_no_value_reads(cx: &mut TestAppContext) {
+    let (window, grid) = open(cx, DataGrid::new);
+    grid.update(cx, |grid, cx| {
+        grid.set_data(vec![GridColumn::new("name", "Name"), GridColumn::new("ns", "Namespace").empty_text("—"), GridColumn::new("note", "Note")], vec![vec!["web".into(), Cell::Null, Cell::Null]], cx);
+        grid.set_editable(true, cx);
+    });
+    in_window(cx, window, |window, _| {
+        assert_eq!(window.find(cell(0, 1)).label(), Some("—"));
+        assert_eq!(window.find(cell(0, 2)).label(), Some("NULL"), "other columns read as a database would");
+    });
+    // The value is still no value: searching for the dash finds nothing.
+    grid.update(cx, |grid, cx| grid.set_filter("—", cx));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_count(cx)), 0);
+}
+
+#[gpui_kit::test]
+fn an_age_column_shows_how_old_each_moment_is_and_sorts_youngest_first(cx: &mut TestAppContext) {
+    use orba::grid::CellKind;
+    let (window, grid) = open(cx, DataGrid::new);
+    let now = orba::format::now_unix();
+    grid.update(cx, |grid, cx| {
+        grid.set_data(
+            vec![GridColumn::new("name", "Name"), GridColumn::new("age", "Age").kind(CellKind::Age)],
+            vec![vec!["old".into(), (now - 2 * 86_400).into()], vec!["new".into(), (now - 45).into()], vec!["mid".into(), (now - 3600).into()]],
+            cx,
+        );
+        grid.set_editable(true, cx);
+        grid.sort_by(Some((1, SortOrder::Ascending)), cx);
+    });
+    assert_eq!(names(cx, &grid), ["new", "mid", "old"]);
+    assert!(grid.read_with(cx, |grid, _| grid.is_ticking()));
+    // Ages are not edited: their cells are read-only even in an editable grid.
+    in_window(cx, window, |window, _| {
+        assert_eq!(window.find(("orba-grid-fixed", 4096usize + 1)).label(), Some("45s"));
+        assert_eq!(window.find(("orba-grid-fixed", 2usize * 4096 + 1)).label(), Some("60m"));
+        assert_eq!(window.find(("orba-grid-fixed", 1usize)).label(), Some("2d"));
+    });
+    // Data without ages stops the ticking.
+    grid.update(cx, |grid, cx| grid.set_data(vec![GridColumn::new("name", "Name")], vec![vec!["a".into()]], cx));
+    assert!(!grid.read_with(cx, |grid, _| grid.is_ticking()));
+}

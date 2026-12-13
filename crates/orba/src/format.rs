@@ -66,6 +66,34 @@ fn ago_seconds(seconds: u64) -> SharedString {
     }
 }
 
+/// How old something is, short, as `kubectl` writes it: `45s`, `5m12s`,
+/// `42m`, `3h20m`, `9h`, `2d4h`, `30d`, `2y`. Detail drops away as the age
+/// grows. A moment in the future is `0s`.
+pub fn age(seconds: i64) -> SharedString {
+    let s = seconds.max(0) as u64;
+    let (m, h, d) = (s / 60, s / 3600, s / 86_400);
+    match s {
+        0..120 => crate::t!("orba.format.age_seconds", s = s),
+        120..600 if s % 60 != 0 => crate::t!("orba.format.age_minutes_seconds", m = m, s = s % 60),
+        120..10_800 => crate::t!("orba.format.age_minutes", m = m),
+        10_800..28_800 if m % 60 != 0 => crate::t!("orba.format.age_hours_minutes", h = h, m = m % 60),
+        10_800..172_800 => crate::t!("orba.format.age_hours", h = h),
+        172_800..691_200 if h % 24 != 0 => crate::t!("orba.format.age_days_hours", d = d, h = h % 24),
+        172_800..63_072_000 => crate::t!("orba.format.age_days", d = d),
+        _ => crate::t!("orba.format.age_years", y = d / 365),
+    }
+}
+
+/// [`age`] of a moment kept as seconds since 1970, as of now.
+pub fn age_unix(then: i64) -> SharedString {
+    age(now_unix() - then)
+}
+
+/// Now, as seconds since 1970.
+pub fn now_unix() -> i64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs() as i64)
+}
+
 /// How long until a moment: `in a moment`, `in 5 minutes`, `in 3 hours`,
 /// `in 2 days`. A moment already past reads as `in a moment`; check for
 /// that first if "expired" must be told apart.
@@ -215,6 +243,28 @@ mod tests {
         // On macOS Control is a key of its own, as a binding has it.
         assert_eq!(shortcut_for("ctrl-tab", true), "\u{2303}\u{21e5}");
         assert_eq!(shortcut_for("ctrl-shift-tab", false), "Ctrl+Shift+Tab");
+    }
+
+    #[test]
+    fn ages_are_short_as_kubectl_writes_them() {
+        let cases = [
+            (-5, "0s"),
+            (45, "45s"),
+            (119, "119s"),
+            (312, "5m12s"),
+            (300, "5m"),
+            (2520, "42m"),
+            (12_000, "3h20m"),
+            (10_800, "3h"),
+            (32_400, "9h"),
+            (187_200, "2d4h"),
+            (172_800, "2d"),
+            (2_592_000, "30d"),
+            (63_072_000, "2y"),
+        ];
+        for (seconds, written) in cases {
+            assert_eq!(age(seconds), written, "{seconds} seconds");
+        }
     }
 
     #[test]

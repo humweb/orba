@@ -159,8 +159,9 @@ A column's kind decides its editor and what an edit leaves in the cell:
 | `Time` | An hours, minutes, seconds field | `Cell::Text` such as `14:30:00` |
 | `DateTime` | A field with a calendar | `Cell::Text` such as `2026-11-27 14:30:00` |
 | `Auto` (the default) | A field | The kind of value the cell held before |
+| `Age` | None: not edited | Give `Cell::Int` seconds since 1970. Shown as how old it is (`45s`, `5m12s`, `2d4h`), kept current once a second; ascending puts the youngest first |
 
-Emptying any cell but a `Text` one leaves `Cell::Null`. `.nullable()` adds a "Set to NULL" button for text. `.read_only()` keeps a column from being edited. `.generated()` marks a column the database fills in, such as an id: a duplicated row leaves it `Null`.
+Emptying any cell but a `Text` one leaves `Cell::Null`. `.nullable()` adds a "Set to NULL" button for text. `.read_only()` keeps a column from being edited. `.generated()` marks a column the database fills in, such as an id: a duplicated row leaves it `Null`. `.empty_text("—")` says how a cell with no value reads in that column, instead of `NULL`; searching still sees no value.
 
 There are two ways to handle edits.
 

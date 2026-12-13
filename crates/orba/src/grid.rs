@@ -214,6 +214,12 @@ pub enum CellKind {
     DateTime,
     /// One of a fixed list, picked from it.
     Choice(Vec<SharedString>),
+    /// A moment, held as a whole number of seconds since 1970, shown as how
+    /// old it is (`45s`, `5m12s`, `2d4h`, as [`format::age`](crate::format::age)
+    /// writes it) and kept current while the grid is on screen. Sorting
+    /// ascending puts the youngest first; the order never changes as time
+    /// passes. Not edited.
+    Age,
 }
 
 impl CellKind {
@@ -226,7 +232,7 @@ impl CellKind {
             CellKind::Auto => return Some(like_before(text, before)),
             CellKind::Text | CellKind::Choice(_) => Cell::Text(text.to_owned().into()),
             _ if trimmed.is_empty() => Cell::Null,
-            CellKind::Integer => match trimmed.parse::<i64>() {
+            CellKind::Integer | CellKind::Age => match trimmed.parse::<i64>() {
                 Ok(whole) => Cell::Int(whole),
                 // Too long for the machine's whole numbers, but a database may hold it.
                 Err(_) if trimmed.trim_start_matches(['-', '+']).chars().all(|c| c.is_ascii_digit()) && trimmed.len() > 1 => Cell::Text(trimmed.to_owned().into()),
@@ -316,11 +322,14 @@ pub struct GridColumn {
     /// Whether whatever stores the rows fills this column in itself, as
     /// with an id it numbers. A duplicated row leaves such a column empty.
     pub generated: bool,
+    /// How a cell with no value reads. `NULL` unless given, as a database
+    /// would say it.
+    pub empty_text: Option<SharedString>,
 }
 
 impl GridColumn {
     pub fn new(key: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, editable: true, kind: CellKind::Auto, nullable: false, generated: false }
+        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, editable: true, kind: CellKind::Auto, nullable: false, generated: false, empty_text: None }
     }
 
     /// Says what the column holds, and so how its cells are edited.
@@ -338,6 +347,13 @@ impl GridColumn {
     /// Marks the column as filled in by whatever stores the rows.
     pub fn generated(mut self) -> Self {
         self.generated = true;
+        self
+    }
+
+    /// How a cell with no value reads in this column: `""` for nothing at
+    /// all, `"—"`, `"None"`. Searching and copying still see no value.
+    pub fn empty_text(mut self, text: impl Into<SharedString>) -> Self {
+        self.empty_text = Some(text.into());
         self
     }
 
@@ -587,7 +603,7 @@ impl SortKey {
 
 impl Rows {
     fn can_edit(&self, row: usize, column: usize) -> bool {
-        self.editable && self.columns.get(column).is_some_and(|column| column.editable) && !self.states.get(&row).is_some_and(|state| state.deleted || state.gone)
+        self.editable && self.columns.get(column).is_some_and(|column| column.editable && column.kind != CellKind::Age) && !self.states.get(&row).is_some_and(|state| state.deleted || state.gone)
     }
 
     /// Puts an editor in a cell, of the sort its column calls for,
@@ -1019,7 +1035,14 @@ impl Rows {
     /// Sorts the rows that are showing. Rows that tie keep the order they
     /// were given in.
     fn sort_shown(&mut self) {
-        let Some((column, direction)) = self.sort else { return };
+        let Some((column, mut direction)) = self.sort else { return };
+        // An age column holds moments: the youngest is the latest moment.
+        if self.columns.get(column).is_some_and(|spec| spec.kind == CellKind::Age) {
+            direction = match direction {
+                SortOrder::Ascending => SortOrder::Descending,
+                SortOrder::Descending => SortOrder::Ascending,
+            };
+        }
         let rows = &self.rows;
         // Both sorts are stable, and each key is worked out once.
         match direction {
@@ -1413,7 +1436,12 @@ impl TableDelegate for Rows {
                 .into_any_element();
         }
         let muted = cx.theme().muted_foreground;
-        let text = div().truncate().when(cell == Cell::Null, |this| this.text_color(muted.opacity(0.6))).when(deleted, |this| this.line_through().text_color(muted)).child(cell.text());
+        let shown = match (&cell, spec.and_then(|spec| spec.empty_text.clone())) {
+            (Cell::Null, Some(empty)) => empty,
+            (Cell::Int(moment), _) if spec.is_some_and(|spec| spec.kind == CellKind::Age) => crate::format::age(crate::format::now_unix() - moment),
+            _ => cell.text(),
+        };
+        let text = div().truncate().when(cell == Cell::Null, |this| this.text_color(muted.opacity(0.6))).when(deleted, |this| this.line_through().text_color(muted)).child(shown.clone());
         let Some(original) = original.filter(|_| self.editable) else {
             return if changed { marked(div().w_full()).child(text).into_any_element() } else { text.into_any_element() };
         };
@@ -1422,7 +1450,7 @@ impl TableDelegate for Rows {
         marked(div())
             .id((name, original * 4096 + column))
             .test_support()
-            .aria_label(cell.text())
+            .aria_label(shown.clone())
             .w_full()
             // Tall enough to click when it holds nothing.
             .min_h_5()
@@ -1557,6 +1585,8 @@ pub fn describe(columns: &mut [GridColumn], details: &[orba_db::ColumnInfo]) {
 /// A sortable, searchable table of data. See the [module docs](self).
 pub struct DataGrid {
     table: Entity<TableState<Rows>>,
+    /// Redraws once a second while a column shows ages.
+    ticker: Option<Task<()>>,
     _subscription: Subscription,
 }
 
@@ -1645,7 +1675,7 @@ impl DataGrid {
                 _ => {}
             }
         });
-        Self { table, _subscription: subscription }
+        Self { table, ticker: None, _subscription: subscription }
     }
 
     /// Replaces everything in the grid. Any sort and selection are dropped;
@@ -1676,7 +1706,33 @@ impl DataGrid {
             table.refresh(cx);
             cx.notify();
         });
+        self.tick_if_aging(cx);
         cx.notify();
+    }
+
+    /// Ages on screen go stale by the second: redraw once a second while
+    /// any column shows them, and not otherwise. Only the rows in view are
+    /// drawn, and nothing is sorted again.
+    fn tick_if_aging(&mut self, cx: &mut Context<Self>) {
+        let aging = self.table.read(cx).delegate().columns.iter().any(|column| column.kind == CellKind::Age);
+        if !aging {
+            self.ticker = None;
+        } else if self.ticker.is_none() {
+            self.ticker = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_secs(1)).await;
+                    let ticked = this.update(cx, |grid, cx| grid.table.update(cx, |_, cx| cx.notify()));
+                    if ticked.is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
+
+    /// Whether the grid redraws by itself to keep ages current.
+    pub fn is_ticking(&self) -> bool {
+        self.ticker.is_some()
     }
 
     /// Replaces the rows and keeps the columns, the sort and the search:

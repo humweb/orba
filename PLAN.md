@@ -136,6 +136,7 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - Shortcuts were pressed for real on macOS only. Their Ctrl forms for Windows and Linux are bound but untested.
 - The time editor works in whole seconds. The date-and-time editor picks the day from the calendar; the time is typed. Neither offers a time zone.
 - Rows added to a grid stay at the bottom until saved. Pending changes live in memory: replacing the grid's data, or quitting, drops them.
+- An `Age` column redraws the grid once a second while it holds one; searching it finds the stored seconds, not the `5m` shown.
 - Rows given by key (`upsert_rows`, `remove_rows`) are arranged again in full for each call, sort included: a call per burst of changes, not per change. Removing rows renumbers those after them. Keyed rows and kept changes do not mix: keyed rows drop the changes.
 - The data grid sorts and searches the rows it has been given. It can be fed a page at a time (`append_rows`, as the database client does), but sorting and searching then cover only the pages loaded so far, not the whole table.
 - There is no Orba wrapper for a tree view or for dockable panels. The kit has both; the examples use a plain list and fixed splits.

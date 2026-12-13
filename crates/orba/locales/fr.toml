@@ -205,6 +205,15 @@ save_failed = "Impossible d’enregistrer {name} : {error}"
 read_failed = "Impossible de lire {name} : {error}"
 
 [orba.format]
+# A compact age, as kubectl writes one: 45s, 5m12s, 3h, 2d4h, 1y.
+age_seconds = "{s}s"
+age_minutes_seconds = "{m}m{s}s"
+age_minutes = "{m}m"
+age_hours_minutes = "{h}h{m}m"
+age_hours = "{h}h"
+age_days_hours = "{d}d{h}h"
+age_days = "{d}d"
+age_years = "{y}y"
 bytes = "{value} o"
 kilobytes = "{value} Ko"
 megabytes = "{value} Mo"
