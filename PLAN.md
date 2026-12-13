@@ -46,7 +46,7 @@ In order.
 1. **Windows and Linux.** In CI, Orba compiles on both, every test passes on Linux, and all but one pass on Windows. No app has been run on either and nothing on screen has been seen there. Needs a machine of each kind.
 2. **First run against live providers.** Every provider path is tested against fake servers only. Needs an API key.
 3. **Packaging for Windows and Linux**, and notarization on macOS. `orba package` already makes a signed `.app` and `.dmg` on macOS.
-4. **Publishing.** The crates are ready to publish and `scripts/release.sh` does a dry run of all thirteen, but nothing has been published to crates.io. Until it is, `orba new` points a new project at a local checkout or a git URL.
+4. **Publishing.** The crates are ready to publish and `scripts/release.sh` does a dry run of all fourteen, but nothing has been published to crates.io. Until it is, `orba new` points a new project at a local checkout or a git URL.
 
 Done since this plan was first written: the `#[tool]` macro; the `orba` command with its `app`, `data` and `minimal` templates; `orba package` for macOS; and `orba doctor`, which checks an app's build size, build speed and slow drawing, and fixes what it safely can.
 

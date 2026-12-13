@@ -25,7 +25,7 @@ for word in "$@"; do
 done
 
 # Each crate after the ones it depends on.
-crates=(orba-macros orba-ai orba-data orba-net orba-acp orba-mcp orba-db orba-retrieval orba-sync orba-plugin orba-server orba orba-cli)
+crates=(orba-macros orba-ai orba-data orba-net orba-acp orba-mcp orba-db orba-retrieval orba-sync orba-plugin orba-term orba-server orba orba-cli)
 
 version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
 echo "Orba $version"
