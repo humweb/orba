@@ -5,4 +5,6 @@ edition.workspace = true
 publish = false
 
 [dependencies]
-orba.workspace = true
+# `code` and YAML for the code view's highlighting.
+orba = { workspace = true, features = ["code"] }
+gpui-kit = { workspace = true, features = ["tree-sitter-yaml"] }

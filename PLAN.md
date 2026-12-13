@@ -14,6 +14,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, rows kept up to date by key from a stream of changes, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; themes an app ships and the pair it starts in; the user's own themes in a folder every Orba app shares and watches, imported, exported, deleted, or made in the theme editor; a JSON Schema for theme files; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
 | Shared pieces | `orba::ui`, `orba::dialog`, `orba::files`, `orba::format` | What every page is built from, so apps look alike: `Page` and `Section`, form fields, `segmented` and `select` bound to a value, `EmptyState` and `Loading`, `Notice` (a message with the button that puts it right), tones for status colours, one spacing scale, confirmation before deleting, file dialogs that read and write off the UI thread, and sizes, durations, ages and shortcut hints as text. `docs/design.md` gives the rules; `examples/patterns` shows each |
+| Code | `orba::ui` | `CodeView` (a code editor that knows whether its text is saved, takes Cmd-S, and marks problems at their lines) and `DiffView` (two versions of a text side by side or in one column) |
 | Editor pieces | `orba::ui` | `Tabs` and `TabStrip` for open documents, `TreeState` and `TreeView` for a list with folders and a filter, `Drawer` for a panel under a page, `Pairs` for a table of keys and values, `Fields` for a form's text boxes, `Choice` for options with a mark, a group or switched off |
 | IDE layout | `orba::ui` | `TabStrip` with the full tab menu (close others, unmodified, left and right; pin; copy path; split), a list of all tabs and dragging; `EditorArea` for groups of tabs split right or down; `ToolWindows` for tool windows at the left, right and bottom that open, hide, move between sides and resize, with the layout remembered |
 | Interface size and look | `orba::scale`, `orba::look` | One setting (and Cmd-plus, Cmd-minus, Cmd-0) for how big text, icons and rows are, starting from the system's text size on Windows and GNOME; `Look` for the sizes of Orba's own parts a theme does not hold |
@@ -183,6 +184,13 @@ These are gaps in what is already built. Each is a candidate for a later round.
 - macOS has no system text-size setting an app can read, so there the interface starts at 100%. The Windows and GNOME readings run a command (`reg`, `gsettings`) once at start and have not been tried on either system.
 - What is drawn in fixed pixels does not grow: GPUI Kit's own fixed sizes, an app's `px(..)`, and a side of tool windows the user dragged (kept at the size dragged).
 - The code editor's text follows the theme's monospace size, which the interface size scales; an app's own editor font setting would be on top of that.
+
+### Code and differences
+
+- `CodeView` marks a problem from its column to the end of its line; there is no way to mark a range within a line. Problems are not listed anywhere but the editor.
+- No completion or schema checking of its own: the app checks the text and gives the problems.
+- `DiffView` compares two texts it is given once; it does not follow an editor as the user types. It shows three lines around each change.
+- Seen on macOS in the gallery example, dark theme, with YAML.
 
 ### Tabs, trees and the other larger pieces
 

@@ -324,3 +324,37 @@ fn remote_shell(send_keys: impl FnMut(&[u8]) -> bool + Send + 'static, window: &
 ```
 
 Cmd-C, Cmd-V, Cmd-A and Cmd-K (Ctrl-Shift and the letter elsewhere) copy, paste, select all and clear; other Cmd shortcuts are left to the app. `examples/terminal` is a window running the shell.
+
+## Code and differences
+
+`orba::ui::CodeView` is text in a code editor, with what an app editing a document needs around it: whether the text has changed since it was saved, Cmd-S (Ctrl-S elsewhere) to save, and problems marked at their lines. Highlighting needs Orba's `code` feature and the language's GPUI Kit feature, such as `gpui-kit = { version = "0.11", features = ["tree-sitter-yaml"] }`; without them the text is plain.
+
+```rust
+use orba::kit::*;
+use orba::ui::{CodeEvent, CodeView, Problem};
+
+fn manifest(window: &mut Window, cx: &mut App) -> Entity<CodeView> {
+    let code = cx.new(|cx| CodeView::new("yaml", "kind: ConfigMap\nreplicas: three\n", window, cx));
+    cx.subscribe(&code, |code, event: &CodeEvent, cx| match event {
+        // Check the text as it is typed; mark what is wrong at its line.
+        CodeEvent::Changed => code.update(cx, |code, cx| {
+            let text = code.text(cx);
+            let problems: Vec<Problem> = text
+                .lines()
+                .enumerate()
+                .filter(|(_, line)| line.ends_with("three"))
+                .map(|(n, _)| Problem::error(n as u32, 0, "replicas must be a whole number"))
+                .collect();
+            code.set_problems(&problems, cx);
+        }),
+        // Save off the UI thread, then: code.update(cx, |code, cx| code.mark_saved(cx)).
+        CodeEvent::Save => {}
+    })
+    .detach();
+    code
+}
+```
+
+`is_modified` says whether there is anything to save; `set_text` loads the document again (it then counts as saved); `read_only(true)` shows text that cannot be changed.
+
+`orba::ui::DiffView::new(name, before, after, side_by_side, cx)` shows two versions of a text, side by side or in one column, with the changed words marked: what is about to be saved against what is there now. `orba::ui::unified_diff` gives the same comparison as text.

@@ -341,6 +341,7 @@ pub fn menu_item(name: impl Into<SharedString>, action: impl Action) -> MenuItem
 /// Sets up what the menus and shortcuts do. Orba calls this when an app
 /// starts; tests that press shortcuts call it themselves.
 pub fn init(cx: &mut App) {
+    crate::ui::init_code(cx);
     #[cfg(feature = "terminal")]
     orba_term::init(cx);
     cx.on_action(|_: &Quit, cx| cx.quit());

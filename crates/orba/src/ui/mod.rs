@@ -9,6 +9,7 @@
 
 mod aspect_ratio;
 mod card;
+mod code;
 mod choice;
 mod drawer;
 mod editor_area;
@@ -24,6 +25,7 @@ mod tree_view;
 pub mod typography;
 
 pub use aspect_ratio::AspectRatio;
+pub use code::{init as init_code, CODE_CONTEXT, CodeEvent, CodeView, DiffView, Problem, SaveCode, Severity, changed_lines, unified_diff};
 pub use card::{Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle};
 pub use choice::{Choice, Select, segmented, select};
 pub use drawer::Drawer;
