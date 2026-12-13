@@ -118,7 +118,7 @@ From a local SQLite database: `let (columns, rows) = orba::grid::query(&db, "SEL
 
 ### A row's menu
 
-An app adds its own items to the menu a row opens on right-click with `set_row_menu`. The builder is given the row as it was given (whatever the sort or search), so `key_of(row)` names the thing:
+An app adds its own items to the menu a row opens on right-click with `set_row_menu`. The builder is given a `MenuRow`: the row as it was given (whatever the sort or search), its key and its cells. It runs while the grid draws the menu, so it must not read the grid; what it needs is in the `MenuRow`:
 
 ```rust
 use orba::kit::*;
@@ -126,7 +126,13 @@ use orba::grid::DataGrid;
 use orba::ui::menu::PopupMenuItem;
 
 fn wire(grid: &mut DataGrid, cx: &mut Context<DataGrid>) {
-    grid.set_row_menu(|row, menu, _window, _cx| menu.item(PopupMenuItem::new("Open").on_click(move |_, _, _| println!("open row {row}"))), cx);
+    grid.set_row_menu(
+        |at, menu, _window, _cx| {
+            let key = at.key.clone().unwrap_or_default();
+            menu.item(PopupMenuItem::new("Open").on_click(move |_, _, _| println!("open {key}")))
+        },
+        cx,
+    );
 }
 ```
 

@@ -402,9 +402,20 @@ pub enum GridEvent {
     SaveRequested,
 }
 
-/// Builds the items an app adds to a row's right-click menu: given the
-/// row, numbered as it was given, and the menu so far.
-pub type RowMenu = Rc<dyn Fn(usize, PopupMenu, &mut Window, &mut App) -> PopupMenu>;
+/// The row a menu was opened on, as given to [`DataGrid::set_row_menu`].
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct MenuRow {
+    /// The row, numbered as it was given (whatever the sort or search).
+    pub row: usize,
+    /// Its key, if the rows were given with keys.
+    pub key: Option<SharedString>,
+    /// Its cells.
+    pub cells: Vec<Cell>,
+}
+
+/// Builds the items an app adds to a row's right-click menu.
+type RowMenu = Rc<dyn Fn(&MenuRow, PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
 /// A change the user made to one cell.
 #[derive(Clone, Debug, PartialEq)]
@@ -1382,7 +1393,8 @@ impl TableDelegate for Rows {
         // The app's items first, then the grid's own (when keeping changes).
         let menu = match (self.order.get(row).copied(), self.row_menu.clone()) {
             (Some(original), Some(row_menu)) => {
-                let menu = row_menu(original, menu, window, cx);
+                let at = MenuRow { row: original, key: self.keys.get(original).cloned(), cells: self.rows.get(original).cloned().unwrap_or_default() };
+                let menu = row_menu(&at, menu, window, cx);
                 if self.tracking && self.editable { menu.separator() } else { menu }
             }
             _ => menu,
@@ -2200,8 +2212,9 @@ impl DataGrid {
     }
 
     /// Adds items to each row's right-click menu: `build` is given the
-    /// row (numbered as it was given; see [`Self::key_of`]) and the menu,
-    /// and returns the menu with its items.
+    /// row (its number as given, its key and its cells) and the menu, and
+    /// returns the menu with its items. It runs while the grid draws the
+    /// menu, so it must not read the grid: what it needs is in the row.
     ///
     /// ```
     /// # use orba::kit::*;
@@ -2209,12 +2222,15 @@ impl DataGrid {
     /// # use orba::ui::menu::PopupMenuItem;
     /// # fn wire(grid: &mut DataGrid, cx: &mut Context<DataGrid>) {
     /// grid.set_row_menu(
-    ///     |row, menu, _window, _cx| menu.item(PopupMenuItem::new("Open").on_click(move |_, _, _| println!("open row {row}"))),
+    ///     |at, menu, _window, _cx| {
+    ///         let name = at.cells[0].text();
+    ///         menu.item(PopupMenuItem::new("Open").on_click(move |_, _, _| println!("open {name}")))
+    ///     },
     ///     cx,
     /// );
     /// # }
     /// ```
-    pub fn set_row_menu(&mut self, build: impl Fn(usize, PopupMenu, &mut Window, &mut App) -> PopupMenu + 'static, cx: &mut Context<Self>) {
+    pub fn set_row_menu(&mut self, build: impl Fn(&MenuRow, PopupMenu, &mut Window, &mut App) -> PopupMenu + 'static, cx: &mut Context<Self>) {
         let build: RowMenu = Rc::new(build);
         self.table.update(cx, |table, _| table.delegate_mut().row_menu = Some(build));
     }

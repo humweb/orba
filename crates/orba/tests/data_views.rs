@@ -1455,9 +1455,9 @@ fn an_app_adds_its_own_items_to_a_row_s_menu(cx: &mut TestAppContext) {
     let seen = opened.clone();
     grid.update(cx, |grid, cx| {
         grid.set_row_menu(
-            move |row, menu, _, _| {
-                let seen = seen.clone();
-                menu.item(gpui_kit::component::menu::PopupMenuItem::new("Open").on_click(move |_, _, _| seen.borrow_mut().push(row)))
+            move |at, menu, _, _| {
+                let (seen, row, name) = (seen.clone(), at.row, at.cells[0].text().to_string());
+                menu.item(gpui_kit::component::menu::PopupMenuItem::new("Open").on_click(move |_, _, _| seen.borrow_mut().push((row, name.clone()))))
             },
             cx,
         );
@@ -1469,8 +1469,9 @@ fn an_app_adds_its_own_items_to_a_row_s_menu(cx: &mut TestAppContext) {
     in_window(cx, window, |window, cx| window.right_click("table-cell-0:1", cx));
     in_window(cx, window, |window, cx| click_label(window, "Open", cx));
     cx.run_until_parked();
-    let row = *opened.borrow().first().expect("the item ran");
-    // The item is given the row as it was given, which is the one on top.
+    let (row, name) = opened.borrow().first().cloned().expect("the item ran");
+    // The item is given the row as it was given, which is the one on top, and its cells.
+    assert_eq!(name, top);
     assert_eq!(grid.read_with(cx, |grid, cx| grid.row(row, cx).unwrap()[0].text().to_string()), top);
     assert_ne!(row, 0);
 }
