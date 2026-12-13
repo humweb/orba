@@ -6,7 +6,11 @@ use gpui_kit::component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_kit::component::{Disableable as _, Icon, Selectable as _, Sizable, Size, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::cell::RefCell;
 use std::rc::Rc;
+
+use gpui_kit::component::IndexPath;
+use gpui_kit::component::select::{SearchableVec, Select as KitSelect, SelectEvent, SelectItem, SelectState};
 
 use super::state::Tone;
 
@@ -211,6 +215,7 @@ pub fn select<T: PartialEq + 'static>(
         fill: false,
         ghost: false,
         disabled: false,
+        searchable: false,
         extra: Vec::new(),
         style: StyleRefinement::default(),
         on_change: Rc::new(move |index, window, cx| {
@@ -237,6 +242,7 @@ pub struct Select {
     fill: bool,
     ghost: bool,
     disabled: bool,
+    searchable: bool,
     extra: Vec<(SharedString, Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>)>,
     style: StyleRefinement,
     on_change: Rc<dyn Fn(usize, &mut Window, &mut App)>,
@@ -271,6 +277,16 @@ impl Select {
         self
     }
 
+    /// Puts a search box over the options, to narrow a long list (roles,
+    /// time zones) by typing; Up, Down and Enter choose. The options are
+    /// shown as text: groups, marks and the items added with [`Self::item`]
+    /// are left out, and options are not reached by `(id, index)` in a test
+    /// (type and press Enter instead).
+    pub fn searchable(mut self, searchable: bool) -> Self {
+        self.searchable = searchable;
+        self
+    }
+
     /// Adds an item under the options, below a line, that does something
     /// other than choose: "Manage environments…". Its id is the control's
     /// with `-item` and its place among such items. In a view, pass
@@ -294,9 +310,102 @@ impl Styled for Select {
     }
 }
 
+/// An option in a searchable dropdown: its place in the list and its text.
+#[derive(Clone)]
+struct Searched {
+    index: usize,
+    label: SharedString,
+    disabled: bool,
+}
+
+impl SelectItem for Searched {
+    type Value = usize;
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+
+    fn value(&self) -> &usize {
+        &self.index
+    }
+
+    fn disabled(&self) -> bool {
+        self.disabled
+    }
+}
+
+/// What a searchable dropdown keeps between frames: the list's state, the
+/// options and choice it was last given, and what to do on a choice.
+struct SearchState {
+    list: Entity<SelectState<SearchableVec<Searched>>>,
+    labels: Vec<(SharedString, bool)>,
+    selected: Option<usize>,
+    on_change: Rc<RefCell<Rc<dyn Fn(usize, &mut Window, &mut App)>>>,
+    _subscription: Subscription,
+}
+
+fn searched(labels: &[(SharedString, bool)]) -> SearchableVec<Searched> {
+    SearchableVec::new(labels.iter().enumerate().map(|(index, (label, disabled))| Searched { index, label: label.clone(), disabled: *disabled }).collect::<Vec<_>>())
+}
+
 impl RenderOnce for Select {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, options, selected, placeholder, size, fill, ghost, disabled, extra, style, on_change } = self;
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.searchable {
+            return self.render_searchable(window, cx).into_any_element();
+        }
+        self.render_menu(cx).into_any_element()
+    }
+}
+
+impl Select {
+    /// The dropdown as a list with a search box over it.
+    fn render_searchable(self, window: &mut Window, cx: &mut App) -> Div {
+        let Self { id, options, selected, placeholder, size, fill, disabled, style, on_change, .. } = self;
+        let labels: Vec<(SharedString, bool)> = options.iter().map(|o| (o.label.clone(), o.disabled)).collect();
+        let kept = window.use_keyed_state(ElementId::Name(format!("{id}-search").into()), cx, |window, cx| {
+            let list = cx.new(|cx| SelectState::new(searched(&labels), selected.map(IndexPath::new), window, cx).searchable(true));
+            let on_change: Rc<RefCell<Rc<dyn Fn(usize, &mut Window, &mut App)>>> = Rc::new(RefCell::new(on_change.clone()));
+            let run = on_change.clone();
+            let subscription = cx.subscribe_in(&list, window, move |_, _, event: &SelectEvent<SearchableVec<Searched>>, window, cx| {
+                if let SelectEvent::Confirm(Some(index)) = event {
+                    let run = run.borrow().clone();
+                    run(*index, window, cx);
+                }
+            });
+            SearchState { list, labels: labels.clone(), selected, on_change, _subscription: subscription }
+        });
+        // The options or the choice may have changed since the last frame.
+        kept.update(cx, |kept, cx| {
+            *kept.on_change.borrow_mut() = on_change;
+            if kept.labels != labels {
+                kept.labels = labels.clone();
+                let items = searched(&labels);
+                kept.list.update(cx, |list, cx| list.set_items(items, window, cx));
+                kept.selected = None;
+            }
+            if kept.selected != selected {
+                kept.selected = selected;
+                kept.list.update(cx, |list, cx| list.set_selected_index(selected.map(IndexPath::new), window, cx));
+            }
+        });
+        let list = kept.read(cx).list.clone();
+        let control = KitSelect::new(&list)
+            .id(ElementId::Name(id.clone()))
+            .with_size(size)
+            .placeholder(placeholder.unwrap_or_default())
+            .search_placeholder(crate::locale::t("orba.select.search"))
+            .highlight_matches(true)
+            .menu_max_h(rems(20.))
+            .disabled(disabled);
+        let control = if fill { control.w_full() } else { control.min_w(rems(10.)) };
+        let mut frame = if fill { div().w_full().child(control) } else { div().flex().child(control) };
+        frame.style().refine(&style);
+        frame
+    }
+
+    /// The dropdown as a menu of its options.
+    fn render_menu(self, cx: &mut App) -> Div {
+        let Self { id, options, selected, placeholder, size, fill, ghost, disabled, extra, style, on_change, .. } = self;
         let chosen = selected.map(|index| options[index].clone());
         let base = Button::new(id.clone()).with_size(size).dropdown_caret(true);
         let base = if ghost { base.ghost() } else { base.outline() };

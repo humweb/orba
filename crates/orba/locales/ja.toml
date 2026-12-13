@@ -348,3 +348,6 @@ go_to_line = "行へ移動"
 go_to_line_help = "行番号（1〜{count}）。"
 go = "移動"
 line_out_of_range = "1〜{count} の行を入力してください。"
+
+[orba.select]
+search = "検索…"

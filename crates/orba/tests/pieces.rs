@@ -733,3 +733,41 @@ fn a_long_tree_scrolls_with_the_wheel_without_a_handle_of_the_app_s(cx: &mut Tes
     let after = drawn(cx);
     assert!(!after.contains(&0), "the first row is still in view: {after:?}");
 }
+
+struct Zones {
+    zone: String,
+}
+
+impl Render for Zones {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut zones: Vec<String> = (0..28).map(|n| format!("Zone/{n:02}")).collect();
+        zones.extend(["Asia/Tokyo".to_owned(), "Europe/Paris".to_owned()]);
+        div().w(gpui_kit::px(400.)).child(select("zone", zones.into_iter().map(|zone| (zone.clone(), zone)), &self.zone, cx.listener(|this, zone: &String, _, cx| {
+            this.zone = zone.clone();
+            cx.notify();
+        }))
+        .searchable(true))
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_list_of_options_is_narrowed_by_typing(cx: &mut TestAppContext) {
+    let zones = open(cx, None, |_, _| Zones { zone: "Zone/00".into() });
+    zones.click(cx, "zone");
+    cx.simulate_input(zones.window, "tok");
+    cx.run_until_parked();
+    cx.simulate_keystrokes(zones.window, "enter");
+    cx.run_until_parked();
+    zones.view.read_with(cx, |zones, _| assert_eq!(zones.zone, "Asia/Tokyo"));
+    // Chosen from outside, the list follows.
+    zones.view.update(cx, |zones, cx| {
+        zones.zone = "Europe/Paris".into();
+        cx.notify();
+    });
+    cx.run_until_parked();
+    // Opened again, the highlighted option is the new choice: Enter keeps it.
+    zones.click(cx, "zone");
+    cx.simulate_keystrokes(zones.window, "enter");
+    cx.run_until_parked();
+    zones.view.read_with(cx, |zones, _| assert_eq!(zones.zone, "Europe/Paris"));
+}

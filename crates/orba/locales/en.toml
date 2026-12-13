@@ -361,3 +361,6 @@ go_to_line = "Go to line"
 go_to_line_help = "Line number, from 1 to {count}."
 go = "Go"
 line_out_of_range = "Enter a line from 1 to {count}."
+
+[orba.select]
+search = "Search…"
