@@ -381,13 +381,16 @@ fn something_about_one_item_of_many_is_kept_for_the_latest_few(cx: &mut TestAppC
 struct Workbench {
     split: Split,
     open: bool,
+    beside: bool,
 }
 
 impl Render for Workbench {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::prelude::FluentBuilder as _;
         use gpui_kit::{InteractiveElement as _, TestSupportExt as _};
         div().size_full().child(
             Drawer::new("console", "Console", &self.split)
+                .when(self.beside, |drawer| drawer.beside(gpui_kit::px(300.)))
                 .open(self.open)
                 .on_close(cx.listener(|this, _, _, cx| {
                     this.open = false;
@@ -401,10 +404,22 @@ impl Render for Workbench {
 
 #[gpui_kit::test]
 fn a_drawer_sits_under_the_page_and_closes(cx: &mut TestAppContext) {
-    let bench = open(cx, None, |_, cx| Workbench { split: Split::new("bench.drawer", cx), open: true });
+    let bench = open(cx, None, |_, cx| Workbench { split: Split::new("bench.drawer", cx), open: true, beside: false });
     assert!(bench.shown(cx, "page") && bench.shown(cx, "console-line"));
+    let (page, line) = bench.in_window(cx, |window, _| (window.find("page").bounds(), window.find("console-line").bounds()));
+    assert!(line.origin.y > page.origin.y, "under the page: {page:?} {line:?}");
     bench.click(cx, "console-close");
     assert!(bench.shown(cx, "page") && !bench.shown(cx, "console-line"));
+}
+
+#[gpui_kit::test]
+fn a_drawer_can_open_beside_the_page(cx: &mut TestAppContext) {
+    let bench = open(cx, None, |_, cx| Workbench { split: Split::new("bench.details", cx), open: true, beside: true });
+    let (page, line) = bench.in_window(cx, |window, _| (window.find("page").bounds(), window.find("console-line").bounds()));
+    // To the right of the page, level with its top, and as wide as asked.
+    assert!(line.origin.x > page.origin.x && (line.origin.y - page.origin.y).abs() < gpui_kit::px(60.), "{page:?} {line:?}");
+    let drawer = bench.in_window(cx, |window, _| window.find("console-body").bounds());
+    assert!((drawer.size.width - gpui_kit::px(300.)).abs() < gpui_kit::px(2.), "{drawer:?}");
 }
 
 gpui_kit::actions!(pieces_test, [NewNote, Archive]);

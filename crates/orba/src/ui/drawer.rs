@@ -1,7 +1,8 @@
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::resizable::{resizable_panel, v_resizable};
+use gpui_kit::component::resizable::{h_resizable, resizable_panel, v_resizable};
 use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
 use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::TestSupportExt as _;
 use gpui_kit::*;
 
 use super::layout::{height, space};
@@ -12,6 +13,8 @@ use crate::memory::Split;
 /// A panel that opens at the foot of a page under its main content, with
 /// a divider the user can drag: a console, a log, the details of what is
 /// selected. Its height is remembered through the [`Split`] it is given.
+/// With [`Drawer::beside`] it opens to the right of the page instead, and
+/// its width is what is remembered: the details of a row chosen in a list.
 ///
 /// ```
 /// use orba::kit::*;
@@ -44,6 +47,10 @@ pub struct Drawer {
     title: SharedString,
     state: Entity<gpui_kit::component::resizable::ResizableState>,
     height: Pixels,
+    /// Whether it opens to the right of the page rather than under it.
+    beside: bool,
+    /// The size the user last dragged it to, if they ever did.
+    saved: Option<Pixels>,
     open: bool,
     main: Option<AnyElement>,
     actions: Vec<AnyElement>,
@@ -55,7 +62,7 @@ impl Drawer {
     /// `split` keeps the drawer's height; make it once with
     /// `Split::new("page.drawer", cx)`.
     pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>, split: &Split) -> Self {
-        Self { id: id.into(), title: title.into(), state: split.state().clone(), height: split.size(1, px(220.)), open: true, main: None, actions: Vec::new(), children: Vec::new(), on_close: None }
+        Self { id: id.into(), title: title.into(), state: split.state().clone(), height: split.size(1, px(220.)), beside: false, saved: split.saved(1), open: true, main: None, actions: Vec::new(), children: Vec::new(), on_close: None }
     }
 
     /// Whether the drawer is showing. Closed, only the main content is drawn.
@@ -64,7 +71,15 @@ impl Drawer {
         self
     }
 
-    /// What the drawer sits under.
+    /// Opens the drawer to the right of the page, `width` wide until the
+    /// user drags it (then as wide as they left it).
+    pub fn beside(mut self, width: Pixels) -> Self {
+        self.beside = true;
+        self.height = self.saved.unwrap_or(width);
+        self
+    }
+
+    /// What the drawer sits under (or beside).
     pub fn main(mut self, main: impl IntoElement) -> Self {
         self.main = Some(main.into_any_element());
         self
@@ -109,7 +124,8 @@ impl RenderOnce for Drawer {
             .child(div().h_flex().items_center().gap(space::XS).children(self.actions).when_some(self.on_close, |this, on_close| {
                 this.child(Button::new(SharedString::from(format!("{}-close", self.id))).ghost().xsmall().icon(Lucide::X).tooltip(t("orba.action.close")).on_click(on_close))
             }));
-        let drawer = div().size_full().v_flex().child(header).child(div().id(SharedString::from(format!("{}-body", self.id))).flex_1().min_h_0().overflow_y_scroll().children(self.children));
-        v_resizable(self.id.clone()).with_state(&self.state).child(resizable_panel().child(main)).child(resizable_panel().size(self.height).child(drawer)).into_any_element()
+        let drawer = div().size_full().v_flex().child(header).child(div().id(SharedString::from(format!("{}-body", self.id))).test_support().flex_1().min_h_0().overflow_y_scroll().children(self.children));
+        let split = if self.beside { h_resizable(self.id.clone()) } else { v_resizable(self.id.clone()) };
+        split.with_state(&self.state).child(resizable_panel().child(main)).child(resizable_panel().size(self.height).child(drawer)).into_any_element()
     }
 }
