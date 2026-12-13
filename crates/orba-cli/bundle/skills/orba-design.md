@@ -27,6 +27,7 @@ Do not lay a page out by hand with `div().p_6()` and a title. Use these, from `o
 | A figure with a caption | `Stat::new(label, value).tone(Tone::Success)` |
 | The app's colours, fonts, corner rounding | A theme (`docs/themes.md`); a view never picks a colour of its own |
 | A status colour | `Tone::Danger.color(cx)`, `dot(Tone::Success, cx)`, `tag::Tag::success()` |
+| A short status, a label | `pill("Running", Tone::Success, cx)`; `chip("app=web", cx)` for a neutral `key=value` or tag |
 | A list at the side with folders | `TreeState` + `TreeItem` + `TreeView` (filter, remembered expansion, right-click menu) |
 | Documents in tabs | `Tabs<K>` (which are open, which shows) + `TabStrip` + `TabLabel::unsaved` |
 | The tab menu (close others/unmodified/left/right, pin, copy path, split) | `TabStrip::on_command` + `Tabs::apply`; `.copy_path()`, `.splits()` |

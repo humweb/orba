@@ -38,5 +38,5 @@ pub use page::{Page, Section};
 pub use tool_windows::{Place, Side, ToolWindow, ToolWindows};
 pub use tabs::{DraggedTab, TABS_CONTEXT, TabCommand, TabLabel, TabStrip, Tabs};
 pub use tree_view::{TreeItem, TreeRow, TreeState, TreeView};
-pub use state::{EmptyState, Loading, Stat, Tone, dot, error_text};
+pub use state::{EmptyState, Loading, Stat, Tone, chip, dot, error_text, pill};
 pub use gpui_kit::component::*;

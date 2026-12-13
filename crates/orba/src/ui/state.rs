@@ -154,6 +154,28 @@ pub fn dot(tone: Tone, cx: &App) -> Div {
     div().flex_none().size_2().rounded_full().bg(tone.color(cx))
 }
 
+/// A short status in a rounded label tinted with its tone: "Running",
+/// "2/3 ready", "Failed". The words carry the meaning; the colour helps.
+///
+/// ```
+/// use orba::kit::*;
+/// use orba::ui::{Tone, pill};
+///
+/// fn status(cx: &App) -> Div {
+///     pill("Running", Tone::Success, cx)
+/// }
+/// ```
+pub fn pill(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
+    div().flex_none().px_2().rounded_full().text_xs().bg(tone.tint(cx)).text_color(tone.color(cx)).child(text.into())
+}
+
+/// A small neutral label, as a row of labels shows `key=value` pairs or
+/// tags: quieter than a [`pill`], with no state to tell.
+pub fn chip(text: impl Into<SharedString>, cx: &App) -> Div {
+    let theme = cx.theme();
+    div().flex_none().px_1p5().rounded_sm().text_xs().bg(theme.muted).text_color(theme.foreground).border_1().border_color(theme.border).child(text.into())
+}
+
 /// One number with a caption, for a row of figures at the top of a page.
 ///
 /// ```
