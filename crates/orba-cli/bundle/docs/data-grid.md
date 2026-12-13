@@ -346,4 +346,4 @@ fn logs(window: &mut Window, cx: &mut App) -> Entity<LogView> {
 }
 ```
 
-It has its own search box and a follow switch that keeps the newest line in view.
+It has its own search box, a follow switch that keeps the newest line in view, and a Wrap switch for long lines (`set_wrap`). `text()` is every line held, whatever the search shows, to save or copy.

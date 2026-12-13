@@ -21,7 +21,7 @@ use std::ops::Range;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{ActiveTheme as _, Sizable as _, StyledExt as _};
+use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _};
 use gpui_kit::*;
 
 /// How many lines a view keeps unless told otherwise.
@@ -39,8 +39,12 @@ pub struct LogView {
     follow: bool,
     /// How many lines have been dropped to stay within the capacity.
     dropped: usize,
+    /// Whether long lines wrap (then lines differ in height, and `wrapped` lays them out).
+    wrap: bool,
     search: Entity<InputState>,
     scroll: UniformListScrollHandle,
+    /// The shown lines' layout when they wrap, kept in step with `shown`.
+    wrapped: ListState,
     _subscription: Subscription,
 }
 
@@ -60,8 +64,10 @@ impl LogView {
             filter: String::new(),
             follow: true,
             dropped: 0,
+            wrap: false,
             search,
             scroll: UniformListScrollHandle::new(),
+            wrapped: ListState::new(0, ListAlignment::Top, px(200.)),
             _subscription: subscription,
         }
     }
@@ -82,11 +88,14 @@ impl LogView {
                 self.dropped += 1;
                 if self.matches(&oldest) {
                     self.shown.pop_front();
+                    self.wrapped.splice(0..1, 0);
                 }
             }
         }
         if self.matches(&line) {
             self.shown.push_back(line.clone());
+            let end = self.shown.len() - 1;
+            self.wrapped.splice(end..end, 1);
         }
         self.lines.push_back(line);
     }
@@ -94,6 +103,7 @@ impl LogView {
     fn after_change(&mut self, cx: &mut Context<Self>) {
         if self.follow {
             self.scroll.scroll_to_bottom();
+            self.wrapped.scroll_to_end();
         }
         cx.notify();
     }
@@ -120,6 +130,7 @@ impl LogView {
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.lines.clear();
         self.shown.clear();
+        self.wrapped.reset(0);
         self.dropped = 0;
         cx.notify();
     }
@@ -128,6 +139,7 @@ impl LogView {
     pub fn set_filter(&mut self, text: &str, cx: &mut Context<Self>) {
         self.filter = text.trim().to_lowercase();
         self.shown = self.lines.iter().filter(|line| self.matches(line)).cloned().collect();
+        self.wrapped.reset(self.shown.len());
         self.after_change(cx);
     }
 
@@ -160,23 +172,43 @@ impl LogView {
         self.shown.iter().cloned().collect()
     }
 
-    fn render_lines(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+    /// Every line held (whatever the search), one per line: to save or copy.
+    pub fn text(&self) -> String {
+        let mut text = String::new();
+        for line in &self.lines {
+            text.push_str(line);
+            text.push('\n');
+        }
+        text
+    }
+
+    /// Whether long lines wrap instead of running off the right. Off to begin with.
+    pub fn set_wrap(&mut self, wrap: bool, cx: &mut Context<Self>) {
+        self.wrap = wrap;
+        self.wrapped.reset(self.shown.len());
+        self.after_change(cx);
+    }
+
+    pub fn is_wrapping(&self) -> bool {
+        self.wrap
+    }
+
+    /// A line, coloured so trouble stands out without the app having to parse anything.
+    fn line(line: SharedString, cx: &App) -> Div {
         let theme = cx.theme();
-        range
-            .filter_map(|index| self.shown.get(index).cloned())
-            .map(|line| {
-                // Trouble stands out without the app having to parse anything.
-                let upper = line.to_uppercase();
-                let color = if upper.contains("ERROR") || upper.contains("FATAL") || upper.contains("PANIC") {
-                    theme.danger
-                } else if upper.contains("WARN") {
-                    theme.warning
-                } else {
-                    theme.foreground
-                };
-                div().px_3().whitespace_nowrap().text_color(color).child(line)
-            })
-            .collect()
+        let upper = line.to_uppercase();
+        let color = if upper.contains("ERROR") || upper.contains("FATAL") || upper.contains("PANIC") {
+            theme.danger
+        } else if upper.contains("WARN") {
+            theme.warning
+        } else {
+            theme.foreground
+        };
+        div().px_3().text_color(color).child(line)
+    }
+
+    fn render_lines(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
+        range.filter_map(|index| self.shown.get(index).cloned()).map(|line| Self::line(line, cx).whitespace_nowrap()).collect()
     }
 }
 
@@ -218,16 +250,33 @@ impl Render for LogView {
                         let follow = !this.follow;
                         this.set_follow(follow, cx);
                     })))
+                    .child(Button::new("orba-logs-wrap").small().ghost().label(crate::locale::t("orba.logs.wrap")).selected(self.wrap).on_click(cx.listener(|this, _, _, cx| {
+                        let wrap = !this.wrap;
+                        this.set_wrap(wrap, cx);
+                    })))
                     .child(Button::new("orba-logs-clear").small().ghost().label(crate::locale::t("orba.logs.clear")).on_click(cx.listener(|this, _, _, cx| this.clear(cx)))),
             )
-            .child(
+            .child(if self.wrap {
+                let view = cx.entity().downgrade();
+                list(self.wrapped.clone(), move |index, _, cx| {
+                    let line = view.upgrade().and_then(|view| view.read(cx).shown.get(index).cloned()).unwrap_or_default();
+                    Self::line(line, cx).into_any_element()
+                })
+                .flex_1()
+                .min_h_0()
+                .py_1()
+                .font_family(mono)
+                .text_xs()
+                .into_any_element()
+            } else {
                 uniform_list("orba-logs-lines", self.shown.len(), cx.processor(Self::render_lines))
                     .track_scroll(&self.scroll)
                     .flex_1()
                     .min_h_0()
                     .py_1()
                     .font_family(mono)
-                    .text_xs(),
-            )
+                    .text_xs()
+                    .into_any_element()
+            })
     }
 }

@@ -1603,3 +1603,24 @@ fn a_meter_is_drawn_with_its_text_and_sorts_by_how_full_it_is(cx: &mut TestAppCo
     assert_eq!(in_window(cx, window, |window, _| window.find(("orba-grid-meter", 4096usize + 1)).label().map(str::to_owned)), Some("90%".into()));
     assert_eq!(grid.read_with(cx, |grid, cx| grid.row(2, cx).unwrap()[1].clone()), Cell::Meter(1.0, "170%".into()));
 }
+
+#[gpui_kit::test]
+fn a_log_wraps_long_lines_on_demand_and_gives_all_its_text(cx: &mut TestAppContext) {
+    let (window, logs) = logs(cx, 3);
+    let long = "x".repeat(2_000);
+    logs.update(cx, |logs, cx| logs.extend(["first", long.as_str(), "ERROR third", "fourth"], cx));
+    // The text is every line held (the oldest dropped), whatever the search shows.
+    logs.update(cx, |logs, cx| logs.set_filter("third", cx));
+    logs.read_with(cx, |logs, _| assert_eq!(logs.text(), format!("{long}\nERROR third\nfourth\n")));
+
+    assert!(!logs.read_with(cx, |logs, _| logs.is_wrapping()));
+    in_window(cx, window, |window, cx| window.click("orba-logs-wrap", cx));
+    assert!(logs.read_with(cx, |logs, _| logs.is_wrapping()));
+    // Drawn wrapped, and lines still arrive and are filtered.
+    logs.update(cx, |logs, cx| {
+        logs.set_filter("", cx);
+        logs.push("fifth", cx);
+    });
+    in_window(cx, window, |window, cx| window.render_frame(cx));
+    logs.read_with(cx, |logs, _| assert_eq!(logs.shown().last().map(|l| l.as_ref()), Some("fifth")));
+}
