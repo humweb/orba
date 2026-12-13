@@ -659,3 +659,15 @@ fn a_tree_in_a_box_without_a_height_shows_all_its_rows(cx: &mut TestAppContext) 
     // Every row is laid out, one under another, rather than squeezed to nothing.
     assert!(a.size.height > gpui_kit::px(0.) && c.size.height == a.size.height && c.origin.y > a.origin.y, "{a:?} {c:?}");
 }
+
+#[gpui_kit::test]
+fn a_long_tree_scrolls_with_the_wheel(cx: &mut TestAppContext) {
+    let tree = open(cx, None, |_, _| Catalog { scroll: gpui_kit::UniformListScrollHandle::new() });
+    let drawn = |cx: &mut TestAppContext| tree.in_window(cx, |window, _| (0..1000).filter(|index| !window.find_all(format!("catalog-t{index}")).is_empty()).collect::<Vec<_>>());
+    assert!(drawn(cx).contains(&0));
+    tree.in_window(cx, |window, cx| window.scroll("catalog-t3", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -40.)), cx));
+    cx.run_until_parked();
+    tree.in_window(cx, |window, _| window.refresh());
+    let after = drawn(cx);
+    assert!(!after.contains(&0), "the first row is still in view: {after:?}");
+}
