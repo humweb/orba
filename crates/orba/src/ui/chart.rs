@@ -186,6 +186,15 @@ fn nice_top(max: f64, binary: bool) -> f64 {
     step * Y_INTERVALS as f64
 }
 
+/// A tick worked out by adding steps, cleared of the floating-point dust that
+/// would show (0.1 × 3 is 0.30000000000000004): kept to 10 significant digits.
+fn clean_tick(value: f64) -> f64 {
+    if value == 0.0 || !value.is_finite() {
+        return value;
+    }
+    format!("{value:.9e}").parse().unwrap_or(value)
+}
+
 /// `14:05`, for a time in seconds since 1970, in the computer's time zone.
 pub fn clock_time(seconds: f64) -> String {
     clock_time_in(seconds, &jiff::tz::TimeZone::system())
@@ -235,7 +244,7 @@ impl RenderOnce for TimeSeriesChart {
             chart = chart.y(move |m: &Moment| m.values.get(index).copied().unwrap_or(0.0)).stroke(s.color).fill(fill).name(s.label.clone());
         }
         let axis_format = format.clone();
-        let chart = chart.y_tick_format(move |value| axis_format(value)).tooltip_value(move |_, _, value| format(value).into());
+        let chart = chart.y_tick_format(move |value| axis_format(clean_tick(value))).tooltip_value(move |_, _, value| format(value).into());
         let muted = cx.theme().muted_foreground;
         let legend = div().h_flex().flex_wrap().gap_3().text_xs().text_color(muted).children(series.iter().map(|s| {
             div().h_flex().gap_1().items_center().child(div().size_2().rounded_full().bg(s.color)).child(s.label.clone())
@@ -277,7 +286,7 @@ impl RenderOnce for TimeSeriesChart {
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: the glob of `gpui_kit` brings a `test` that clashes with `#[test]`.
-    use super::{Series, clock_time_in, date_time_in, moments, nice_top, position_of};
+    use super::{Series, clean_tick, clock_time_in, date_time_in, moments, nice_top, position_of};
     use jiff::tz::TimeZone;
 
     fn utc(seconds: f64) -> String {
@@ -306,6 +315,14 @@ mod tests {
         let (mib, gib) = (1024f64.powi(2), 1024f64.powi(3));
         assert_eq!(nice_top(3.2 * gib, true), 4.0 * gib);
         assert_eq!(nice_top(600.0 * mib, true), 1024.0 * mib);
+    }
+
+    #[test]
+    fn ticks_reach_the_formatter_without_floating_point_dust() {
+        assert_eq!(clean_tick(0.1 * 3.0), 0.3);
+        assert_eq!(clean_tick(0.1 + 0.2), 0.3);
+        assert_eq!(clean_tick(1024.0 * 1024.0 * 3.0), 3_145_728.0);
+        assert_eq!(clean_tick(0.0), 0.0);
     }
 
     #[test]

@@ -328,6 +328,8 @@ pub struct GridColumn {
     pub fixed: bool,
     /// Whether clicking the heading sorts by this column. True unless turned off.
     pub sortable: bool,
+    /// Whether the user can drag (or double-click) its edge to change its width.
+    pub resizable: bool,
     /// Whether its cells can be edited when the grid is editable. True
     /// unless turned off.
     pub editable: bool,
@@ -350,7 +352,7 @@ pub struct GridColumn {
 
 impl GridColumn {
     pub fn new(key: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, editable: true, kind: CellKind::Auto, nullable: false, generated: false, empty_text: None, hide_below: None }
+        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, resizable: true, editable: true, kind: CellKind::Auto, nullable: false, generated: false, empty_text: None, hide_below: None }
     }
 
     /// Says what the column holds, and so how its cells are edited.
@@ -397,6 +399,13 @@ impl GridColumn {
 
     pub fn unsortable(mut self) -> Self {
         self.sortable = false;
+        self
+    }
+
+    /// Keeps the column at its width: an icon column, say, that dragging
+    /// or fitting to its heading would only widen.
+    pub fn not_resizable(mut self) -> Self {
+        self.resizable = false;
         self
     }
 
@@ -1387,6 +1396,9 @@ impl TableDelegate for Rows {
         if spec.fixed {
             column = column.fixed_left();
         }
+        if !spec.resizable {
+            column = column.resizable(false);
+        }
         if self.numeric.get(index).copied().unwrap_or(false) {
             column = column.text_right();
         }
@@ -1760,7 +1772,12 @@ impl DataGrid {
             scale: 1.0,
             reselecting: false,
         };
-        let table = cx.new(|cx| TableState::new(rows, window, cx));
+        let table = cx.new(|cx| {
+            // A heading's click sorts; whole columns are not chosen (they would only be tinted).
+            let mut table = TableState::new(rows, window, cx);
+            table.col_selectable = false;
+            table
+        });
         // What happens inside the table is left by it for the grid to announce.
         cx.observe_in(&table, window, |_, table, window, cx| {
             let (outbox, refocus) = table.update(cx, |table, _| {
@@ -2533,6 +2550,12 @@ impl DataGrid {
     pub fn shown_columns(&self, cx: &App) -> Vec<SharedString> {
         let data = self.table.read(cx).delegate();
         data.shown.iter().filter_map(|index| data.columns.get(*index)).map(|column| column.key.clone()).collect()
+    }
+
+    /// The widths the columns on screen are drawn at, left to right.
+    pub fn column_widths(&self, cx: &App) -> Vec<f32> {
+        let table = self.table.read(cx);
+        (0..self.shown_columns(cx).len()).filter_map(|index| table.col_width(index)).map(f32::from).collect()
     }
 }
 

@@ -1624,3 +1624,37 @@ fn a_log_wraps_long_lines_on_demand_and_gives_all_its_text(cx: &mut TestAppConte
     in_window(cx, window, |window, cx| window.render_frame(cx));
     logs.read_with(cx, |logs, _| assert_eq!(logs.shown().last().map(|l| l.as_ref()), Some("fifth")));
 }
+
+#[gpui_kit::test]
+fn a_narrow_icon_column_is_drawn_at_its_width(cx: &mut TestAppContext) {
+    let (window, grid) = open(cx, |window, cx| {
+        let mut grid = DataGrid::new(window, cx);
+        grid.set_fit_width(true, cx);
+        let columns = vec![
+            GridColumn::new("name", "Name").width(220.),
+            GridColumn::new("warning", "").width(34.).read_only().empty_text("").not_resizable(),
+            GridColumn::new("ns", "Namespace").width(110.),
+            GridColumn::new("containers", "Containers").width(110.),
+            GridColumn::new("cpu", "CPU").width(70.).hide_below(760.),
+            GridColumn::new("memory", "Memory").width(80.).hide_below(760.),
+            GridColumn::new("restarts", "Restarts").width(80.).hide_below(760.),
+            GridColumn::new("node", "Node").width(160.).hide_below(1000.),
+            GridColumn::new("age", "Age").width(70.),
+        ];
+        let row = |name: &str, warn: &str| vec![Cell::from(name), Cell::from(warn), Cell::from("shop"), Cell::from("1/1"), Cell::Null, Cell::Null, Cell::Int(0), Cell::from("n1"), Cell::from("1h")];
+        grid.set_data(columns, vec![row("web", "⚠"), row("db", "")], cx);
+        grid
+    });
+    // Wide, then narrowed (a details pane opened beside it).
+    in_window(cx, window, |window, cx| window.render_frame(cx));
+    let wide = grid.read_with(cx, |grid, cx| (grid.shown_columns(cx), grid.column_widths(cx)));
+    in_window(cx, window, |window, cx| {
+        window.resize(size(px(560.), px(600.)));
+        window.render_frame(cx);
+    });
+    in_window(cx, window, |window, cx| window.render_frame(cx));
+    let narrow = grid.read_with(cx, |grid, cx| (grid.shown_columns(cx), grid.column_widths(cx)));
+    for (columns, widths) in [wide, narrow] {
+        assert_eq!((columns[1].as_ref(), widths[1]), ("warning", 34.), "{columns:?} {widths:?}");
+    }
+}
