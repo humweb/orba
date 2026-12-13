@@ -10,6 +10,7 @@
 mod aspect_ratio;
 mod card;
 mod code;
+pub mod code_edits;
 mod choice;
 mod drawer;
 mod editor_area;

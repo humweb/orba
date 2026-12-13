@@ -411,6 +411,8 @@ fn manifest(window: &mut Window, cx: &mut App) -> Entity<CodeView> {
 
 `is_modified` says whether there is anything to save; `set_text` loads the document again (it then counts as saved); `read_only(true)` shows text that cannot be changed.
 
-`orba::ui::set_code_options(CodeOptions { line_numbers, tab_size }, cx)` sets how every code view shows text (line numbers, and the spaces a Tab inserts); open code views follow at once.
+`orba::ui::set_code_options(CodeOptions { line_numbers, tab_size, soft_wrap, font_family, font_size }, cx)` sets how every code view shows text; open code views follow at once.
+
+A code view is a full editor. Find (Cmd-F) and replace (Cmd-Shift-F), undo and redo, extra cursors (Cmd-Alt-Up/Down), folding and indent guides come with it, and so do line commands: Cmd-/ toggles a line comment (in the language's comment syntax: `#` for YAML, `//` for Rust or JSONC, `--` for SQL), Alt-Up and Alt-Down move the selected lines, Cmd-Shift-D duplicates and Cmd-Shift-K deletes them, Cmd-D selects the word at the cursor and then each next occurrence as another cursor, and Ctrl-G asks for a line to go to (`go_to_line(n)` from code). Cmd is Ctrl off macOS. The edits are plain functions in `orba::ui::code_edits`, for an app's own commands.
 
 `orba::ui::DiffView::new(name, before, after, side_by_side, cx)` shows two versions of a text, side by side or in one column, with the changed words marked: what is about to be saved against what is there now. `orba::ui::unified_diff` gives the same comparison as text.

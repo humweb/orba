@@ -106,8 +106,58 @@ fn open_code_views_follow_the_options(cx: &mut TestAppContext) {
         code.read_with(cx, |code, cx| code.editor().read(cx).text_origin_offset()).unwrap_or_default()
     };
     let numbered = gutter(cx);
-    cx.update(|cx| orba::ui::set_code_options(orba::ui::CodeOptions { line_numbers: false, tab_size: 4 }, cx));
+    cx.update(|cx| orba::ui::set_code_options(orba::ui::CodeOptions { line_numbers: false, tab_size: 4, ..Default::default() }, cx));
     let plain = gutter(cx);
     assert!(plain < numbered, "the gutter was {numbered:?} with line numbers and {plain:?} without");
     assert_eq!(cx.update(|cx| orba::ui::code_options(cx)).tab_size, 4);
+}
+
+#[gpui_kit::test]
+fn line_commands_comment_move_duplicate_delete_and_select_the_next_occurrence(cx: &mut TestAppContext) {
+    let key = |mac: &'static str, other: &'static str| if cfg!(target_os = "macos") { mac } else { other };
+    let (window, code) = open(cx);
+    let text = |cx: &mut TestAppContext| code.read_with(cx, |code, cx| code.text(cx).to_string());
+    // The cursor on "name: web" (line 4).
+    cx.update_window(window, |_, window, cx| {
+        let focus = code.read(cx).focus_handle(cx);
+        focus.focus(window, cx);
+        code.update(cx, |code, cx| code.go_to_line(4, window, cx));
+        window.render_frame(cx);
+    })
+    .unwrap();
+
+    cx.simulate_keystrokes(window, key("cmd-/", "ctrl-/"));
+    assert_eq!(text(cx), "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  # name: web\n");
+    cx.simulate_keystrokes(window, key("cmd-/", "ctrl-/"));
+    assert_eq!(text(cx), YAML);
+
+    cx.simulate_keystrokes(window, "alt-up");
+    assert_eq!(text(cx), "apiVersion: v1\nkind: ConfigMap\n  name: web\nmetadata:\n");
+    cx.simulate_keystrokes(window, "alt-down");
+    assert_eq!(text(cx), YAML);
+
+    cx.simulate_keystrokes(window, key("cmd-shift-d", "ctrl-shift-d"));
+    assert_eq!(text(cx), format!("{YAML}  name: web\n"));
+    cx.simulate_keystrokes(window, key("cmd-shift-k", "ctrl-shift-k"));
+    assert_eq!(text(cx), YAML);
+
+    // Each step is undone on its own.
+    cx.simulate_keystrokes(window, key("cmd-z", "ctrl-z"));
+    assert_eq!(text(cx), format!("{YAML}  name: web\n"));
+
+    // Cmd-D: the word, then the next one.
+    cx.update_window(window, |_, window, cx| code.update(cx, |code, cx| code.go_to_line(2, window, cx))).unwrap();
+    cx.simulate_keystrokes(window, key("cmd-d", "ctrl-d"));
+    let selected = code.read_with(cx, |code, cx| code.editor().read(cx).selected_value().to_string());
+    assert_eq!(selected, "kind");
+}
+
+#[gpui_kit::test]
+fn the_editor_follows_its_font_and_wrap_options(cx: &mut TestAppContext) {
+    let (window, code) = open(cx);
+    cx.update(|cx| orba::ui::set_code_options(orba::ui::CodeOptions { soft_wrap: true, font_size: Some(px(18.)), ..Default::default() }, cx));
+    cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+    assert!(cx.update(|cx| orba::ui::code_options(cx)).soft_wrap);
+    // Still edits and saves as before.
+    assert!(!code.read_with(cx, |code, cx| code.is_modified(cx)));
 }

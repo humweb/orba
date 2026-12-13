@@ -343,3 +343,9 @@ danger = "危险"
 success = "成功"
 warning = "警告"
 info = "信息"
+
+[orba.code]
+go_to_line = "转到行"
+go_to_line_help = "行号，1 到 {count}。"
+go = "转到"
+line_out_of_range = "请输入 1 到 {count} 之间的行号。"

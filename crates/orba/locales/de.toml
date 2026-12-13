@@ -355,3 +355,9 @@ danger = "Gefahr"
 success = "Erfolg"
 warning = "Warnung"
 info = "Information"
+
+[orba.code]
+go_to_line = "Gehe zu Zeile"
+go_to_line_help = "Zeilennummer, von 1 bis {count}."
+go = "Gehen"
+line_out_of_range = "Eine Zeile von 1 bis {count} eingeben."
