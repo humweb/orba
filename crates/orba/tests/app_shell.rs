@@ -75,6 +75,8 @@ fn open(cx: &mut TestAppContext) -> Fixture {
                     .icon(orba::icons::Lucide::Inbox)
                     .page_in("Library", "notes", "Notes", page("notes"))
                     .page_in("Library", "files", "Files", page("files"))
+                    .page("note-settings", "Note settings", page("note-settings"))
+                    .hidden()
                     .with_settings()
             })
         })
@@ -144,6 +146,13 @@ fn pages_are_built_when_first_opened_and_keep_their_state(cx: &mut TestAppContex
     });
     assert_eq!(opened.unwrap(), (true, false));
     assert_eq!(fixture.active(cx), "files");
+
+    // A hidden page is not listed, but the app can send the user to it.
+    assert!(!fixture.shown(cx, "orba-nav-note-settings"));
+    cx.update(|cx| orba::app::navigate("note-settings", Some("n1"), cx));
+    cx.run_until_parked();
+    assert_eq!(fixture.active(cx), "note-settings");
+    assert_eq!(fixture.label(cx, "note-settings"), "note-settings 0");
 }
 
 #[gpui_kit::test]

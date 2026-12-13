@@ -45,6 +45,9 @@ struct Page {
     group: Option<SharedString>,
     /// Listed at the foot of the sidebar, apart from the app's own pages.
     pinned: bool,
+    /// Opened by its route only, never listed (a page about one thing,
+    /// reached from where that thing is shown).
+    hidden: bool,
     /// The asset path of the icon shown beside the title, if any.
     icon: Option<SharedString>,
     build: BuildPage,
@@ -185,7 +188,18 @@ impl AppShell {
         title: impl Into<SharedString>,
         build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
-        self.pages.push(Page { id: id.into(), title: title.into(), group: None, pinned: false, icon: None, build: Rc::new(build) });
+        self.pages.push(Page { id: id.into(), title: title.into(), group: None, pinned: false, hidden: false, icon: None, build: Rc::new(build) });
+        self
+    }
+
+    /// Leaves the page just added out of the sidebar: it opens only when
+    /// the app sends the user there with [`crate::app::navigate`], such as
+    /// a settings page for one of the things the app lists. It is not
+    /// reopened at the next start either.
+    pub fn hidden(mut self) -> Self {
+        if let Some(page) = self.pages.last_mut() {
+            page.hidden = true;
+        }
         self
     }
 
@@ -216,7 +230,7 @@ impl AppShell {
         title: impl Into<SharedString>,
         build: impl Fn(&mut Window, &mut App) -> AnyView + 'static,
     ) -> Self {
-        self.pages.push(Page { id: id.into(), title: title.into(), group: Some(group.into()), pinned: false, icon: None, build: Rc::new(build) });
+        self.pages.push(Page { id: id.into(), title: title.into(), group: Some(group.into()), pinned: false, hidden: false, icon: None, build: Rc::new(build) });
         self
     }
 
@@ -254,7 +268,7 @@ impl AppShell {
     /// user picks a model provider and enters its key.
     pub fn with_settings(mut self) -> Self {
         let build: BuildPage = Rc::new(|window, cx| cx.new(|cx| SettingsPage::new(window, cx)).into());
-        self.pages.push(Page { id: "settings".into(), title: "orba.settings.title".into(), group: None, pinned: true, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
+        self.pages.push(Page { id: "settings".into(), title: "orba.settings.title".into(), group: None, pinned: true, hidden: false, icon: Some(crate::icons::IconNamed::path(crate::icons::IconName::Settings)), build });
         self
     }
 
@@ -266,7 +280,7 @@ impl AppShell {
     /// Remembers the page showing, to open on it next time. Settings is
     /// not remembered: an app that opens on its settings looks broken.
     fn remember_page(&self, cx: &mut App) {
-        if let Some(page) = self.pages.get(self.active).filter(|page| !page.pinned) {
+        if let Some(page) = self.pages.get(self.active).filter(|page| !page.pinned && !page.hidden) {
             crate::memory::remember(LAST_PAGE, &page.id.to_string(), cx);
         }
     }
@@ -304,12 +318,13 @@ impl AppShell {
         self.views.get(&index).cloned()
     }
 
-    /// Everything the palette offers: every page, then every command
-    /// plugins registered.
+    /// Everything the palette offers: every page listed, then every
+    /// command plugins registered.
     fn palette_items(&self, cx: &App) -> Vec<PaletteItem> {
         let mut items: Vec<PaletteItem> = self
             .pages
             .iter()
+            .filter(|page| !page.hidden)
             .map(|page| {
                 let id = page.id.clone();
                 PaletteItem {
@@ -448,7 +463,7 @@ impl Render for AppShell {
         // Pages in the order added, each heading shown once.
         let mut nav = div().v_flex().flex_1().min_h_0().gap(crate::density::spacing(cx).gap);
         let mut heading: Option<SharedString> = None;
-        for (index, page) in self.pages.iter().enumerate().filter(|(_, page)| !page.pinned) {
+        for (index, page) in self.pages.iter().enumerate().filter(|(_, page)| !page.pinned && !page.hidden) {
             if page.group != heading {
                 heading = page.group.clone();
                 if let (Some(group), false) = (&heading, self.collapsed) {

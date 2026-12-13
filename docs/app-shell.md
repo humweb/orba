@@ -35,6 +35,8 @@ Use it as the app's root view: `Orba::new("Shop").run(shell)`.
 
 `.icon(...)` applies to the page added just before it. `Lucide` has every [Lucide](https://lucide.dev) icon, named in CamelCase (`Lucide::ShoppingCart` for `shopping-cart`). An icon name that does not exist is a compile error; check lucide.dev for the name.
 
+A page about one thing, reached from where that thing is shown (an account's settings, opened from its row), is added with `.hidden()` after it: not in the sidebar or the palette, not reopened at the next start, and opened with `orba::app::navigate` (below).
+
 From inside the shell: `shell.open_page("orders", window, cx)`, `shell.set_status(Some("Saved".into()), cx)`.
 
 ## Going to a page from anywhere
