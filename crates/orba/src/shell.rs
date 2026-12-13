@@ -79,6 +79,18 @@ impl PaletteEntry {
     }
 }
 
+/// Whether the shell's sidebar is collapsed, for the app's own sidebar sections.
+#[derive(Default)]
+struct SidebarCollapsed(bool);
+
+impl gpui_kit::Global for SidebarCollapsed {}
+
+/// Whether the shell's sidebar is collapsed to a rail of icons: a sidebar
+/// [section](AppShell::section) draws icons only then.
+pub fn sidebar_collapsed(cx: &App) -> bool {
+    cx.try_global::<SidebarCollapsed>().is_some_and(|collapsed| collapsed.0)
+}
+
 type PaletteSource = Rc<dyn Fn(&str, &App) -> Vec<PaletteEntry>>;
 
 /// The palette's sources, as apps added them.
@@ -130,6 +142,8 @@ pub struct AppShell {
     mark_hovered: bool,
     palette: Option<Palette>,
     status: Option<SharedString>,
+    /// The app's own sections of the sidebar, under the pages.
+    sections: Vec<(SharedString, AnyView)>,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
@@ -158,6 +172,7 @@ impl AppShell {
             mark_hovered: false,
             palette: None,
             status: None,
+            sections: Vec::new(),
             focus: cx.focus_handle(),
             _subscriptions: vec![model_changes, route_changes],
         }
@@ -203,6 +218,36 @@ impl AppShell {
     ) -> Self {
         self.pages.push(Page { id: id.into(), title: title.into(), group: Some(group.into()), pinned: false, icon: None, build: Rc::new(build) });
         self
+    }
+
+    /// Adds a section of the app's own to the sidebar, under the pages:
+    /// pinned items, recent documents. `view` draws it; `title` heads it
+    /// while the sidebar is open. When the sidebar is collapsed to icons the
+    /// view is still drawn, in the narrow rail: read
+    /// [`sidebar_collapsed`] in it to draw icons only.
+    ///
+    /// ```
+    /// # use orba::kit::*;
+    /// # use orba::shell::AppShell;
+    /// struct Pinned;
+    /// impl Render for Pinned {
+    ///     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    ///         div().child("report.csv")
+    ///     }
+    /// }
+    /// # fn build(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
+    /// let pinned = cx.new(|_| Pinned);
+    /// AppShell::new("Notes", window, cx).section("Pinned", pinned)
+    /// # }
+    /// ```
+    pub fn section(mut self, title: impl Into<SharedString>, view: impl Into<AnyView>) -> Self {
+        self.sections.push((title.into(), view.into()));
+        self
+    }
+
+    /// Whether the sidebar is collapsed to a rail of icons.
+    pub fn is_collapsed(&self) -> bool {
+        self.collapsed
     }
 
     /// Adds Orba's settings page at the foot of the sidebar, where the
@@ -392,6 +437,13 @@ impl Render for AppShell {
         }
         let content = self.view(self.active, window, cx);
         let muted = cx.theme().muted_foreground;
+        // The app's sections draw themselves for the sidebar as it is; they redraw when it changes.
+        if sidebar_collapsed(cx) != self.collapsed {
+            cx.set_global(SidebarCollapsed(self.collapsed));
+            for (_, view) in &self.sections {
+                App::notify(cx, view.entity_id());
+            }
+        }
 
         // Pages in the order added, each heading shown once.
         let mut nav = div().v_flex().flex_1().min_h_0().gap(crate::density::spacing(cx).gap);
@@ -404,6 +456,12 @@ impl Render for AppShell {
                 }
             }
             nav = nav.child(self.nav_item(index, page, cx));
+        }
+        for (index, (title, view)) in self.sections.iter().enumerate() {
+            if !self.collapsed {
+                nav = nav.child(div().px_2().pt_3().pb_1().text_xs().font_semibold().text_color(muted).child(crate::locale::text(title).to_uppercase()));
+            }
+            nav = nav.child(div().id(("orba-shell-section", index)).test_support().child(view.clone()));
         }
         let pinned = div()
             .v_flex()

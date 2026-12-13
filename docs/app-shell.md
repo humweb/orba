@@ -101,6 +101,28 @@ fn register(registry: &mut Registry) {
 
 `Registry` also takes `settings_page(...)` and `general_settings(...)` (the app's own pages and rows in settings; see [Settings](settings.md)), `tool(...)` (something the assistant can call), `provider(...)` (a model provider for the settings page), `model(...)` and `mcp_server(...)`. See [The assistant](assistant.md).
 
+## A section of the app's own
+
+Under the pages, the sidebar can hold sections the app draws: pinned items, recent documents. `AppShell::section(title, view)` adds one; the title heads it while the sidebar is open. When the sidebar is collapsed to a rail the view is still drawn there, so it reads `orba::shell::sidebar_collapsed(cx)` and draws icons only.
+
+```rust
+use orba::kit::*;
+use orba::shell::{AppShell, sidebar_collapsed};
+
+struct Pinned;
+
+impl Render for Pinned {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div().child(if sidebar_collapsed(cx) { "R" } else { "report.csv" })
+    }
+}
+
+fn shell(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
+    let pinned = cx.new(|_| Pinned);
+    AppShell::new("Notes", window, cx).section("Pinned", pinned)
+}
+```
+
 ## What is open, in the palette
 
 Pages and commands are known when the app starts. For what depends on what is open (the records of a table, the objects in a document), add a palette source: it is given what has been typed, in lower case, and returns entries; the palette keeps those whose title has every word typed.

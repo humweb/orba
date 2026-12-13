@@ -487,3 +487,40 @@ fn an_app_s_own_entries_are_offered_by_what_is_typed(cx: &mut TestAppContext) {
     assert_eq!(*opened.borrow(), ["budget.xlsx"]);
     assert!(!fixture.shown(cx, "orba-palette"));
 }
+
+/// An app's sidebar section: its items, or their initials when the sidebar is a rail.
+struct Pinned;
+
+impl Render for Pinned {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let text = if orba::shell::sidebar_collapsed(cx) { "R" } else { "report.csv" };
+        div().id("pinned-item").test_support().aria_label(text).child(text)
+    }
+}
+
+#[gpui_kit::test]
+fn an_app_s_section_sits_under_the_pages_and_follows_the_sidebar(cx: &mut TestAppContext) {
+    let (window, shell) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings(Settings::in_memory()));
+        cx.set_global(ActiveModel::default());
+        cx.set_global(Registry::default());
+        let (window, shell) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            let pinned = cx.new(|_| Pinned);
+            cx.new(|cx| AppShell::new("Studio", window, cx).page("inbox", "Inbox", |_, cx| cx.new(|_| Counter { name: "inbox", count: 0 }).into()).section("Pinned", pinned))
+        })
+        .unwrap();
+        (AnyWindowHandle::from(window), shell)
+    });
+    let fixture = Fixture { window, shell, built: Rc::default(), ran: Rc::default() };
+    assert_eq!(fixture.label(cx, "pinned-item"), "report.csv");
+    // Under the pages.
+    let (page, item) = fixture.in_window(cx, |window, _| (window.find("orba-nav-inbox").bounds(), window.find("pinned-item").bounds()));
+    assert!(item.origin.y > page.origin.y, "{page:?} {item:?}");
+
+    // Collapsed to a rail, the section draws itself for it.
+    fixture.click(cx, "orba-shell-collapse");
+    assert_eq!(fixture.label(cx, "pinned-item"), "R");
+    fixture.click(cx, "orba-shell-collapse");
+    assert_eq!(fixture.label(cx, "pinned-item"), "report.csv");
+}

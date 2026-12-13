@@ -9,7 +9,7 @@ This file records what is built, what is left, and the known limits of what is b
 | Area | Crate | What it gives an app |
 |---|---|---|
 | UI | `orba` | GPUI Kit's components plus `Card`, `AspectRatio` and typography helpers |
-| App shell | `orba::shell` | Sidebar navigation, pages that keep their state, command palette (with entries an app adds for what is open), status line |
+| App shell | `orba::shell` | Sidebar navigation, pages that keep their state, command palette (with entries an app adds for what is open), sidebar sections of the app's own, status line |
 | Chat | `orba::chat` | A complete chat view: streaming, tool cards with approval, attachments, thinking, usage, history |
 | Data views | `orba::grid`, `orba::logs` | A sortable, searchable data grid with editors for each kind of value, rows kept up to date by key from a stream of changes, an app's own items in a row's right-click menu, status cells drawn as pills, row add/duplicate/delete, undo and pending changes, all usable from the keyboard; a log viewer |
 | Look | `orba::theme`, `orba::icons` | Light, dark and follow-system; themes an app ships and the pair it starts in; the user's own themes in a folder every Orba app shares and watches, imported, exported, deleted, or made in the theme editor; a JSON Schema for theme files; compact, comfortable or relaxed density; every Lucide icon; custom icon sets |
