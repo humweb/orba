@@ -84,11 +84,12 @@ pub struct TimeSeriesChart {
     format: Rc<dyn Fn(f64) -> String>,
     time_label: Rc<dyn Fn(f64) -> String>,
     height: Pixels,
+    binary: bool,
 }
 
 impl TimeSeriesChart {
     pub fn new(id: impl Into<SharedString>, series: Vec<Series>) -> Self {
-        Self { id: id.into(), series, format: Rc::new(|value| format!("{value}")), time_label: Rc::new(clock_time), height: px(180.) }
+        Self { id: id.into(), series, format: Rc::new(|value| format!("{value}")), time_label: Rc::new(clock_time), height: px(180.), binary: false }
     }
 
     /// How a value is written on the axis and in the tooltip.
@@ -109,10 +110,37 @@ impl TimeSeriesChart {
         self
     }
 
+    /// Round the value axis in powers of 1024 (bytes: 256 MiB, 1 GiB)
+    /// instead of 10.
+    pub fn binary(mut self) -> Self {
+        self.binary = true;
+        self
+    }
+
     /// Whether there is anything to draw.
     pub fn is_empty(&self) -> bool {
         self.series.iter().all(|s| s.points.is_empty())
     }
+}
+
+/// How many intervals the value axis is split into.
+const Y_INTERVALS: usize = 4;
+
+/// The top of the value axis: the smallest round number at or above `max`
+/// that splits into [`Y_INTERVALS`] round steps: 1, 2, 2.5 or 5 times a power
+/// of ten, or a power of two when `binary` (256 MiB, 512 MiB, 1 GiB).
+fn nice_top(max: f64, binary: bool) -> f64 {
+    if !max.is_finite() || max <= 0.0 {
+        return 1.0;
+    }
+    let raw = max / Y_INTERVALS as f64;
+    let step = if binary && raw >= 1.0 {
+        2f64.powi((raw * (1.0 - 1e-9)).log2().ceil() as i32)
+    } else {
+        let magnitude = 10f64.powi(raw.log10().floor() as i32);
+        [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|m| m * magnitude).find(|step| *step >= raw * (1.0 - 1e-9)).unwrap_or(10.0 * magnitude)
+    };
+    step * Y_INTERVALS as f64
 }
 
 /// `14:05`, for a time in seconds since 1970 (UTC).
@@ -123,10 +151,22 @@ pub fn clock_time(seconds: f64) -> String {
 
 impl RenderOnce for TimeSeriesChart {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { id, series, format, time_label, height } = self;
+        let Self { id, series, format, time_label, height, binary } = self;
         let data = moments(&series, time_label.as_ref());
-        let mut chart = AreaChart::new(data).id(SharedString::from(format!("{id}-chart"))).x(|m: &Moment| m.label.clone()).linear().tick_margin(10);
-        for (index, s) in series.iter().enumerate() {
+        let max = data.iter().flat_map(|m| m.values.iter().copied()).fold(0.0, f64::max);
+        let mut chart = AreaChart::new(data)
+            .id(SharedString::from(format!("{id}-chart")))
+            .x(|m: &Moment| m.label.clone())
+            .linear()
+            .y_axis(true)
+            .y_domain(0.0, nice_top(max, binary))
+            .y_padding(0., 0.)
+            .y_tick_count(Y_INTERVALS + 1)
+            .x_tick_count(5);
+        // Areas first, so the lines (requests, limits, capacity) stay on top of them.
+        let order: Vec<usize> = (0..series.len()).filter(|i| series[*i].filled).chain((0..series.len()).filter(|i| !series[*i].filled)).collect();
+        for index in order {
+            let s = &series[index];
             let fill = if s.filled { s.color.opacity(0.18) } else { s.color.opacity(0.0) };
             chart = chart.y(move |m: &Moment| m.values.get(index).copied().unwrap_or(0.0)).stroke(s.color).fill(fill).name(s.label.clone());
         }
@@ -143,7 +183,19 @@ impl RenderOnce for TimeSeriesChart {
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: the glob of `gpui_kit` brings a `test` that clashes with `#[test]`.
-    use super::{Series, clock_time, moments};
+    use super::{Series, clock_time, moments, nice_top};
+
+    #[test]
+    fn the_value_axis_ends_on_a_round_number() {
+        assert_eq!(nice_top(18.0, false), 20.0);
+        assert_eq!(nice_top(0.37, false), 0.4);
+        assert_eq!(nice_top(9.0, false), 10.0);
+        assert_eq!(nice_top(0.0, false), 1.0);
+        // 3.2 GiB of bytes: steps of 1 GiB; 600 MiB: steps of 256 MiB.
+        let (mib, gib) = (1024f64.powi(2), 1024f64.powi(3));
+        assert_eq!(nice_top(3.2 * gib, true), 4.0 * gib);
+        assert_eq!(nice_top(600.0 * mib, true), 1024.0 * mib);
+    }
 
     #[test]
     fn series_are_lined_up_on_one_set_of_times() {
