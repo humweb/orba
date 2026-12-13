@@ -244,7 +244,7 @@ An app where things are listed at the side and opened in tabs (an API client, a 
 |---|---|---|
 | The list at the side | `TreeState`, `TreeItem`, `TreeView` | Folders that open and close, a selection, a filter that keeps a match's folders open, rows at the user's density, a menu on right-click. `TreeState::new().remembered("key", cx)` keeps what was open |
 | Open documents | `Tabs<K>`, `TabStrip`, `TabLabel` | `Tabs` keeps which are open and which shows (opening one already open shows it; closing the one showing shows its neighbour). `TabStrip` draws them with a mark for unsaved changes, a close button, and Close others and Close all on right-click. `Tabs::recall` and `remember` bring them back next time |
-| A panel under the page | `Drawer` | A console, a log, details. The user drags its height, which is kept through a `Split` |
+| A panel under the page | `Drawer` | A console, a log, details. The user drags its height, which is kept through a `Split`; `.height(px(340.))` is how tall it opens until then (220 px unless set) |
 | A panel beside the page | `Drawer::beside(width)` | The details of what is chosen in a list. The user drags its width, kept the same way |
 | The foot of the page | `orba::ui::status_bar::StatusBar` | `.left(element)` and `.right(element)`: a ghost `select`, counts, small buttons |
 | A table of keys and values | `Pairs`, `Pair` | Headers, variables, tags. Rows can be switched off or marked secret; an empty row is always last |

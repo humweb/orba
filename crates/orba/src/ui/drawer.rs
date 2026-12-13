@@ -71,6 +71,15 @@ impl Drawer {
         self
     }
 
+    /// How tall the drawer opens until the user drags it (then as tall as
+    /// they left it); 220 pixels unless set.
+    pub fn height(mut self, height: Pixels) -> Self {
+        if !self.beside {
+            self.height = self.saved.unwrap_or(height);
+        }
+        self
+    }
+
     /// Opens the drawer to the right of the page, `width` wide until the
     /// user drags it (then as wide as they left it).
     pub fn beside(mut self, width: Pixels) -> Self {
