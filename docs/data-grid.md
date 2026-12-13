@@ -263,7 +263,7 @@ fn sql(cell: &Cell) -> Value {
         Cell::Bool(yes) => Value::Integer((*yes).into()),
         Cell::Int(whole) => Value::Integer(*whole),
         Cell::Float(number) => Value::Real(*number),
-        Cell::Text(text) => Value::Text(text.to_string()),
+        Cell::Text(text) | Cell::Status(text, _) => Value::Text(text.to_string()),
     }
 }
 
