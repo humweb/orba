@@ -2,7 +2,7 @@
 
 ## The app's own database
 
-`Orba::local_data("my-app")` keeps settings and chat history in the user's app-data folder: as JSON files (`settings.json`, `chats/`), or, with Orba's `sqlite` feature, in one SQLite file (`app.db`).
+`Orba::local_data("my-app")` keeps settings and chat history in the user's app-data folder: as JSON files (`settings.json`, `chats/`), or, with Orba's `sqlite` feature, in one SQLite file (`app.db`). A mode of the app that runs without a window (a command-line tool, a server over stdin) reads the same values with `orba::LocalStores::open("my-app")?` and `MY_SETTING.read(&stores.settings)`; `stores.secrets` is the keychain.
 
 The app's own tables need the `sqlite` feature:
 

@@ -110,6 +110,12 @@ impl<T: Serialize + DeserializeOwned + 'static> Setting<T> {
         cx.try_global::<AppSettings>().and_then(|settings| settings.0.get::<T>(self.key).ok().flatten()).unwrap_or_else(self.default)
     }
 
+    /// The value kept in `settings`, else the default: for code that runs
+    /// without the app (a command-line mode, see [`crate::LocalStores`]).
+    pub fn read(&self, settings: &orba_data::Settings) -> T {
+        settings.get::<T>(self.key).ok().flatten().unwrap_or_else(self.default)
+    }
+
     /// The value the setting has until the user changes it.
     pub fn default_value(&self) -> T {
         (self.default)()

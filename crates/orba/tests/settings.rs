@@ -461,3 +461,12 @@ fn density_is_chosen_on_the_settings_page_and_kept(cx: &mut TestAppContext) {
     fixture.click(cx, ("orba-settings-density", 0usize));
     assert_eq!(cx.read(density::spacing).table, gpui_kit::component::Size::XSmall);
 }
+
+#[test]
+fn a_setting_can_be_read_without_the_app() {
+    const LIMIT: orba::settings::Setting<f64> = orba::settings::Setting::new("tests.limit", || 3.0);
+    let store = orba::data::Settings::in_memory();
+    assert_eq!(LIMIT.read(&store), 3.0, "the default until set");
+    store.set("tests.limit", &7.5).unwrap();
+    assert_eq!(LIMIT.read(&store), 7.5);
+}

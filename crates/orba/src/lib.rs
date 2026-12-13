@@ -206,19 +206,8 @@ impl Orba {
     /// and chat history, and the system keychain for credentials.
     /// `app_name` names both the folder and the keychain entries.
     pub fn local_data(self, app_name: &str) -> anyhow::Result<Self> {
-let folder = orba_data::app_data_dir(app_name)?;
-        let with_keychain = self.secrets(orba_data::Keychain::new(app_name));
-        // With SQLite, one database holds both, as it always has, so apps
-        // that turn it on keep what their users saved.
-        #[cfg(feature = "sqlite")]
-        {
-            let db = orba_data::Database::open(folder.join("app.db"))?;
-            Ok(with_keychain.settings(orba_data::Settings::new(db.clone())?).chat_history(orba_data::ChatStore::new(db)?))
-        }
-        #[cfg(not(feature = "sqlite"))]
-        {
-            Ok(with_keychain.settings(orba_data::Settings::open(folder.join("settings.json"))?).chat_history(orba_data::ChatStore::open(folder.join("chats"))?))
-        }
+        let stores = LocalStores::open(app_name)?;
+        Ok(self.secrets(stores.secrets).settings(stores.settings).chat_history(stores.chats))
     }
 
     /// Starts the app and opens one window showing the view `build` returns.
@@ -390,4 +379,30 @@ mod guides {
     guide!(SkillData, "../.claude/skills/orba-data/SKILL.md");
     guide!(SkillTesting, "../.claude/skills/orba-testing/SKILL.md");
     guide!(SkillDesign, "../.claude/skills/orba-design/SKILL.md");
+}
+
+/// What [`Orba::local_data`] keeps for an app, opened without starting it: for a command-line
+/// mode that reads what the user set in the app (`Setting::read(&stores.settings)`).
+pub struct LocalStores {
+    pub settings: orba_data::Settings,
+    pub secrets: orba_data::Keychain,
+    pub chats: orba_data::ChatStore,
+}
+
+impl LocalStores {
+    pub fn open(app_name: &str) -> anyhow::Result<Self> {
+        let folder = orba_data::app_data_dir(app_name)?;
+        let secrets = orba_data::Keychain::new(app_name);
+        // With SQLite, one database holds both, as it always has, so apps
+        // that turn it on keep what their users saved.
+        #[cfg(feature = "sqlite")]
+        {
+            let db = orba_data::Database::open(folder.join("app.db"))?;
+            Ok(Self { settings: orba_data::Settings::new(db.clone())?, secrets, chats: orba_data::ChatStore::new(db)? })
+        }
+        #[cfg(not(feature = "sqlite"))]
+        {
+            Ok(Self { settings: orba_data::Settings::open(folder.join("settings.json"))?, secrets, chats: orba_data::ChatStore::open(folder.join("chats"))? })
+        }
+    }
 }
