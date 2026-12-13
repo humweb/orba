@@ -706,3 +706,25 @@ fn what_fills_a_drawer_is_as_tall_as_the_drawer(cx: &mut TestAppContext) {
     assert!(body.size.height > gpui_kit::px(100.), "{body:?}");
     assert!((filler.size.height - body.size.height).abs() < gpui_kit::px(2.), "the filler is {filler:?} in a body of {body:?}");
 }
+
+/// A long tree with no scroll handle of the app's: the tree keeps its own.
+struct BareCatalog;
+
+impl Render for BareCatalog {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let rows = TreeState::new().rows(&catalog_items());
+        div().size_full().flex().flex_col().child(div().flex_1().min_h_0().child(TreeView::new("catalog", rows, None)))
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_tree_scrolls_with_the_wheel_without_a_handle_of_the_app_s(cx: &mut TestAppContext) {
+    let tree = open(cx, None, |_, _| BareCatalog);
+    let drawn = |cx: &mut TestAppContext| tree.in_window(cx, |window, _| (0..1000).filter(|index| !window.find_all(format!("catalog-t{index}")).is_empty()).collect::<Vec<_>>());
+    assert!(drawn(cx).contains(&0));
+    tree.in_window(cx, |window, cx| window.scroll("catalog-t3", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -40.)), cx));
+    cx.run_until_parked();
+    tree.in_window(cx, |window, _| window.refresh());
+    let after = drawn(cx);
+    assert!(!after.contains(&0), "the first row is still in view: {after:?}");
+}

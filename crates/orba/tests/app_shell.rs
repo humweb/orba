@@ -524,3 +524,41 @@ fn an_app_s_section_sits_under_the_pages_and_follows_the_sidebar(cx: &mut TestAp
     fixture.click(cx, "orba-shell-collapse");
     assert_eq!(fixture.label(cx, "pinned-item"), "report.csv");
 }
+
+/// A page with a long tree in a side column, as an app's workspace has.
+struct Workspace;
+
+impl Render for Workspace {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::Styled as _;
+        let items: Vec<orba::ui::TreeItem> = (0..500).map(|index| orba::ui::TreeItem::new(format!("t{index}"), format!("table_{index:04}"))).collect();
+        let rows = orba::ui::TreeState::new().rows(&items);
+        div()
+            .flex()
+            .size_full()
+            .child(div().w(gpui_kit::px(220.)).h_full().flex().flex_col().child(div().flex_1().min_h_0().child(orba::ui::TreeView::new("side", rows, None))))
+            .child(div().flex_1().child("main"))
+    }
+}
+
+#[gpui_kit::test]
+fn a_page_s_long_tree_scrolls_inside_the_shell(cx: &mut TestAppContext) {
+    let (window, shell) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings(Settings::in_memory()));
+        cx.set_global(ActiveModel::default());
+        cx.set_global(Registry::default());
+        let (window, shell) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| AppShell::new("Studio", window, cx).page("work", "Work", |_, cx| cx.new(|_| Workspace).into()))
+        })
+        .unwrap();
+        (AnyWindowHandle::from(window), shell)
+    });
+    let fixture = Fixture { window, shell, built: Rc::default(), ran: Rc::default() };
+    let drawn = |cx: &mut TestAppContext| fixture.in_window(cx, |window, _| (0..500).filter(|index| !window.find_all(format!("side-t{index}")).is_empty()).count());
+    // Only what fits is built: the tree is as tall as the page, not as its rows.
+    assert!(drawn(cx) < 100, "{} rows were built", drawn(cx));
+    fixture.in_window(cx, |window, cx| window.scroll("side-t3", gpui_kit::ScrollDelta::Lines(gpui_kit::point(0., -40.)), cx));
+    cx.run_until_parked();
+    assert!(fixture.in_window(cx, |window, _| window.find_all("side-t0").is_empty()), "the first row is still in view");
+}

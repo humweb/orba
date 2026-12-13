@@ -333,11 +333,15 @@ pub struct GridColumn {
     /// How a cell with no value reads. `NULL` unless given, as a database
     /// would say it.
     pub empty_text: Option<SharedString>,
+    /// The column is left out while the grid is narrower than this many
+    /// pixels: a list beside a side pane drops what matters least rather
+    /// than squeezing everything.
+    pub hide_below: Option<f32>,
 }
 
 impl GridColumn {
     pub fn new(key: impl Into<SharedString>, title: impl Into<SharedString>) -> Self {
-        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, editable: true, kind: CellKind::Auto, nullable: false, generated: false, empty_text: None }
+        Self { key: key.into(), title: title.into(), width: None, fixed: false, sortable: true, editable: true, kind: CellKind::Auto, nullable: false, generated: false, empty_text: None, hide_below: None }
     }
 
     /// Says what the column holds, and so how its cells are edited.
@@ -360,6 +364,12 @@ impl GridColumn {
 
     /// How a cell with no value reads in this column: `""` for nothing at
     /// all, `"—"`, `"None"`. Searching and copying still see no value.
+    /// Leaves the column out while the grid is narrower than `pixels`.
+    pub fn hide_below(mut self, pixels: f32) -> Self {
+        self.hide_below = Some(pixels);
+        self
+    }
+
     pub fn empty_text(mut self, text: impl Into<SharedString>) -> Self {
         self.empty_text = Some(text.into());
         self
@@ -512,6 +522,11 @@ pub struct Rows {
     refocus: bool,
     /// What the app adds to a row's right-click menu.
     row_menu: Option<RowMenu>,
+    /// The columns on screen, left to right, as places in `columns`: all
+    /// of them, but those the grid is too narrow for.
+    shown: Vec<usize>,
+    /// How wide the grid was when last drawn.
+    width: f32,
     /// Set while keyed rows put the chosen row back where it moved to:
     /// the same row stays chosen, so nothing is announced.
     reselecting: bool,
@@ -1297,9 +1312,24 @@ impl Rows {
     }
 }
 
+impl Rows {
+    /// Works out which columns fit the grid's width; says whether that changed.
+    fn fit_columns(&mut self) -> bool {
+        let shown: Vec<usize> = (0..self.columns.len()).filter(|index| self.columns[*index].hide_below.is_none_or(|below| self.width >= below)).collect();
+        let changed = shown != self.shown;
+        self.shown = shown;
+        changed
+    }
+
+    /// The column at a place on screen.
+    fn column_at(&self, shown: usize) -> usize {
+        self.shown.get(shown).copied().unwrap_or(shown)
+    }
+}
+
 impl TableDelegate for Rows {
     fn columns_count(&self, _: &App) -> usize {
-        self.columns.len()
+        self.shown.len()
     }
 
     fn rows_count(&self, _: &App) -> usize {
@@ -1307,6 +1337,7 @@ impl TableDelegate for Rows {
     }
 
     fn column(&self, index: usize, _: &App) -> Column {
+        let index = self.column_at(index);
         let spec = &self.columns[index];
         let mut column = Column::new(spec.key.clone(), spec.title.clone()).width(px(spec.width.unwrap_or_else(|| self.natural_width(index))));
         if spec.sortable {
@@ -1326,6 +1357,7 @@ impl TableDelegate for Rows {
     }
 
     fn perform_sort(&mut self, column: usize, sort: ColumnSort, _: &mut Window, cx: &mut Context<TableState<Self>>) {
+        let column = self.column_at(column);
         self.sort = match sort {
             ColumnSort::Ascending => Some((column, SortOrder::Ascending)),
             ColumnSort::Descending => Some((column, SortOrder::Descending)),
@@ -1336,6 +1368,7 @@ impl TableDelegate for Rows {
     }
 
     fn move_column(&mut self, from: usize, to: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) {
+        let (from, to) = (self.column_at(from), self.column_at(to));
         if from >= self.columns.len() || to >= self.columns.len() {
             return;
         }
@@ -1386,6 +1419,7 @@ impl TableDelegate for Rows {
         if let Some((_, column)) = &mut self.cursor {
             *column = moved(*column);
         }
+        self.fit_columns();
         cx.notify();
     }
 
@@ -1430,6 +1464,7 @@ impl TableDelegate for Rows {
     }
 
     fn render_td(&mut self, row: usize, column: usize, _: &mut Window, cx: &mut Context<TableState<Self>>) -> impl IntoElement {
+        let column = self.column_at(column);
         let original = self.order.get(row).copied();
         if let (Some(editing), Some(original)) = (&self.editing, original)
             && editing.row == original
@@ -1520,11 +1555,11 @@ impl TableDelegate for Rows {
     }
 
     fn cell_label(&self, row: usize, column: usize, _: &App) -> Option<SharedString> {
-        self.cell(row, column).map(Cell::text)
+        self.cell(row, self.column_at(column)).map(Cell::text)
     }
 
     fn cell_text(&self, row: usize, column: usize, _: &App) -> String {
-        match self.cell(row, column) {
+        match self.cell(row, self.column_at(column)) {
             Some(Cell::Null) | None => String::new(),
             Some(cell) => cell.text().to_string(),
         }
@@ -1665,6 +1700,8 @@ impl DataGrid {
             cursor: None,
             refocus: false,
             row_menu: None,
+            shown: Vec::new(),
+            width: f32::MAX,
             reselecting: false,
         };
         let table = cx.new(|cx| TableState::new(rows, window, cx));
@@ -1747,6 +1784,7 @@ impl DataGrid {
             data.columns = columns;
             data.numeric = numeric;
             data.rows = rows;
+            data.fit_columns();
             data.forget_keys();
             data.sort = None;
             data.loading = false;
@@ -2403,8 +2441,46 @@ impl DataGrid {
     }
 }
 
+impl DataGrid {
+    /// Takes the grid's width as drawn, and leaves out (or brings back) the
+    /// columns that hide below a width.
+    fn set_width(&mut self, width: f32, cx: &mut Context<Self>) {
+        self.table.update(cx, |table, cx| {
+            let data = table.delegate_mut();
+            if (data.width - width).abs() < 1.0 {
+                return;
+            }
+            data.width = width;
+            if data.fit_columns() {
+                table.refresh(cx);
+                cx.notify();
+            }
+        });
+    }
+
+    /// The keys of the columns on screen, left to right.
+    pub fn shown_columns(&self, cx: &App) -> Vec<SharedString> {
+        let data = self.table.read(cx).delegate();
+        data.shown.iter().filter_map(|index| data.columns.get(*index)).map(|column| column.key.clone()).collect()
+    }
+}
+
 impl Render for DataGrid {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let grid = cx.entity().downgrade();
+        // How wide the grid is, read as it is laid out, for columns that hide below a width.
+        let measure = canvas(
+            move |bounds, _, cx| {
+                let width = f32::from(bounds.size.width);
+                let grid = grid.clone();
+                cx.defer(move |cx| {
+                    let _ = grid.update(cx, |grid, cx| grid.set_width(width, cx));
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_full();
         let (total, shown) = (self.row_count(cx), self.shown_count(cx));
         let count = if shown == total {
             crate::locale::plural("orba.grid.rows", total as u64)
@@ -2445,7 +2521,7 @@ impl Render for DataGrid {
             .on_action(cx.listener(Self::on_delete_row))
             .on_action(cx.listener(Self::on_save))
             .on_key_down(cx.listener(Self::on_key))
-            .child(div().flex_1().min_h_0().child(DataTable::new(&self.table).stripe(true).with_size(crate::density::spacing(cx).table)))
+            .child(div().flex_1().min_h_0().relative().child(DataTable::new(&self.table).stripe(true).with_size(crate::density::spacing(cx).table)).child(measure))
             .child(
                 div()
                     .id("orba-grid-count")

@@ -120,6 +120,10 @@ A `Cell::Status` sorts, searches and exports by its text and is not edited in pl
 
 From a local SQLite database: `let (columns, rows) = orba::grid::query(&db, "SELECT ...")?;`. From any database: `orba::grid::from_result(result)`.
 
+### Columns that give way
+
+A list that gets narrow (beside a side pane, in a small window) leaves out what matters least rather than squeezing every column: `GridColumn::new("node", "Node").hide_below(800.)` drops the column while the grid is narrower than 800 pixels and brings it back when there is room. `grid.shown_columns(cx)` says which columns are on screen.
+
 ### A row's menu
 
 An app adds its own items to the menu a row opens on right-click with `set_row_menu`. The builder is given a `MenuRow`: the row as it was given (whatever the sort or search), its key and its cells. It runs while the grid draws the menu, so it must not read the grid; what it needs is in the `MenuRow`:

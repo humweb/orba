@@ -1498,3 +1498,46 @@ fn a_status_is_drawn_as_a_pill_and_sorts_and_searches_by_its_text(cx: &mut TestA
     assert_eq!(names(cx, &grid), ["api"]);
     assert!(grid.read_with(cx, |grid, cx| grid.to_csv(cx)).contains("CrashLoopBackOff"));
 }
+
+/// A grid in a box of a given width.
+struct Boxed {
+    grid: Entity<DataGrid>,
+    width: f32,
+}
+
+impl Render for Boxed {
+    fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+        use gpui_kit::{ParentElement as _, Styled as _};
+        gpui_kit::div().h(px(400.)).w(px(self.width)).child(self.grid.clone())
+    }
+}
+
+#[gpui_kit::test]
+fn a_column_is_left_out_while_the_grid_is_narrow(cx: &mut TestAppContext) {
+    let (window, boxed) = open(cx, |window, cx| {
+        let grid = cx.new(|cx| DataGrid::new(window, cx));
+        Boxed { grid, width: 500. }
+    });
+    let grid = boxed.read_with(cx, |boxed, _| boxed.grid.clone());
+    grid.update(cx, |grid, cx| {
+        let columns = vec![GridColumn::new("name", "Name"), GridColumn::new("node", "Node").hide_below(800.), GridColumn::new("status", "Status")];
+        grid.set_data(columns, vec![vec!["web".into(), "worker-1".into(), "Running".into()]], cx);
+    });
+    let settle = |cx: &mut TestAppContext| {
+        for _ in 0..3 {
+            in_window(cx, window, |window, _| window.refresh());
+            cx.run_until_parked();
+        }
+    };
+    settle(cx);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_columns(cx)), ["name", "status"]);
+    // Status is drawn in the second place, where Node was.
+    assert_eq!(in_window(cx, window, |window, _| window.find("table-cell-0:1").label().map(str::to_owned)).as_deref(), Some("Running"));
+
+    boxed.update(cx, |boxed, cx| {
+        boxed.width = 1100.;
+        cx.notify();
+    });
+    settle(cx);
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.shown_columns(cx)), ["name", "node", "status"]);
+}
