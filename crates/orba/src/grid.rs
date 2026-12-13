@@ -432,6 +432,10 @@ pub struct MenuRow {
     pub cells: Vec<Cell>,
 }
 
+/// Columns this wide or narrower keep their width when a grid narrows its
+/// columns to fit.
+const NARROW_COLUMN: f32 = 80.0;
+
 /// Builds the items an app adds to a row's right-click menu.
 type RowMenu = Rc<dyn Fn(&MenuRow, PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
@@ -1324,8 +1328,10 @@ impl Rows {
         self.shown = shown;
         // Narrowed together so that all of them fit, but never below a readable width.
         if self.fit_width {
-            let total: f32 = self.shown.iter().map(|index| self.spec_width(*index)).sum();
-            let scale = if total > 0.0 && self.width < f32::MAX { (self.width / total).clamp(0.5, 1.0) } else { 1.0 };
+            // Narrow columns (an icon, an age) keep their width; the wide ones give way.
+            let (narrow, wide): (Vec<f32>, Vec<f32>) = self.shown.iter().map(|index| self.spec_width(*index)).partition(|width| *width <= NARROW_COLUMN);
+            let (narrow, wide): (f32, f32) = (narrow.iter().sum(), wide.iter().sum());
+            let scale = if wide > 0.0 && self.width < f32::MAX { ((self.width - narrow) / wide).clamp(0.5, 1.0) } else { 1.0 };
             if (scale - self.scale).abs() > 0.01 {
                 self.scale = scale;
                 changed = true;
@@ -1358,7 +1364,8 @@ impl TableDelegate for Rows {
         let index = self.column_at(index);
         let spec = &self.columns[index];
         // Less a pixel for each column's edge, so that the columns narrowed to fit do.
-        let width = if self.scale < 1.0 { (self.spec_width(index) * self.scale - 1.0).max(24.0) } else { self.spec_width(index) };
+        let natural = self.spec_width(index);
+        let width = if self.scale < 1.0 && natural > NARROW_COLUMN { (natural * self.scale - 1.0).max(24.0) } else { natural };
         let mut column = Column::new(spec.key.clone(), spec.title.clone()).width(px(width));
         if spec.sortable {
             column = match self.sort {

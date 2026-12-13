@@ -124,7 +124,7 @@ From a local SQLite database: `let (columns, rows) = orba::grid::query(&db, "SEL
 
 A list that gets narrow (beside a side pane, in a small window) leaves out what matters least rather than squeezing every column: `GridColumn::new("node", "Node").hide_below(800.)` drops the column while the grid is narrower than 800 pixels and brings it back when there is room. `grid.shown_columns(cx)` says which columns are on screen.
 
-`grid.set_fit_width(true, cx)` narrows the columns together when they are wider than the grid, so all of them stay in sight, down to half their width before the grid scrolls sideways. Use it for a list of a known set of columns; leave it off for a database table, which usually has more than fit.
+`grid.set_fit_width(true, cx)` narrows the columns together when they are wider than the grid, so all of them stay in sight, down to half their width before the grid scrolls sideways; columns 80 pixels wide or narrower (an icon, an age) keep their width. Use it for a list of a known set of columns; leave it off for a database table, which usually has more than fit.
 
 ### A row's menu
 

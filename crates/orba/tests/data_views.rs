@@ -1563,3 +1563,23 @@ fn columns_can_be_narrowed_together_to_fit_the_grid(cx: &mut TestAppContext) {
     assert!(last.origin.x + last.size.width <= frame.origin.x + px(600.), "{last:?} in {frame:?}");
     assert!(last.size.width > px(100.), "and is still readable: {last:?}");
 }
+
+#[gpui_kit::test]
+fn a_narrow_column_keeps_its_width_when_the_others_give_way(cx: &mut TestAppContext) {
+    let (window, boxed) = open(cx, |window, cx| {
+        let grid = cx.new(|cx| DataGrid::new(window, cx));
+        Boxed { grid, width: 600. }
+    });
+    let grid = boxed.read_with(cx, |boxed, _| boxed.grid.clone());
+    grid.update(cx, |grid, cx| {
+        let columns = vec![GridColumn::new("name", "Name").width(400.), GridColumn::new("age", "Age").width(70.), GridColumn::new("node", "Node").width(400.)];
+        grid.set_data(columns, vec![vec!["web".into(), "3d".into(), "worker".into()]], cx);
+        grid.set_fit_width(true, cx);
+    });
+    for _ in 0..3 {
+        in_window(cx, window, |window, _| window.refresh());
+        cx.run_until_parked();
+    }
+    let age = in_window(cx, window, |window, _| window.find("table-cell-0:1").bounds());
+    assert!((age.size.width - px(70.)).abs() < px(2.), "{age:?}");
+}
