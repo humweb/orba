@@ -39,6 +39,13 @@ schemars = "1"
 # Where Zed keeps its themes, to import them.
 dirs = "7"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
+# Checking for, verifying and installing updates (`orba::update`, the `updates` feature).
+reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "system-proxy", "stream"], optional = true }
+semver = { version = "1", optional = true }
+minisign-verify = { version = "0.2", optional = true }
+base64 = { version = "0.22", optional = true }
+flate2 = { version = "1", optional = true }
+tar = { version = "0.4", optional = true }
 
 # A menu-bar (tray) icon with its menu: `orba::tray`, with the `tray` feature.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
@@ -76,6 +83,9 @@ terminal = ["dep:orba-term"]
 # A menu-bar (tray) icon with a menu (`orba::tray`). macOS and Windows; elsewhere
 # showing one does nothing.
 tray = ["dep:tray-icon"]
+# Updates from a feed of signed releases (`orba::update`): checking, the
+# signature, installing the new version in place of the running one.
+updates = ["dep:reqwest", "dep:semver", "dep:minisign-verify", "dep:base64", "dep:flate2", "dep:tar"]
 # Kept so apps that turned it on still build: `orba::files::watch` is
 # now always there.
 watch = []
@@ -93,3 +103,5 @@ required-features = ["sqlite"]
 [dev-dependencies]
 tokio = { version = "1.54.1", features = ["process"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
+# Signing releases in the updater's tests.
+minisign = "0.7"

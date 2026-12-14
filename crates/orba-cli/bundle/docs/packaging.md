@@ -46,3 +46,31 @@ What to know:
 - Notarization is not automated.
 - The app is built for the kind of Mac it is packaged on.
 - A shipping build of a typical app is about 25 MB; most of it is GPUI and Rust's standard library. `orba doctor --build` says which crates take the room (with `cargo install cargo-bloat`).
+
+## Updates
+
+With the `updates` feature, `orba::update` reads the feed Tauri's updater reads (`latest.json`: the newest
+`version`, `notes`, `pub_date`, and per platform a `url` and a minisign `signature`), so releases made for a
+Tauri app keep working.
+
+```rust,ignore
+use orba::update::{self, Channel};
+
+// Somewhere that can wait: a task the app spawns.
+if let Some(found) = update::check("https://example.com/latest.json", env!("CARGO_PKG_VERSION"), Channel::Stable).await? {
+    let archive = update::download(&found, PUBLIC_KEY, |done, total| { /* progress */ }).await?;
+    update::install(&archive)?;          // the .app.tar.gz takes the running app's place (macOS)
+    update::restart(cx);                 // and it starts again
+}
+```
+
+- `Channel::Stable` never offers a pre-release; `Channel::Beta` offers anything newer.
+- A platform is named `darwin-aarch64`, `darwin-x86_64`, `windows-x86_64`… (`update::target()`); an entry
+  named `<target>-…` serves when there is no plain one.
+- Feeds and downloads go over https only (plain http to this machine is allowed, for a test server); an
+  answer of 204 means there is no update.
+- `PUBLIC_KEY` is the minisign public key (the `.pub` file's text, or base64 of it as Tauri keeps it); a
+  download that doesn't match its signature is refused.
+- Install replaces the bundle the app runs from, so it needs to be somewhere the user can write (like
+  Applications). Other platforms check but don't install yet.
+- Nothing installs by itself: the app says an update is there and installs when asked.
