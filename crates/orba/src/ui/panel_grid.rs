@@ -301,7 +301,7 @@ impl RenderOnce for PanelGrid {
         .inset_0();
 
         let items: Vec<Div> = items.collect();
-        div().id(self.id.clone()).test_support().relative().w_full().h(height).child(watcher).children(items)
+        div().id(self.id.clone()).test_support().relative().flex_none().w_full().h(height).child(watcher).children(items)
     }
 }
 
