@@ -290,6 +290,24 @@ impl TreeState {
 }
 
 type OnRow = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
+type OnMove = Rc<dyn Fn(&SharedString, &SharedString, &mut Window, &mut App)>;
+type CanDrag = Rc<dyn Fn(&SharedString) -> bool>;
+
+/// A row being dragged onto a folder: which tree and item, and what the
+/// pointer carries (its label).
+#[derive(Clone, Debug)]
+pub struct DraggedRow {
+    pub tree: SharedString,
+    pub id: SharedString,
+    pub label: SharedString,
+}
+
+impl Render for DraggedRow {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        div().px_2().py_1().rounded(theme.radius).border_1().border_color(theme.border).bg(theme.popover).text_sm().shadow_md().child(self.label.clone())
+    }
+}
 type RowMenu = Rc<dyn Fn(&SharedString, PopupMenu, &mut Window, &mut App) -> PopupMenu>;
 
 /// Draws the rows of a tree: indented by depth, a chevron on folders, an
@@ -337,11 +355,20 @@ pub struct TreeView {
     empty: SharedString,
     toggle_on_click: bool,
     scroll: Option<UniformListScrollHandle>,
+    on_move: Option<(CanDrag, OnMove)>,
 }
 
 impl TreeView {
     pub fn new(id: impl Into<SharedString>, rows: Vec<TreeRow>, selected: Option<SharedString>) -> Self {
-        Self { id: id.into(), rows, selected, on_select: None, on_toggle: None, on_open: None, menu: None, empty: t("orba.tree.no_matches"), toggle_on_click: true, scroll: None }
+        Self { id: id.into(), rows, selected, on_select: None, on_toggle: None, on_open: None, menu: None, empty: t("orba.tree.no_matches"), toggle_on_click: true, scroll: None, on_move: None }
+    }
+
+    /// Lets rows be dragged onto folders: the rows `can_drag` says yes to
+    /// are picked up, and dropping one on a folder (of this tree) calls
+    /// `on_move` with the row's id and the folder's.
+    pub fn on_move(mut self, can_drag: impl Fn(&SharedString) -> bool + 'static, on_move: impl Fn(&SharedString, &SharedString, &mut Window, &mut App) + 'static) -> Self {
+        self.on_move = Some((Rc::new(can_drag), Rc::new(on_move)));
+        self
     }
 
     /// Lets the app scroll the tree, say to bring the selected row into
@@ -406,7 +433,7 @@ impl RenderOnce for TreeView {
             mono: theme.mono_font_family.clone(),
             spacing,
         };
-        let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty, toggle_on_click, scroll } = self;
+        let Self { id, rows, selected, on_select, on_toggle, on_open, menu, empty, toggle_on_click, scroll, on_move } = self;
         if rows.is_empty() {
             return div().px(spacing.pad_x).py(spacing.pad_y).text_size(spacing.text).text_color(look.muted).child(empty).into_any_element();
         }
@@ -418,7 +445,7 @@ impl RenderOnce for TreeView {
         // content, it is as tall as its rows and draws them all, as before.
         let count = rows.len();
         let rows = Rc::new(rows);
-        let calls = RowCalls { tree: id.clone(), selected, on_select, on_toggle, on_open, menu, toggle_on_click };
+        let calls = RowCalls { tree: id.clone(), selected, on_select, on_toggle, on_open, menu, toggle_on_click, on_move, drop_color: theme.drop_target };
         let list = uniform_list(SharedString::from(format!("{id}-rows")), count, move |range, _, _| {
             range.filter_map(|index| rows.get(index)).map(|row| div().flex_none().pb(look.spacing.gap).child(draw_row(row, &look, &calls))).collect::<Vec<_>>()
         })
@@ -451,6 +478,8 @@ struct RowCalls {
     on_open: Option<OnRow>,
     menu: Option<RowMenu>,
     toggle_on_click: bool,
+    on_move: Option<(CanDrag, OnMove)>,
+    drop_color: Hsla,
 }
 
 fn draw_row(row: &TreeRow, look: &RowLook, calls: &RowCalls) -> AnyElement {
@@ -511,6 +540,25 @@ fn draw_row(row: &TreeRow, look: &RowLook, calls: &RowCalls) -> AnyElement {
                 }
             }
         });
+    let line = match calls.on_move.clone() {
+        Some((can_drag, on_move)) => {
+            let dragged = DraggedRow { tree: calls.tree.clone(), id: row.id.clone(), label: row.label.clone() };
+            let line = if can_drag(&row.id) { line.on_drag(dragged, |row, _, _, cx| cx.new(|_| row.clone())) } else { line };
+            if row.folder {
+                let (tree, folder, color) = (calls.tree.clone(), row.id.clone(), calls.drop_color);
+                let same = tree.clone();
+                line.drag_over::<DraggedRow>(move |style, dragged, _, _| if dragged.tree == same { style.bg(color) } else { style })
+                    .on_drop(move |dragged: &DraggedRow, window, cx| {
+                        if dragged.tree == tree && dragged.id != folder {
+                            on_move(&dragged.id, &folder, window, cx);
+                        }
+                    })
+            } else {
+                line
+            }
+        }
+        None => line,
+    };
     match calls.menu.clone() {
         Some(menu) => {
             let item = row.id.clone();

@@ -179,3 +179,27 @@ fn bars_open_what_they_stand_for_and_a_gauge_writes_its_value(cx: &mut TestAppCo
     assert_eq!(*opened.borrow(), [0]);
     assert!(in_window(cx, window, |window, _| window.find("gauge").visible()));
 }
+
+#[gpui_kit::test]
+fn a_tree_row_dragged_onto_a_folder_is_moved_there(cx: &mut TestAppContext) {
+    use orba::ui::{TreeItem, TreeState, TreeView};
+    let moved: Rc<RefCell<Vec<(String, String)>>> = Rc::default();
+    let window = open(cx, {
+        let moved = moved.clone();
+        move |_, _| {
+            let items = vec![TreeItem::new("team", "team").folder().children([TreeItem::new("team/cpu", "CPU")]), TreeItem::new("ops", "ops").folder(), TreeItem::new("mem", "Memory")];
+            let rows = TreeState::new().open_by_default().rows(&items);
+            let moved = moved.clone();
+            div()
+                .w(px(300.))
+                .h(px(300.))
+                .child(TreeView::new("lib", rows, None).on_move(|id| !matches!(id.as_ref(), "team" | "ops"), move |row, folder, _, _| moved.borrow_mut().push((row.to_string(), folder.to_string()))))
+                .into_any_element()
+        }
+    });
+    in_window(cx, window, |window, cx| window.drag_to("lib-team/cpu", "lib-ops", cx));
+    // A folder can't be picked up, and nothing lands on a row that isn't one.
+    in_window(cx, window, |window, cx| window.drag_to("lib-ops", "lib-team", cx));
+    in_window(cx, window, |window, cx| window.drag_to("lib-mem", "lib-team/cpu", cx));
+    assert_eq!(*moved.borrow(), [("team/cpu".to_owned(), "ops".to_owned())]);
+}
