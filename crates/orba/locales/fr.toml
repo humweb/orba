@@ -365,3 +365,11 @@ line_out_of_range = "Saisissez une ligne de 1 à {count}."
 
 [orba.select]
 search = "Rechercher…"
+
+[orba.picker]
+filter = "Filtrer…"
+loading = "Chargement…"
+cannot_list = "Impossible de lister les options"
+all = "Tous"
+only = "Seulement"
+none = "Aucune option"

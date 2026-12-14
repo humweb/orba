@@ -203,3 +203,44 @@ fn a_tree_row_dragged_onto_a_folder_is_moved_there(cx: &mut TestAppContext) {
     in_window(cx, window, |window, cx| window.drag_to("lib-mem", "lib-team/cpu", cx));
     assert_eq!(*moved.borrow(), [("team/cpu".to_owned(), "ops".to_owned())]);
 }
+
+#[gpui_kit::test]
+fn a_picker_toggles_isolates_and_picks_all_or_one(cx: &mut TestAppContext) {
+    use orba::ui::picker::{PickOption, Picked, Picker};
+    let said: Rc<RefCell<Vec<String>>> = Rc::default();
+    let window = open(cx, {
+        let said = said.clone();
+        move |_, _| {
+            let (a, b, c, d) = (said.clone(), said.clone(), said.clone(), said.clone());
+            let options = vec![PickOption::new("shop"), PickOption::new("auth").hint("not connected")];
+            div()
+                .flex()
+                .gap_2()
+                .child(
+                    Picker::new("many", "Namespace", "All")
+                        .options(options.clone())
+                        .picked(Picked::All)
+                        .multiple(true)
+                        .allow_all(true)
+                        .on_toggle(move |v, _, _| a.borrow_mut().push(format!("toggle {v}")))
+                        .on_only(move |v, _, _| b.borrow_mut().push(format!("only {v}")))
+                        .on_all(move |_, _| c.borrow_mut().push("all".into())),
+                )
+                .child(Picker::new("one", "Source", "shop").options(options).picked(Picked::Values(vec!["shop".into()])).on_choose(move |v, _, _| d.borrow_mut().push(format!("choose {v}"))))
+                .into_any_element()
+        }
+    });
+    in_window(cx, window, |window, cx| window.click("many", cx));
+    in_window(cx, window, |window, cx| window.click("many-option-1", cx));
+    in_window(cx, window, |window, cx| {
+        window.hover("many-option-0", cx);
+        window.click("many-only-0", cx);
+    });
+    in_window(cx, window, |window, cx| window.click("many-all", cx));
+    assert_eq!(*said.borrow(), ["toggle auth", "only shop", "all"]);
+    // One at a time: choosing closes the list.
+    in_window(cx, window, |window, cx| window.click("one", cx));
+    in_window(cx, window, |window, cx| window.click("one-option-1", cx));
+    assert_eq!(said.borrow().last().map(String::as_str), Some("choose auth"));
+    assert!(in_window(cx, window, |window, _| window.try_find("one-option-1").is_none()), "the list closed");
+}

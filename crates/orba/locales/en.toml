@@ -364,3 +364,11 @@ line_out_of_range = "Enter a line from 1 to {count}."
 
 [orba.select]
 search = "Search…"
+
+[orba.picker]
+filter = "Filter…"
+loading = "Loading…"
+cannot_list = "Cannot list options"
+all = "All"
+only = "Only"
+none = "No options"

@@ -364,3 +364,11 @@ line_out_of_range = "Eine Zeile von 1 bis {count} eingeben."
 
 [orba.select]
 search = "Suchen…"
+
+[orba.picker]
+filter = "Filtern…"
+loading = "Wird geladen…"
+cannot_list = "Optionen nicht verfügbar"
+all = "Alle"
+only = "Nur"
+none = "Keine Optionen"

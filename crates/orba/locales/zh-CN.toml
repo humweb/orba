@@ -352,3 +352,11 @@ line_out_of_range = "请输入 1 到 {count} 之间的行号。"
 
 [orba.select]
 search = "搜索…"
+
+[orba.picker]
+filter = "筛选…"
+loading = "正在加载…"
+cannot_list = "无法列出选项"
+all = "全部"
+only = "仅此项"
+none = "没有选项"

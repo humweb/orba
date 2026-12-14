@@ -21,6 +21,7 @@ pub mod rings;
 pub mod time_chart;
 pub mod layout;
 pub mod panel_grid;
+pub mod picker;
 mod notice;
 mod page;
 mod pairs;

@@ -364,3 +364,11 @@ line_out_of_range = "Digite uma linha de 1 a {count}."
 
 [orba.select]
 search = "Pesquisar…"
+
+[orba.picker]
+filter = "Filtrar…"
+loading = "Carregando…"
+cannot_list = "Não foi possível listar as opções"
+all = "Todos"
+only = "Somente"
+none = "Nenhuma opção"

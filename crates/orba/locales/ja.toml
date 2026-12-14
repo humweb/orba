@@ -351,3 +351,11 @@ line_out_of_range = "1〜{count} の行を入力してください。"
 
 [orba.select]
 search = "検索…"
+
+[orba.picker]
+filter = "絞り込み…"
+loading = "読み込み中…"
+cannot_list = "選択肢を取得できません"
+all = "すべて"
+only = "これだけ"
+none = "選択肢はありません"
