@@ -431,3 +431,34 @@ fn manifest(window: &mut Window, cx: &mut App) -> Entity<CodeView> {
 A code view is a full editor. Find (Cmd-F) and replace (Cmd-Shift-F), undo and redo, extra cursors (Cmd-Alt-Up/Down), folding and indent guides come with it, and so do line commands: Cmd-/ toggles a line comment (in the language's comment syntax: `#` for YAML, `//` for Rust or JSONC, `--` for SQL), Alt-Up and Alt-Down move the selected lines, Cmd-Shift-D duplicates and Cmd-Shift-K deletes them, Cmd-D selects the word at the cursor and then each next occurrence as another cursor, and Ctrl-G asks for a line to go to (`go_to_line(n)` from code). Cmd is Ctrl off macOS. The edits are plain functions in `orba::ui::code_edits`, for an app's own commands.
 
 `orba::ui::DiffView::new(name, before, after, side_by_side, cx)` shows two versions of a text, side by side or in one column, with the changed words marked: what is about to be saved against what is there now. `orba::ui::unified_diff` gives the same comparison as text.
+
+## Launches and links
+
+One copy of the app runs at a time with `.single_instance("com.example.app")` (the bundle identifier):
+launching it again brings the running window forward and hands it the new command line. Links the app
+opens (`myapp://…`) arrive the same way once `orba package` declares the scheme:
+
+```toml
+[package.metadata.orba]
+identifier = "com.example.app"
+url_schemes = ["myapp"]
+```
+
+Every launch reaches `.on_launch(|launch, cx| ..)` as an `orba::launch::Launch`: `args` (the command
+line without the program), `urls` (links, including any `scheme://…` argument) and `first` (the launch
+that started this copy, delivered once the window is open). A second launch forwarded to the running
+copy and a link opened while it runs come with `first: false`.
+
+```rust,ignore
+Orba::new("Trips")
+    .single_instance("com.example.trips")
+    .on_launch(|launch, cx| {
+        for url in &launch.urls {
+            open_link(url, cx);
+        }
+    })
+    .run(|_, _| Home);
+```
+
+Arguments go to the running copy over a socket in the user's temporary folder; a copy that ended
+without cleaning up leaves nothing in the way. On Windows each launch runs on its own for now.

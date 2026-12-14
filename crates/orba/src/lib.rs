@@ -17,6 +17,7 @@ pub mod scale;
 pub mod task;
 pub mod grid;
 pub mod icons;
+pub mod launch;
 pub mod logs;
 pub mod models;
 pub mod notify;
@@ -65,11 +66,13 @@ pub struct Orba {
     look: Option<look::Look>,
     menu_builder: Option<app::BuildMenus>,
     keep_running: bool,
+    single_instance: Option<String>,
+    on_launch: Option<std::rc::Rc<dyn Fn(&launch::Launch, &mut gpui_kit::App)>>,
 }
 
 impl Orba {
     pub fn new(title: impl Into<SharedString>) -> Self {
-        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), themes_folder: None, default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, look: None, menu_builder: None, keep_running: false }
+        Self { title: title.into(), plugins: Vec::new(), chat_history: None, settings: None, secrets: None, themes: Vec::new(), themes_folder: None, default_themes: Vec::new(), icons: icons::IconSet::new(), menus: None, version: None, density: None, translations: Vec::new(), language: None, look: None, menu_builder: None, keep_running: false, single_instance: None, on_launch: None }
     }
 
     /// Adds a plugin. Plugins register in the order they are added.
@@ -210,15 +213,47 @@ impl Orba {
         Ok(self.secrets(stores.secrets).settings(stores.settings).chat_history(stores.chats))
     }
 
+    /// One copy of the app at a time: launching it again (from the Dock, a
+    /// link, or `myapp open …` on the command line) brings the running copy
+    /// forward and hands it the new launch's arguments ([`Orba::on_launch`]).
+    /// `id` names the app to the system: its bundle identifier.
+    pub fn single_instance(mut self, id: impl Into<String>) -> Self {
+        self.single_instance = Some(id.into());
+        self
+    }
+
+    /// Called with each [`launch::Launch`]: the first (this process's
+    /// command line, once the window is open), each later launch handed
+    /// over by [`Orba::single_instance`], and each link the system asks the
+    /// app to open.
+    pub fn on_launch(mut self, f: impl Fn(&launch::Launch, &mut gpui_kit::App) + 'static) -> Self {
+        self.on_launch = Some(std::rc::Rc::new(f));
+        self
+    }
+
     /// Starts the app and opens one window showing the view `build` returns.
     pub fn run<V, F>(self, build: F)
     where
         V: Render + 'static,
         F: FnOnce(&mut Window, &mut Context<V>) -> V + 'static,
     {
-        let Self { title, plugins, chat_history, settings, secrets, themes, themes_folder, default_themes, icons, menus, version, density, translations, language, look, menu_builder, keep_running } = self;
-        gpui_kit::application()
-            .with_assets(icons::OrbaAssets { icons })
+        let Self { title, plugins, chat_history, settings, secrets, themes, themes_folder, default_themes, icons, menus, version, density, translations, language, look, menu_builder, keep_running, single_instance, on_launch } = self;
+        // Another copy already running takes this launch, and this one ends.
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        let listener = match single_instance.as_deref().map(|id| launch::claim(id, &args)) {
+            Some(launch::Claim::Forwarded) => std::process::exit(0),
+            Some(launch::Claim::First(listener)) => Some(listener),
+            None => None,
+        };
+        let (launches, mut arrived) = futures::channel::mpsc::unbounded::<launch::Launch>();
+        let application = gpui_kit::application().with_assets(icons::OrbaAssets { icons });
+        {
+            let launches = launches.clone();
+            application.on_open_urls(move |urls| {
+                let _ = launches.unbounded_send(launch::Launch { args: Vec::new(), urls, first: false });
+            });
+        }
+        application
             .run(move |cx| {
                 gpui_kit::init(cx);
                 // GPUI Kit's own themes, read whole whatever it was built with.
@@ -328,6 +363,28 @@ impl Orba {
                     memory::watch_window(window, cx);
                 });
                 cx.activate(true);
+                // Launches: this one, those handed over later, links opened.
+                if let Some(listener) = listener {
+                    let launches = launches.clone();
+                    listener.serve(move |args| {
+                        let _ = launches.unbounded_send(launch::Launch::from_args(args, false));
+                    });
+                }
+                let _ = launches.unbounded_send(launch::Launch::from_args(args, true));
+                cx.spawn(async move |cx| {
+                    use futures::StreamExt as _;
+                    while let Some(launch) = arrived.next().await {
+                        cx.update(|cx| {
+                            if !launch.first {
+                                cx.activate(true);
+                            }
+                            if let Some(f) = &on_launch {
+                                f(&launch, cx);
+                            }
+                        });
+                    }
+                })
+                .detach();
             });
     }
 }

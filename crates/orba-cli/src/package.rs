@@ -14,6 +14,7 @@
 //! [package.metadata.orba]
 //! name = "Trip Planner"                  # shown under the icon; the title-cased package name if left out
 //! identifier = "com.example.tripplanner" # must be yours and must not change between versions
+//! url_schemes = ["tripplanner"]          # links it opens (tripplanner://…)
 //! icon = "assets/icon.png"               # a square PNG, 1024 pixels a side
 //! category = "public.app-category.productivity"
 //! ```
@@ -42,6 +43,8 @@ pub struct AppInfo {
     pub category: Option<String>,
     /// Whether the identifier was made up because none was given.
     pub identifier_assumed: bool,
+    /// Link schemes the app opens (`myapp` for `myapp://…` links).
+    pub url_schemes: Vec<String>,
 }
 
 impl AppInfo {
@@ -72,6 +75,7 @@ impl AppInfo {
             version: package["version"].as_str().unwrap_or("0.1.0").to_owned(),
             icon: text("icon").map(|icon| folder.join(icon)),
             category: text("category"),
+            url_schemes: orba["url_schemes"].as_array().into_iter().flatten().filter_map(|s| s.as_str()).map(str::to_owned).collect(),
             package: name,
         })
     }
@@ -105,6 +109,13 @@ impl AppInfo {
         );
         for (key, value) in entries {
             plist.push_str(&format!("\t<key>{key}</key>\n\t<string>{}</string>\n", escape(&value)));
+        }
+        if !self.url_schemes.is_empty() {
+            let schemes: String = self.url_schemes.iter().map(|s| format!("\t\t\t\t<string>{}</string>\n", escape(s))).collect();
+            plist.push_str(&format!(
+                "\t<key>CFBundleURLTypes</key>\n\t<array>\n\t\t<dict>\n\t\t\t<key>CFBundleURLName</key>\n\t\t\t<string>{}</string>\n\t\t\t<key>CFBundleURLSchemes</key>\n\t\t\t<array>\n{schemes}\t\t\t</array>\n\t\t</dict>\n\t</array>\n",
+                escape(&self.identifier)
+            ));
         }
         // Sharp on high-density displays, and willing to use the faster of two graphics cards.
         plist.push_str("\t<key>NSHighResolutionCapable</key>\n\t<true/>\n\t<key>NSSupportsAutomaticGraphicsSwitching</key>\n\t<true/>\n</dict>\n</plist>\n");
@@ -309,7 +320,16 @@ mod tests {
             icon: None,
             category: Some("public.app-category.travel".into()),
             identifier_assumed: false,
+            url_schemes: Vec::new(),
         }
+    }
+
+    #[test]
+    fn links_the_app_opens_are_declared_to_the_system() {
+        let plist = AppInfo { url_schemes: vec!["trips".into()], ..info() }.info_plist();
+        assert!(plist.contains("<key>CFBundleURLSchemes</key>"));
+        assert!(plist.contains("<string>trips</string>"));
+        assert!(!info().info_plist().contains("CFBundleURLTypes"));
     }
 
     #[test]
