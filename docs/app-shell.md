@@ -462,3 +462,25 @@ Orba::new("Trips")
 
 Arguments go to the running copy over a socket in the user's temporary folder; a copy that ended
 without cleaning up leaves nothing in the way. On Windows each launch runs on its own for now.
+
+## A menu-bar icon
+
+With the `tray` feature, `orba::tray::Tray` puts an icon in the menu bar (the notification area on
+Windows) with a menu of its own: ways into the app while its window is hidden or behind others.
+
+```rust,ignore
+Tray::new(include_bytes!("../assets/tray-template.png"))
+    .template(true)                     // black and clear: macOS tints it for the menu bar
+    .tooltip("Trips")
+    .entry(TrayEntry::item("open", "Open Trips"))
+    .entry(TrayEntry::Separator)
+    .entry(TrayEntry::item("quit", "Quit"))
+    .on_select(|id, cx| match id {
+        "open" => cx.activate(true),
+        "quit" => cx.quit(),
+        _ => {}
+    })
+    .show(cx);
+```
+
+`orba::tray::hide(cx)` takes it away. On Linux showing one does nothing yet.

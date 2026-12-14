@@ -40,6 +40,10 @@ schemars = "1"
 dirs = "7"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg"] }
 
+# A menu-bar (tray) icon with its menu: `orba::tray`, with the `tray` feature.
+[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
+tray-icon = { version = "0.21", optional = true }
+
 [features]
 # Everything is off by default: an app turns on what it uses, and builds
 # and ships only that. Without `sqlite`, settings and chat history are JSON
@@ -69,6 +73,9 @@ code = ["gpui-kit/tree-sitter"]
 # A terminal (`orba::term`): Ghostty's terminal core on a local shell or any
 # byte stream, drawn in a view. Building it needs Zig 0.15.2 on PATH.
 terminal = ["dep:orba-term"]
+# A menu-bar (tray) icon with a menu (`orba::tray`). macOS and Windows; elsewhere
+# showing one does nothing.
+tray = ["dep:tray-icon"]
 # Kept so apps that turned it on still build: `orba::files::watch` is
 # now always there.
 watch = []

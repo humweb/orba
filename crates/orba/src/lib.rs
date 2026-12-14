@@ -18,6 +18,8 @@ pub mod task;
 pub mod grid;
 pub mod icons;
 pub mod launch;
+#[cfg(feature = "tray")]
+pub mod tray;
 pub mod logs;
 pub mod models;
 pub mod notify;
