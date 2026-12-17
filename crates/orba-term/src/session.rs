@@ -116,6 +116,7 @@ enum Msg {
     Colors(TermColors),
     Mouse(MouseInput),
     Wheel { lines: i32, x: f32, y: f32, mods: Mods },
+    DragScroll { lines: i32, input: MouseInput },
     SelectionText(Sender<Option<String>>),
     SelectAll,
     ClearSelection,
@@ -346,6 +347,13 @@ impl Session {
     /// `lines` > 0 scrolls up. Position is relative to the grid origin.
     pub fn wheel(&self, lines: i32, x: f32, y: f32, mods: Mods) {
         let _ = self.tx.send(Msg::Wheel { lines, x, y, mods });
+    }
+
+    /// While a selection is dragged past the top or bottom of the terminal: scrolls `lines`
+    /// (> 0 up, into history) and extends the selection to the pointer (`input`, a motion at the
+    /// edge row). Ignored unless a selection is being made.
+    pub fn drag_scroll(&self, lines: i32, input: MouseInput) {
+        let _ = self.tx.send(Msg::DragScroll { lines, input });
     }
 
     /// Fetch the selected text (blocks briefly on the terminal thread).
@@ -714,6 +722,10 @@ impl TermThread {
             Msg::Wheel { lines, x, y, mods } => match self.vt.wheel(lines, x, y, mods, &mut self.out) {
                 Ok(changed) => self.dirty |= changed,
                 Err(e) => tracing::debug!("wheel: {e:?}"),
+            },
+            Msg::DragScroll { lines, input } => match self.vt.drag_scroll(lines, &input, &mut self.out) {
+                Ok(changed) => self.dirty |= changed,
+                Err(e) => tracing::debug!("drag scroll: {e:?}"),
             },
             Msg::SelectionText(reply) => {
                 let _ = reply.send(self.vt.selection_text());

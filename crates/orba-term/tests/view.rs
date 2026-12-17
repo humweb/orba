@@ -157,3 +157,47 @@ fn options_change_the_font_of_open_terminals_and_copy_what_is_selected(cx: &mut 
     let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
     assert!(copied.contains("selected"), "copied {copied:?}");
 }
+
+#[gpui_kit::test]
+fn dragging_a_selection_above_the_terminal_scrolls_back_and_selects_the_history(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestEventExt as _;
+    use gpui_kit::{MouseButton, point};
+    let (window, view, wires) = open(cx);
+    let (_, rows) = view.read_with(cx, |view, _| view.grid_size());
+    let total = rows as usize * 4;
+    let text: String = (0..total).map(|i| format!("line{i}\r\n")).collect();
+    assert!(wires.output.send(text.into_bytes()));
+    wait_for(cx, window, &view, "output", |view| view.screen_text().contains(&format!("line{}", total - 1)));
+
+    // Pressed on the bottom row, then held above the window: it scrolls on its own.
+    cx.update_window(window, |_, window, cx| {
+        window.pointer_down(point(px(1.), px(390.)), MouseButton::Left, cx);
+        window.render_frame(cx);
+        window.pointer_move(point(px(1.), px(-60.)), Some(MouseButton::Left), cx);
+    })
+    .unwrap();
+    for _ in 0..40 {
+        cx.executor().advance_clock(Duration::from_millis(50));
+        cx.run_until_parked();
+        cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    cx.update_window(window, |_, window, cx| window.pointer_up(point(px(1.), px(-60.)), MouseButton::Left, cx)).unwrap();
+    cx.simulate_keystrokes(window, if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-shift-c" });
+    let copied = cx.read_from_clipboard().and_then(|item| item.text()).unwrap_or_default();
+    assert!(copied.lines().next().is_some_and(|first| first.starts_with("line0")), "copied from {:?}", copied.lines().next());
+    assert!(copied.lines().count() > rows as usize * 2, "copied {} lines", copied.lines().count());
+}
+
+#[gpui_kit::test]
+fn tab_goes_to_the_shell_not_to_the_next_control(cx: &mut TestAppContext) {
+    let (window, view, wires) = open(cx);
+    cx.simulate_keystrokes(window, "tab shift-tab");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while wires.typed.lock().unwrap().as_slice() != b"\t\x1b[Z" {
+        assert!(Instant::now() < deadline, "typed {:?}", String::from_utf8_lossy(&wires.typed.lock().unwrap()));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let focused = cx.update_window(window, |_, window, cx| view.read(cx).focus_handle(cx).is_focused(window)).unwrap();
+    assert!(focused, "the terminal kept the focus");
+}

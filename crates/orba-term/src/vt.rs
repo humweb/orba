@@ -424,6 +424,23 @@ impl Vt {
         Ok(true)
     }
 
+    /// While a selection is dragged past the top or bottom of the screen: scrolls `lines` (> 0 up,
+    /// into history) and extends the selection to `m`'s position. Nothing happens when no
+    /// selection is being made (a mouse-tracking program's drag, say).
+    pub fn drag_scroll(&mut self, lines: i32, m: &MouseInput, out: &mut Vec<u8>) -> Result<bool> {
+        if !self.selecting || lines == 0 {
+            return Ok(false);
+        }
+        self.term.scroll_viewport(ScrollViewport::Delta(-(lines as isize)));
+        self.mouse(&MouseInput { action: MouseAction::Motion, ..*m }, out)?;
+        Ok(true)
+    }
+
+    /// Whether a selection is being dragged out.
+    pub fn is_selecting(&self) -> bool {
+        self.selecting
+    }
+
     /// Scrollback position: (total rows, viewport top row, viewport rows).
     pub fn scrollbar(&self) -> Option<(u64, u64, u64)> {
         self.term.scrollbar().ok().map(|s| (s.total, s.offset, s.len))

@@ -19,10 +19,12 @@ use crate::vt::{Geometry, TermColors};
 /// that has the focus.
 pub const CONTEXT: &str = "OrbaTerminal";
 
-actions!(orba_terminal, [Copy, Paste, SelectAll, Clear]);
+actions!(orba_terminal, [Copy, Paste, SelectAll, Clear, SendTab, SendBackTab]);
 
 /// Binds the terminal's own shortcuts. Call once at start.
 pub fn init(cx: &mut App) {
+    // Tab is the shell's (completion), not the window's (moving the focus on).
+    cx.bind_keys([KeyBinding::new("tab", SendTab, Some(CONTEXT)), KeyBinding::new("shift-tab", SendBackTab, Some(CONTEXT))]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         KeyBinding::new("cmd-c", Copy, Some(CONTEXT)),
@@ -89,6 +91,7 @@ struct Metrics {
 #[derive(Default)]
 struct Layout {
     origin: StdCell<Point<Pixels>>,
+    size: StdCell<Size<Pixels>>,
     metrics: StdCell<Option<Metrics>>,
     /// The size last given to the session, as columns and rows.
     grid: StdCell<(u16, u16)>,
@@ -106,6 +109,10 @@ pub struct TerminalView {
     /// Scrolling by trackpad arrives in pixels; whole lines are taken from it.
     scroll_rest: Pixels,
     pressed: bool,
+    /// Where the pointer is while the left button is held (it may be outside the terminal).
+    drag_at: Option<(Point<Pixels>, Modifiers)>,
+    /// Scrolling on its own while a selection is dragged above or below the terminal.
+    autoscrolling: bool,
     /// Text the input method is still composing (a CJK word, a dead key's
     /// accent), drawn at the cursor until it is committed.
     marked: Option<String>,
@@ -135,6 +142,8 @@ impl TerminalView {
             exited: None,
             scroll_rest: px(0.),
             pressed: false,
+            drag_at: None,
+            autoscrolling: false,
             marked: None,
             _events: None,
         }
@@ -267,6 +276,23 @@ impl TerminalView {
         }
     }
 
+    fn send_tab(&mut self, _: &SendTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.send_keystroke("tab", cx);
+    }
+
+    fn send_back_tab(&mut self, _: &SendBackTab, _: &mut Window, cx: &mut Context<Self>) {
+        self.send_keystroke("shift-tab", cx);
+    }
+
+    fn send_keystroke(&mut self, keys: &'static str, cx: &mut Context<Self>) {
+        if let (Some(session), Ok(keystroke)) = (&self.session, Keystroke::parse(keys))
+            && let Some(input) = key_input(&keystroke, false)
+        {
+            session.send_key(input);
+            cx.notify();
+        }
+    }
+
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = &self.session else { return };
         let keystroke = &event.keystroke;
@@ -292,9 +318,75 @@ impl TerminalView {
     fn grid_point(&self, position: Point<Pixels>) -> (f32, f32) {
         let origin = self.layout.origin.get();
         let scale = self.layout.metrics.get().map_or(1., |m| m.scale);
-        let x = f32::from(position.x - origin.x).max(0.) * scale;
-        let y = f32::from(position.y - origin.y).max(0.) * scale;
+        let size = self.layout.size.get();
+        // Past an edge (a drag leaving the terminal) counts as the edge.
+        let x = f32::from(position.x - origin.x).clamp(0., (f32::from(size.width) - 1.).max(0.)) * scale;
+        let y = f32::from(position.y - origin.y).clamp(0., (f32::from(size.height) - 1.).max(0.)) * scale;
         (x, y)
+    }
+
+    /// How many lines to scroll on each tick of a drag at `y`: > 0 above the terminal (into
+    /// history), < 0 below it, faster the further away; 0 inside.
+    fn edge_lines(&self, y: Pixels) -> i32 {
+        let (top, height) = (self.layout.origin.get().y, self.layout.size.get().height);
+        let cell = self.layout.metrics.get().map_or(px(16.), |m| m.cell.height);
+        let beyond = |distance: Pixels| 1 + (f32::from(distance) / f32::from(cell)).floor().min(9.) as i32;
+        if y < top {
+            beyond(top - y)
+        } else if y >= top + height {
+            -beyond(y - (top + height))
+        } else {
+            0
+        }
+    }
+
+    /// The pointer moved with the left button held, anywhere in the window.
+    fn drag_to(&mut self, position: Point<Pixels>, modifiers: Modifiers, cx: &mut Context<Self>) {
+        self.drag_at = Some((position, modifiers));
+        self.mouse(MouseAction::Motion, Some(MouseButton::Left), position, modifiers);
+        if self.edge_lines(position.y) != 0 && !self.autoscrolling {
+            self.autoscrolling = true;
+            cx.spawn(async move |this, cx| {
+                loop {
+                    cx.background_executor().timer(std::time::Duration::from_millis(50)).await;
+                    if !this.update(cx, |this, cx| this.autoscroll_tick(cx)).unwrap_or(false) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.notify();
+    }
+
+    /// One step of scrolling while a selection is dragged past an edge; false once it should stop.
+    fn autoscroll_tick(&mut self, cx: &mut Context<Self>) -> bool {
+        let lines = match self.drag_at {
+            Some((position, _)) if self.pressed && self.session.is_some() => self.edge_lines(position.y),
+            _ => 0,
+        };
+        let (Some(session), Some((position, modifiers)), true) = (&self.session, self.drag_at, lines != 0) else {
+            self.autoscrolling = false;
+            return false;
+        };
+        let (x, y) = self.grid_point(position);
+        session.drag_scroll(lines, MouseInput { action: MouseAction::Motion, button: Some(TermButton::Left), x, y, mods: mods(&modifiers), any_pressed: true });
+        cx.notify();
+        true
+    }
+
+    /// The left button let go, over the terminal or anywhere else.
+    fn end_drag(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        self.pressed = false;
+        self.drag_at = None;
+        self.autoscrolling = false;
+        self.mouse(MouseAction::Release, Some(event.button), event.position, event.modifiers);
+        if cx.try_global::<Options>().is_some_and(|o| o.copy_on_select)
+            && let Some(text) = self.session.as_ref().and_then(|s| s.selection_text()).filter(|t| !t.is_empty())
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        cx.notify();
     }
 
     fn mouse(&mut self, action: MouseAction, button: Option<MouseButton>, position: Point<Pixels>, modifiers: Modifiers) {
@@ -355,6 +447,8 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::paste))
             .on_action(cx.listener(Self::select_all))
             .on_action(cx.listener(Self::clear))
+            .on_action(cx.listener(Self::send_tab))
+            .on_action(cx.listener(Self::send_back_tab))
             .on_key_down(cx.listener(Self::key_down))
             .on_mouse_down(
                 MouseButton::Left,
@@ -365,22 +459,11 @@ impl Render for TerminalView {
                     cx.notify();
                 }),
             )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, event: &MouseUpEvent, _, cx| {
-                    this.pressed = false;
-                    this.mouse(MouseAction::Release, Some(event.button), event.position, event.modifiers);
-                    if cx.try_global::<Options>().is_some_and(|o| o.copy_on_select)
-                        && let Some(text) = this.session.as_ref().and_then(|s| s.selection_text()).filter(|t| !t.is_empty())
-                    {
-                        cx.write_to_clipboard(ClipboardItem::new_string(text));
-                    }
-                    cx.notify();
-                }),
-            )
+            // While the button is held, moves and the release are heard window-wide (below, when
+            // painting), so a selection can be dragged past the edges.
             .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
                 let tracking = this.session.as_ref().is_some_and(|s| s.peek_frame().mouse_tracking);
-                if this.pressed || tracking {
+                if !this.pressed && tracking {
                     this.mouse(MouseAction::Motion, event.pressed_button, event.position, event.modifiers);
                     cx.notify();
                 }
@@ -392,6 +475,7 @@ impl Render for TerminalView {
                         let metrics = measure(&style, window);
                         layout.metrics.set(Some(metrics));
                         layout.origin.set(bounds.origin);
+                        layout.size.set(bounds.size);
                         let cols = (f32::from(bounds.size.width) / f32::from(metrics.cell.width)).floor().max(1.) as u16;
                         let rows = (f32::from(bounds.size.height) / f32::from(metrics.cell.height)).floor().max(1.) as u16;
                         if let Some(session) = &session
@@ -409,6 +493,32 @@ impl Render for TerminalView {
                     },
                     move |bounds, (session, metrics, style), window, cx| {
                         let (focus, view) = input;
+                        if view.read(cx).pressed {
+                            window.on_mouse_event({
+                                let view = view.clone();
+                                move |e: &MouseMoveEvent, phase, _, cx| {
+                                    if phase.bubble() {
+                                        view.update(cx, |this, cx| {
+                                            if this.pressed {
+                                                this.drag_to(e.position, e.modifiers, cx);
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                            window.on_mouse_event({
+                                let view = view.clone();
+                                move |e: &MouseUpEvent, phase, _, cx| {
+                                    if phase.bubble() && e.button == MouseButton::Left {
+                                        view.update(cx, |this, cx| {
+                                            if this.pressed {
+                                                this.end_drag(e, cx);
+                                            }
+                                        });
+                                    }
+                                }
+                            });
+                        }
                         window.handle_input(&focus, ElementInputHandler::new(bounds, view), cx);
                         let Some(session) = session else { return };
                         let mut frame = session.frame();
@@ -657,7 +767,9 @@ fn paint_run(run: &Run, origin: Point<Pixels>, metrics: Metrics, style: &Style, 
     let strikethrough = flags.has(CellFlags::STRIKE).then_some(StrikethroughStyle { thickness: px(1.), color: Some(color) });
     let text = SharedString::from(run.text.clone());
     let runs = [TextRun { len: text.len(), font, color, background_color: None, underline, strikethrough }];
-    let line = window.text_system().shape_line(text, metrics.font_size, &runs, None);
+    // Each character on its cell: the font's own advance differs from the cell width (rounded
+    // to whole device pixels), and along a long line the text would drift off the cursor.
+    let line = window.text_system().shape_line(text, metrics.font_size, &runs, Some(metrics.cell.width));
     let _ = line.paint(origin, metrics.cell.height, TextAlign::Left, None, window, cx);
 }
 

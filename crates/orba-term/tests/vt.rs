@@ -213,6 +213,37 @@ fn drag_selection_and_copy() {
 }
 
 #[test]
+fn dragging_past_the_top_scrolls_and_extends_the_selection_into_history() {
+    use orba_term::input::{MouseAction, MouseButton, MouseInput};
+    let mut vt = Vt::new(GEOM, 1000).unwrap();
+    for i in 0..60 {
+        vt.write(format!("line{i}\r\n").as_bytes());
+    }
+    vt.write(b"end");
+    let mut out = Vec::new();
+    let ev = |action, x: f32, y: f32| MouseInput { action, button: Some(MouseButton::Left), x, y, mods: Mods::empty(), any_pressed: action != MouseAction::Release };
+    let bottom = (GEOM.rows as u32 * GEOM.cell_height) as f32 - 1.0;
+    vt.mouse(&ev(MouseAction::Press, 3.0 * GEOM.cell_width as f32, bottom), &mut out).unwrap();
+    assert!(vt.is_selecting());
+    // Held at the top row, scrolled up 3 times by 10 lines.
+    for _ in 0..3 {
+        assert!(vt.drag_scroll(10, &ev(MouseAction::Motion, 0.0, 0.0), &mut out).unwrap());
+    }
+    vt.mouse(&ev(MouseAction::Release, 0.0, 0.0), &mut out).unwrap();
+    let text = vt.selection_text().unwrap();
+    let first = text.lines().next().unwrap();
+    let last = text.lines().last().unwrap();
+    // 30 lines back from the screen's top, down to where the drag started.
+    let top_line: usize = first.trim_start_matches("line").parse().unwrap();
+    assert!(top_line < 60 - GEOM.rows as usize - 20, "selection starts at {first}");
+    assert_eq!(last, "end");
+    assert!(text.lines().count() > GEOM.rows as usize + 20, "{text}");
+
+    // Without a selection being made, nothing scrolls.
+    assert!(!vt.drag_scroll(10, &ev(MouseAction::Motion, 0.0, 0.0), &mut out).unwrap());
+}
+
+#[test]
 fn mouse_tracking_reports_and_wheel() {
     use orba_term::input::{MouseAction, MouseButton, MouseInput};
     let mut vt = Vt::new(GEOM, 100).unwrap();
