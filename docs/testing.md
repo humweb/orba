@@ -190,7 +190,12 @@ For a grid: `row_count(cx)`, `shown_count(cx)`, `shown_rows(cx)`, `row(n, cx)`, 
 - An `EditorArea`: a group's right and bottom edges, where a tab is dropped to split, are `"editor-0-drop-right"` and `"editor-0-drop-down"`. Cmd-W needs `orba::app::init(cx)` in the test and a click in the area first.
 - A `TreeView` with id `files`: the row of the item whose id is `src` is `"files-src"` (the tree's id, a hyphen, the item's id), and its chevron is `"files-src-toggle"`. Only rows in view are built, so a row far down a long tree is found after scrolling to it (`TreeView::track_scroll` and `scroll_to_item`).
 - A `Pairs` editor: `("orba-pairs-key", row)`, `("orba-pairs-value", row)`, `("orba-pairs-on", row)`, `("orba-pairs-secret", row)`, `("orba-pairs-remove", row)`.
-- A `select`'s trailing items: `("<id>-item", index)`. A `Drawer`'s close button: its id with `-close`; its body: its id with `-body`.
+- A `select`'s trailing items: `("<id>-item", index)`. A `Drawer`'s close button: its id with `-close`; its body: its id with `-body`. A drawer slides open and closed: move the clock on before looking in it or after closing it, `cx.executor().advance_clock(orba::ui::DRAWER_SLIDE * 2)`.
+- A `SecretValue` made with the id `password`: `"password-reveal"` and `"password-copy"`. A `PropertyList` is found by its id.
+- A `SidebarItem` by the id it was given; its button shows only under the pointer, so move the pointer over the row (`window.pointer_move(row.center(), None, cx)`) and draw before clicking it.
+- A `LogView`'s Copy button is `"orba-logs-copy"`, its Save button (once named) `"orba-logs-save"`.
+- A terminal that has ended (and is restartable): `"orba-terminal-ended"` (its label says so) and `"orba-terminal-restart"`.
+- To select text, press on it, move, and let go with `window.pointer_down`, `pointer_move` and `pointer_up` (`TestEventExt`), drawing between; then press Cmd-C and read `cx.read_from_clipboard()`.
 - To press a command's shortcut, set the registry and call `orba::app::bind_commands(cx)` first.
 - `Loading`'s Cancel button is `"orba-loading-cancel"`.
 - Code behind a `Debounce`, and anything else that waits on a timer, runs once the clock is moved: `cx.executor().advance_clock(Duration::from_millis(300)); cx.run_until_parked();`

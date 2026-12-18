@@ -74,3 +74,17 @@ if let Some(found) = update::check("https://example.com/latest.json", env!("CARG
 - Install replaces the bundle the app runs from, so it needs to be somewhere the user can write (like
   Applications). Other platforms check but don't install yet.
 - Nothing installs by itself: the app says an update is there and installs when asked.
+
+## Coming from a Tauri app
+
+`orba::tauri` reads what a Tauri version of the app kept, so its users keep their settings: `store(identifier, "settings.json")` is a `tauri-plugin-store` file from the app's data folder (`data_dir(identifier)`), as JSON (`Null` when there is none). `fill_missing(&mut ours, &theirs)` fills in the fields of an object that are not set (missing, `null`, blank, an empty list) from the old one and leaves the rest alone. Do it once (keep a setting that says it was done), so what the user changes afterwards stays changed.
+
+```rust,ignore
+use orba::tauri;
+
+let earlier = tauri::store("com.example.app", "app.json");
+let mut profile = serde_json::to_value(&my_profile)?;
+if tauri::fill_missing(&mut profile, &earlier["profile"]) {
+    my_profile = serde_json::from_value(profile)?;
+}
+```

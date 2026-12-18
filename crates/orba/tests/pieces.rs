@@ -410,16 +410,87 @@ impl Render for Workbench {
 #[gpui_kit::test]
 fn a_drawer_sits_under_the_page_and_closes(cx: &mut TestAppContext) {
     let bench = open(cx, None, |_, cx| Workbench { split: Split::new("bench.drawer", cx), open: true, beside: false });
+    // It slides open first.
+    cx.executor().advance_clock(orba::ui::DRAWER_SLIDE * 2);
     assert!(bench.shown(cx, "page") && bench.shown(cx, "console-line"));
     let (page, line) = bench.in_window(cx, |window, _| (window.find("page").bounds(), window.find("console-line").bounds()));
     assert!(line.origin.y > page.origin.y, "under the page: {page:?} {line:?}");
     bench.click(cx, "console-close");
+    // And slides closed.
+    cx.executor().advance_clock(orba::ui::DRAWER_SLIDE * 2);
     assert!(bench.shown(cx, "page") && !bench.shown(cx, "console-line"));
+}
+
+/// A list beside a drawer showing the row chosen.
+struct Rows {
+    split: Split,
+    shown: Option<&'static str>,
+}
+
+impl Render for Rows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_kit::{InteractiveElement as _, StatefulInteractiveElement as _, TestSupportExt as _};
+        let row = |name: &'static str| {
+            div().id(name).test_support().h(gpui_kit::px(30.)).child(name).on_click(cx.listener(move |this, _, _, cx| {
+                this.shown = Some(name);
+                cx.notify();
+            }))
+        };
+        let view = cx.entity().downgrade();
+        div().size_full().child(
+            Drawer::new("details", "Details", &self.split)
+                .beside(gpui_kit::px(300.))
+                .open(self.shown.is_some())
+                .on_close(cx.listener(|this, _, _, cx| {
+                    this.shown = None;
+                    cx.notify();
+                }))
+                .close_on_click_outside(move |cx| view.upgrade().and_then(|view| view.read(cx).shown).unwrap_or_default().into())
+                .main(div().id("list").test_support().size_full().child(row("row-a")).child(row("row-b")).child(div().id("blank").test_support().h(gpui_kit::px(200.))))
+                .child(div().id("shown").test_support().child(self.shown.unwrap_or_default())),
+        )
+    }
+}
+
+#[gpui_kit::test]
+fn a_click_beside_a_drawer_closes_it_unless_it_opened_something_else_there(cx: &mut TestAppContext) {
+    use gpui_kit::MouseButton;
+    use gpui_kit::test::TestEventExt as _;
+    let bench = open(cx, None, |_, cx| Rows { split: Split::new("bench.rows", cx), shown: Some("row-a") });
+    let settle = |cx: &mut TestAppContext| {
+        cx.executor().advance_clock(orba::ui::DRAWER_SLIDE * 2);
+        cx.run_until_parked();
+    };
+    settle(cx);
+
+    // Another row: the drawer shows it.
+    bench.click(cx, "row-b");
+    settle(cx);
+    assert_eq!(bench.view.read_with(cx, |rows, _| rows.shown), Some("row-b"));
+
+    // A drag on the page (selecting) leaves it open.
+    let blank = bench.in_window(cx, |window, _| window.find("blank").bounds());
+    bench.in_window(cx, |window, cx| {
+        let from = blank.center();
+        let to = gpui_kit::point(from.x + gpui_kit::px(80.), from.y);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+    });
+    settle(cx);
+    assert_eq!(bench.view.read_with(cx, |rows, _| rows.shown), Some("row-b"));
+
+    // A click on nothing in particular closes it.
+    bench.click(cx, "blank");
+    settle(cx);
+    assert_eq!(bench.view.read_with(cx, |rows, _| rows.shown), None);
+    assert!(!bench.shown(cx, "shown"));
 }
 
 #[gpui_kit::test]
 fn a_drawer_can_open_beside_the_page(cx: &mut TestAppContext) {
     let bench = open(cx, None, |_, cx| Workbench { split: Split::new("bench.details", cx), open: true, beside: true });
+    cx.executor().advance_clock(orba::ui::DRAWER_SLIDE * 2);
     let (page, line) = bench.in_window(cx, |window, _| (window.find("page").bounds(), window.find("console-line").bounds()));
     // To the right of the page, level with its top, and as wide as asked.
     assert!(line.origin.x > page.origin.x && (line.origin.y - page.origin.y).abs() < gpui_kit::px(60.), "{page:?} {line:?}");

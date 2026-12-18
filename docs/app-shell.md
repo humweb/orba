@@ -140,6 +140,70 @@ fn shell(window: &mut Window, cx: &mut Context<AppShell>) -> AppShell {
 }
 ```
 
+`orba::shell::SidebarItem` is a row drawn like the sidebar's pages, so a section looks like the rest of it: what it is (an icon, an avatar) with an optional status dot on it, its name, marked when it is the one the window shows, and a button that appears under the pointer (unpin, close, disconnect). Collapsed, the row is just its leading part; the item reads `sidebar_collapsed` itself.
+
+```rust
+use orba::icons::{Icon, Lucide};
+use orba::kit::*;
+use orba::shell::SidebarItem;
+use orba::ui::Tone;
+use orba::ui::button::{Button, ButtonVariants as _};
+use orba::ui::Sizable as _;
+
+fn row(index: usize, name: &str, open: bool) -> SidebarItem {
+    SidebarItem::new(("recent", index), name.to_owned())
+        .leading(Icon::new(Lucide::FileText))
+        .status(Tone::Success)
+        .current(open)
+        .on_click(move |_, _, _| { /* open it */ })
+        .action(Button::new(("recent-close", index)).ghost().xsmall().icon(Lucide::X).on_click(|_, _, cx| {
+            // The button's click is not the row's.
+            cx.stop_propagation();
+        }))
+}
+```
+
+The sidebar folds and unfolds rather than jumping (at once when the system asks for less motion).
+
+## Text the user can select
+
+Text drawn with GPUI Kit's `SelectableText` can be selected with the mouse across a whole view and copied with Cmd-C (Ctrl-C elsewhere). Two things make that work well:
+
+- **The order it is copied in.** Pieces of text are copied in the order of their numbers. `orba::ui::ReadingOrder` numbers them as the view draws them: call `restart()` at the top of `render` and `text("…")` for each piece, and a selection over labels, values and lines copies top to bottom.
+- **Where Cmd-C goes.** Cmd-C goes to what has the focus, and a press focuses the nearest element under it that tracks a focus handle. The app shell tracks one for its whole window, so text in its pages copies. In a window without the shell, give the content a handle (`div().track_focus(&focus)`). A list that answers Cmd-C itself should leave it to the window while text is selected (`TextSelection::has_selection`), as `DataGrid` does.
+
+```rust
+use orba::kit::*;
+use orba::ui::{PropertyList, ReadingOrder, SecretValue};
+
+struct Details {
+    order: ReadingOrder,
+    revealed: bool,
+}
+
+impl Render for Details {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.order.restart();
+        // Numbered in the order drawn: the rows above the secret first.
+        let (name, namespace) = (self.order.text("web-1"), self.order.text("shop"));
+        let view = cx.entity().downgrade();
+        let password = SecretValue::new("password", "password", "hunter2")
+            .size("7 bytes")
+            .revealed(self.revealed)
+            .reading_order(&self.order)
+            .on_toggle(move |_, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.revealed = !this.revealed;
+                    cx.notify();
+                });
+            });
+        PropertyList::new("meta").title("Metadata").row("Name", name).row("Namespace", namespace).row("Password", password)
+    }
+}
+```
+
+`PropertyList` is read-only facts, a label and a value per row with a line between rows (labels 130 px wide unless `label_width`). `SecretValue` is a secret shown read-only: dots and its size until revealed, a button to reveal and hide it (whether it is revealed is the view's to keep), and one that copies it and says so. Its value is an `orba::ui::Hidden`, which prints `Hidden(••••)` with `{:?}`, so it stays out of logs and test output; `expose()` reads it.
+
 ## What is open, in the palette
 
 Pages and commands are known when the app starts. For what depends on what is open (the records of a table, the objects in a document), add a palette source: it is given what has been typed, in lower case, and returns entries; the palette keeps those whose title has every word typed.
@@ -380,6 +444,8 @@ fn remote_shell(send_keys: impl FnMut(&[u8]) -> bool + Send + 'static, window: &
 ```
 
 Cmd-C, Cmd-V, Cmd-A and Cmd-K (Ctrl-Shift and the letter elsewhere) copy, paste, select all and clear; other Cmd shortcuts are left to the app. `examples/terminal` is a window running the shell.
+
+A terminal just made is not in the window yet, so focusing it at once can be lost: `focus_when_shown()` gives it the focus when it is next drawn. `set_restartable(true)` has a terminal say, once its session has ended, that it has (with the exit code) and offer to start it again, with a button or Enter; it then emits `TerminalEvent::RestartRequested`, and the app starts it again its own way (`spawn` or `attach` on the same view). Its words come from `orba::term::set_labels`, which Orba sets from its translations.
 
 Every terminal follows `orba::term::set_options`: a font and size other than the theme's monospace ones, and copying the selection as soon as it is made. Open terminals change at once, so an app can keep these in its settings and pass them on whenever they change:
 

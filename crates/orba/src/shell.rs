@@ -600,8 +600,12 @@ impl Render for AppShell {
             .flex_none()
             .w({
                 let look = crate::look::look(cx);
-                if self.collapsed { look.sidebar_collapsed } else { look.sidebar_width }
+                let target = if self.collapsed { look.sidebar_collapsed } else { look.sidebar_width };
+                // Folds and unfolds rather than jumping (at once when the system asks for less motion).
+                let width = gpui_kit::base::motion::transition("orba-shell-sidebar-width", target / px(1.), gpui_kit::base::motion::Transition::new(std::time::Duration::from_millis(180)), window, cx);
+                px(width)
             })
+            .overflow_hidden()
             .h_full()
             .gap_2()
             .p_2()
@@ -780,6 +784,8 @@ impl Render for AppShell {
         div()
             .id("orba-shell")
             .track_focus(&self.focus)
+            // A press anywhere in the window that no control takes focuses the shell (GPUI gives the
+            // focus to the nearest element tracking a handle), so Cmd-C copies selected text.
             .relative()
             .h_flex()
             .size_full()
@@ -810,5 +816,106 @@ impl Render for AppShell {
                     .child(status_bar),
             )
             .children(palette)
+    }
+}
+
+/// A row in a section of the app's own in the sidebar ([`AppShell::section`]): pinned things, open
+/// documents, connections. Drawn like the sidebar's pages: what it is (an icon, an avatar) with
+/// an optional status dot on it, its name, marked when it is the one shown, and a button that
+/// shows under the pointer (unpin, close). With the sidebar collapsed, only the leading part.
+///
+/// ```
+/// use orba::kit::*;
+/// use orba::shell::SidebarItem;
+/// use orba::ui::Tone;
+///
+/// let row = SidebarItem::new(("connection", 0usize), "Production").status(Tone::Success).current(true).on_click(|_, _, _| {});
+/// ```
+#[derive(IntoElement)]
+pub struct SidebarItem {
+    id: ElementId,
+    label: SharedString,
+    leading: Option<AnyElement>,
+    status: Option<crate::ui::Tone>,
+    current: bool,
+    action: Option<AnyElement>,
+    on_click: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+}
+
+impl SidebarItem {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        Self { id: id.into(), label: label.into(), leading: None, status: None, current: false, action: None, on_click: None }
+    }
+
+    /// What comes before the name: an icon, an avatar (about 20 pixels square).
+    pub fn leading(mut self, leading: impl IntoElement) -> Self {
+        self.leading = Some(leading.into_any_element());
+        self
+    }
+
+    /// A dot on the leading part: connected, connecting, failed…
+    pub fn status(mut self, tone: crate::ui::Tone) -> Self {
+        self.status = Some(tone);
+        self
+    }
+
+    /// Whether it is what the window shows now.
+    pub fn current(mut self, current: bool) -> Self {
+        self.current = current;
+        self
+    }
+
+    /// A button at the end of the row, shown under the pointer. Its click shouldn't also click
+    /// the row: call `cx.stop_propagation()` in it.
+    pub fn action(mut self, action: impl IntoElement) -> Self {
+        self.action = Some(action.into_any_element());
+        self
+    }
+
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Box::new(on_click));
+        self
+    }
+}
+
+impl RenderOnce for SidebarItem {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let collapsed = sidebar_collapsed(cx);
+        let theme = cx.theme();
+        let (accent, foreground, muted) = (theme.sidebar_accent, theme.sidebar_foreground, theme.muted_foreground);
+        let group = SharedString::from("orba-sidebar-item");
+        let leading = div()
+            .relative()
+            .size(px(20.))
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .children(self.leading)
+            .children(self.status.map(|tone| div().absolute().bottom_0().right_0().child(crate::ui::dot(tone, cx))));
+        div()
+            .id(self.id)
+            .test_support()
+            .role(gpui_kit::Role::Button)
+            .aria_label(self.label.clone())
+            .aria_selected(self.current)
+            .group(group.clone())
+            .h_flex()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .items_center()
+            .rounded(theme.radius)
+            .cursor_pointer()
+            .text_sm()
+            .text_color(if self.current { foreground } else { muted })
+            .when(self.current, |row| row.bg(accent).font_medium())
+            .hover(move |row| row.bg(accent).text_color(foreground))
+            .when(collapsed, |row| row.justify_center())
+            .when_some(self.on_click, |row, on_click| row.on_click(on_click))
+            .child(leading)
+            .when(!collapsed, |row| {
+                row.child(div().flex_1().min_w_0().truncate().child(self.label)).children(self.action.map(|action| div().invisible().group_hover(group, |d| d.visible()).child(action)))
+            })
     }
 }

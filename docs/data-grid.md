@@ -327,7 +327,7 @@ In a grid that is editable:
 | Cmd-I, Cmd-D, Cmd-Backspace | Add, duplicate and remove a row (when keeping changes) |
 | Cmd-S | Sends `GridEvent::SaveRequested` (when keeping changes) |
 
-Cmd is Ctrl on Windows and Linux. A grid that is not editable copies the chosen row with Cmd-C.
+Cmd is Ctrl on Windows and Linux. A grid that is not editable copies the chosen row with Cmd-C, unless text is selected elsewhere in the window (a details pane beside it): then the window copies that.
 
 ## A log
 
@@ -347,3 +347,5 @@ fn logs(window: &mut Window, cx: &mut App) -> Entity<LogView> {
 ```
 
 It has its own search box, a follow switch that keeps the newest line in view, and a Wrap switch for long lines (`set_wrap`). `text()` is every line held, whatever the search shows, to save or copy.
+
+Lines can be selected with the mouse and copied with Cmd-C; a press on them takes the focus, so this works with or without the app shell. Its Copy button copies every line the search shows (`shown_text()`), including those scrolled out of view, which a drag can't reach. `set_save_name("web-1.log")` adds a Save button that asks where, writes every line held and says how it went (`save` does the same from the app).

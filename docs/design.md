@@ -244,8 +244,12 @@ An app where things are listed at the side and opened in tabs (an API client, a 
 |---|---|---|
 | The list at the side | `TreeState`, `TreeItem`, `TreeView` | Folders that open and close, a selection, a filter that keeps a match's folders open, rows at the user's density, a menu on right-click, rows dragged onto folders (`.on_move(can_drag, |row, folder, window, cx| ..)`). `TreeState::new().remembered("key", cx)` keeps what was open |
 | Open documents | `Tabs<K>`, `TabStrip`, `TabLabel` | `Tabs` keeps which are open and which shows (opening one already open shows it; closing the one showing shows its neighbour). `TabStrip` draws them with a mark for unsaved changes, a close button, and Close others and Close all on right-click. `Tabs::recall` and `remember` bring them back next time |
-| A panel under the page | `Drawer` | A console, a log, details. The user drags its height, which is kept through a `Split`; `.height(px(340.))` is how tall it opens until then (220 px unless set) |
-| A panel beside the page | `Drawer::beside(width)` | The details of what is chosen in a list. The user drags its width, kept the same way |
+| A panel under the page | `Drawer` | A console, a log, details. The user drags its height, which is kept through a `Split`; `.height(px(340.))` is how tall it opens until then (220 px unless set). It slides open and closed (`DRAWER_SLIDE`, at once when the system asks for less motion) |
+| A panel beside the page | `Drawer::beside(width)` | The details of what is chosen in a list. The user drags its width, kept the same way. `.close_on_click_outside(showing)` closes it on a click on the page, unless the click opened something else in it (`showing` says what it shows); a drag leaves it open |
+| Facts about something | `PropertyList` | A label and a read-only value per row, a line between rows, an optional title |
+| A secret's value | `SecretValue`, `Hidden` | Dots and its size until revealed; reveal/hide and copy buttons. `Hidden` never prints its value with `{:?}` |
+| Text to select and copy | `ReadingOrder` | Numbers the selectable text a view draws, so a selection copies in reading order (see the app shell guide) |
+| A row in a sidebar section | `orba::shell::SidebarItem` | Icon or avatar with a status dot, name, current mark, a button under the pointer; icon only when collapsed |
 | The foot of the page | `orba::ui::status_bar::StatusBar` | `.left(element)` and `.right(element)`: a ghost `select`, counts, small buttons |
 | A table of keys and values | `Pairs`, `Pair` | Headers, variables, tags. Rows can be switched off or marked secret; an empty row is always last |
 | The text boxes of a form | `Fields`, `Entry` | Made in one go, read and filled by name; `FieldsEvent::Changed(name)` for a change in any, `Submitted(name)` for Enter in any |

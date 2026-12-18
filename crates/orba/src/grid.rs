@@ -2163,7 +2163,12 @@ impl DataGrid {
         }
     }
 
-    fn on_copy(&mut self, _: &gpui_kit::base::input::Copy, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_copy(&mut self, _: &gpui_kit::base::input::Copy, window: &mut Window, cx: &mut Context<Self>) {
+        // Text selected with the mouse elsewhere in the window (a details pane beside the grid) is
+        // what the user means to copy: the window copies it.
+        if gpui_kit::base::TextSelection::has_selection(window, cx) {
+            return cx.propagate();
+        }
         match self.copied(cx).filter(|_| !self.is_editing(cx)) {
             Some(text) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
             None => cx.propagate(),

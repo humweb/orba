@@ -55,14 +55,16 @@ pub struct Drawer {
     main: Option<AnyElement>,
     actions: Vec<AnyElement>,
     children: Vec<AnyElement>,
-    on_close: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    on_close: Option<std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App) + 'static>>,
+    /// What the drawer shows, when a click beside it should close it.
+    showing: Option<std::rc::Rc<dyn Fn(&App) -> SharedString + 'static>>,
 }
 
 impl Drawer {
     /// `split` keeps the drawer's height; make it once with
     /// `Split::new("page.drawer", cx)`.
     pub fn new(id: impl Into<SharedString>, title: impl Into<SharedString>, split: &Split) -> Self {
-        Self { id: id.into(), title: title.into(), state: split.state().clone(), height: split.size(1, px(220.)), beside: false, saved: split.saved(1), open: true, main: None, actions: Vec::new(), children: Vec::new(), on_close: None }
+        Self { id: id.into(), title: title.into(), state: split.state().clone(), height: split.size(1, px(220.)), beside: false, saved: split.saved(1), open: true, main: None, actions: Vec::new(), children: Vec::new(), on_close: None, showing: None }
     }
 
     /// Whether the drawer is showing. Closed, only the main content is drawn.
@@ -102,9 +104,56 @@ impl Drawer {
 
     /// Adds a close button that calls this.
     pub fn on_close(mut self, on_close: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
-        self.on_close = Some(Box::new(on_close));
+        self.on_close = Some(std::rc::Rc::new(on_close));
         self
     }
+
+    /// A click on the page beside the open drawer closes it (calls [`Self::on_close`]), unless the
+    /// click changed what the drawer shows: a click on another row of a list opens that row in it.
+    /// `showing` says what it shows (an id); it is read when the button goes down and again once
+    /// the click has done what it does. A drag (selecting text) leaves it open, and so do clicks
+    /// on menus and popups drawn over the page.
+    pub fn close_on_click_outside(mut self, showing: impl Fn(&App) -> SharedString + 'static) -> Self {
+        self.showing = Some(std::rc::Rc::new(showing));
+        self
+    }
+}
+
+/// How far the pointer may move between press and release for it to count as a click.
+const CLICK_SLOP: f32 = 4.;
+
+/// The page beside an open drawer, closing the drawer when clicked if asked to.
+fn beside_page(id: &SharedString, main: Option<AnyElement>, showing: Option<std::rc::Rc<dyn Fn(&App) -> SharedString>>, on_close: Option<std::rc::Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>>, window: &mut Window, cx: &mut App) -> Div {
+    let page = div().size_full().children(main);
+    let (Some(showing), Some(on_close)) = (showing, on_close) else { return page };
+    let press = window.use_keyed_state(SharedString::from(format!("{id}-outside-press")), cx, |_, _| None::<(Point<Pixels>, SharedString)>);
+    let pressing = press.clone();
+    let reading = showing.clone();
+    // In the capture phase, so a control on the page that handles the click itself still counts;
+    // a menu or popup drawn over the page hides it from these.
+    page.capture_any_mouse_down(move |event, _, cx| {
+        let shown = (event.button == MouseButton::Left).then(|| (event.position, reading(cx)));
+        pressing.update(cx, |press, _| *press = shown);
+    })
+    .capture_any_mouse_up(move |event, window, cx| {
+        let Some((at, shown)) = press.update(cx, |press, _| press.take()) else { return };
+        let moved = (event.position.x - at.x).abs().max((event.position.y - at.y).abs());
+        if event.button != MouseButton::Left || moved > px(CLICK_SLOP) {
+            return;
+        }
+        let (showing, on_close) = (showing.clone(), on_close.clone());
+        // Once the click and all it set off are done (a task runs after them): it may have opened
+        // something else in the drawer.
+        window
+            .spawn(cx, async move |cx| {
+                let _ = cx.update(|window, cx| {
+                    if showing(cx) == shown {
+                        on_close(&ClickEvent::default(), window, cx);
+                    }
+                });
+            })
+            .detach();
+    })
 }
 
 impl ParentElement for Drawer {
@@ -113,12 +162,18 @@ impl ParentElement for Drawer {
     }
 }
 
+/// How long a drawer takes to slide open or closed.
+pub const SLIDE: std::time::Duration = std::time::Duration::from_millis(200);
+
 impl RenderOnce for Drawer {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let main = div().size_full().children(self.main);
-        if !self.open {
-            return main.into_any_element();
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        use gpui_kit::base::motion::{Presence, PresencePhase, Transition};
+        // It slides open and closed (at once when the system asks for less motion).
+        let presence = Presence::new(SharedString::from(format!("{}-presence", self.id)), self.open).transition(Transition::new(SLIDE)).sample(window, cx);
+        if !presence.should_render() {
+            return div().size_full().children(self.main).into_any_element();
         }
+        let sliding = matches!(presence.phase, PresencePhase::Entering | PresencePhase::Exiting);
         let theme = cx.theme();
         let header = div()
             .flex_none()
@@ -130,10 +185,22 @@ impl RenderOnce for Drawer {
             .border_b_1()
             .border_color(theme.border)
             .child(div().text_sm().font_semibold().child(self.title))
-            .child(div().h_flex().items_center().gap(space::XS).children(self.actions).when_some(self.on_close, |this, on_close| {
-                this.child(Button::new(SharedString::from(format!("{}-close", self.id))).ghost().xsmall().icon(Lucide::X).tooltip(t("orba.action.close")).on_click(on_close))
+            .child(div().h_flex().items_center().gap(space::XS).children(self.actions).when_some(self.on_close.clone(), |this, on_close| {
+                this.child(Button::new(SharedString::from(format!("{}-close", self.id))).ghost().xsmall().icon(Lucide::X).tooltip(t("orba.action.close")).on_click(move |event, window, cx| on_close(event, window, cx)))
             }));
         let drawer = div().size_full().v_flex().child(header).child(div().id(SharedString::from(format!("{}-body", self.id))).test_support().flex_1().min_h_0().overflow_y_scroll().children(self.children));
+        if sliding {
+            // While it moves, the page gives way to it a little more each frame; the divider comes
+            // back once it has stopped. The drawer keeps its size and is uncovered as it comes in.
+            let shown = self.height * presence.progress.clamp(0., 1.);
+            let panel = div().flex_none().overflow_hidden().opacity(0.3 + 0.7 * presence.progress.clamp(0., 1.)).bg(theme.background);
+            let panel = if self.beside { panel.h_full().w(shown).border_l_1().border_color(theme.border).child(div().h_full().w(self.height).child(drawer)) } else { panel.w_full().h(shown).border_t_1().border_color(theme.border).child(div().w_full().h(self.height).child(drawer)) };
+            let main = div().flex_1().min_w_0().min_h_0().child(beside_page(&self.id, self.main, self.showing, self.on_close, window, cx));
+            let row = div().size_full().flex();
+            let row = if self.beside { row.flex_row() } else { row.flex_col() };
+            return row.child(main).child(panel).into_any_element();
+        }
+        let main = beside_page(&self.id, self.main, self.showing, self.on_close, window, cx);
         let split = if self.beside { h_resizable(self.id.clone()) } else { v_resizable(self.id.clone()) };
         split.with_state(&self.state).child(resizable_panel().child(main)).child(resizable_panel().size(self.height).child(drawer)).into_any_element()
     }

@@ -262,6 +262,68 @@ fn the_palette_says_when_nothing_matches_and_closes_without_doing_anything(cx: &
     assert_eq!(fixture.ran.get(), 0);
 }
 
+/// A section of the app's: recent documents, one of them open.
+struct Recent {
+    open: Rc<Cell<usize>>,
+    closed: Rc<Cell<usize>>,
+}
+
+impl Render for Recent {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        use orba::shell::SidebarItem;
+        use orba::ui::button::{Button, ButtonVariants as _};
+        use orba::ui::Sizable as _;
+        let rows = ["Plan", "Notes"].into_iter().enumerate().map(|(index, name)| {
+            let (open, closed) = (self.open.clone(), self.closed.clone());
+            SidebarItem::new(("recent", index), name)
+                .leading(orba::icons::Icon::new(orba::icons::Lucide::FileText))
+                .status(orba::ui::Tone::Success)
+                .current(self.open.get() == index)
+                .on_click(move |_, _, _| open.set(index))
+                .action(Button::new(("recent-close", index)).ghost().xsmall().icon(orba::icons::Lucide::X).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    closed.set(closed.get() + 1);
+                }))
+        });
+        div().children(rows)
+    }
+}
+
+#[gpui_kit::test]
+fn an_apps_sidebar_section_has_rows_like_the_pages(cx: &mut TestAppContext) {
+    let (open, closed) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(0)));
+    let window = cx.update(|cx| {
+        gpui_kit::init(cx);
+        cx.set_global(AppSettings(Settings::in_memory()));
+        cx.set_global(AppSecrets(Arc::new(MemorySecrets::default())));
+        cx.set_global(ActiveModel::default());
+        cx.set_global(Registry::default());
+        let (open, closed) = (open.clone(), closed.clone());
+        gpui_kit::open_window(WindowOptions::default(), cx, move |window, cx| {
+            let recent = cx.new(|_| Recent { open, closed });
+            cx.new(|cx| AppShell::new("Studio", window, cx).page("inbox", "Inbox", |_, cx| cx.new(|_| Counter { name: "inbox", count: 0 }).into()).section("Recent", recent))
+        })
+        .unwrap()
+        .0
+    });
+    let row = |cx: &mut TestAppContext, index: usize| cx.update_window(window, |_, window, cx| { window.render_frame(cx); let row = window.find(("recent", index)); (row.label().unwrap_or_default().to_owned(), row.selected()) }).unwrap();
+    assert_eq!(row(cx, 0), ("Plan".to_owned(), Some(true)));
+    assert_eq!(row(cx, 1), ("Notes".to_owned(), Some(false)));
+    cx.update_window(window, |_, window, cx| { window.render_frame(cx); window.click(("recent", 1usize), cx) }).unwrap();
+    assert_eq!(open.get(), 1);
+    // Its button shows under the pointer, and does its own thing, not the row's.
+    cx.update_window(window, |_, window, cx| {
+        use gpui_kit::test::TestEventExt as _;
+        window.render_frame(cx);
+        let over = window.find(("recent", 0usize)).bounds().center();
+        window.pointer_move(over, None, cx);
+        window.render_frame(cx);
+        window.click(("recent-close", 0usize), cx)
+    })
+    .unwrap();
+    assert_eq!((open.get(), closed.get()), (1, 1));
+}
+
 #[gpui_kit::test]
 fn the_sidebar_collapses_and_still_navigates(cx: &mut TestAppContext) {
     let fixture = open(cx);

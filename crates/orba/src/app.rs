@@ -343,7 +343,18 @@ pub fn menu_item(name: impl Into<SharedString>, action: impl Action) -> MenuItem
 pub fn init(cx: &mut App) {
     crate::ui::init_code(cx);
     #[cfg(feature = "terminal")]
-    orba_term::init(cx);
+    {
+        orba_term::init(cx);
+        orba_term::set_labels(
+            || orba_term::Labels {
+                ended: crate::locale::t("orba.term.ended"),
+                exit_code: crate::locale::t("orba.term.exit_code"),
+                restart: crate::locale::t("orba.term.restart"),
+                restart_hint: crate::locale::t("orba.term.restart_hint"),
+            },
+            cx,
+        );
+    }
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.on_action(|_: &CloseWindow, cx| {
         if let Some(window) = cx.active_window() {

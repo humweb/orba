@@ -1658,3 +1658,74 @@ fn a_narrow_icon_column_is_drawn_at_its_width(cx: &mut TestAppContext) {
         assert_eq!((columns[1].as_ref(), widths[1]), ("warning", 34.), "{columns:?} {widths:?}");
     }
 }
+
+/// Presses at `from`, drags to `to` and lets go, drawing between, as a hand would.
+fn drag(cx: &mut TestAppContext, window: AnyWindowHandle, from: Point<gpui_kit::Pixels>, to: Point<gpui_kit::Pixels>) {
+    use gpui_kit::MouseButton;
+    use gpui_kit::test::TestEventExt as _;
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.pointer_down(from, MouseButton::Left, cx);
+        window.render_frame(cx);
+        window.pointer_move(gpui_kit::point((from.x + to.x) / 2., (from.y + to.y) / 2.), Some(MouseButton::Left), cx);
+        window.render_frame(cx);
+        window.pointer_move(to, Some(MouseButton::Left), cx);
+        window.render_frame(cx);
+        window.pointer_up(to, MouseButton::Left, cx);
+        window.render_frame(cx);
+    })
+    .unwrap();
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn log_lines_can_be_selected_with_the_mouse_and_copied(cx: &mut TestAppContext) {
+    let (window, logs) = logs(cx, 100);
+    logs.update(cx, |logs, cx| logs.extend(["first line", "INFO second line", "ERROR third line", "fourth line"], cx));
+
+    // From the start of the first line into the third, across the second.
+    drag(cx, window, gpui_kit::point(px(14.), px(52.)), gpui_kit::point(px(60.), px(100.)));
+    press(cx, window, &["cmd-c"]);
+    let copied = clipboard(cx).unwrap_or_default();
+    assert!(copied.starts_with("first line\nINFO second line\nERROR"), "copied {copied:?}");
+
+    // Saving to a file is offered once the app names the file.
+    assert!(in_window(cx, window, |window, _| window.find_all("orba-logs-save").is_empty()));
+    logs.update(cx, |logs, cx| logs.set_save_name("web-1.log", cx));
+    assert!(!in_window(cx, window, |window, _| window.find_all("orba-logs-save").is_empty()));
+
+    // The Copy button takes every line shown, whatever is selected.
+    in_window(cx, window, |window, cx| window.click("orba-logs-copy", cx));
+    assert_eq!(clipboard(cx).as_deref(), Some("first line\nINFO second line\nERROR third line\nfourth line"));
+}
+
+#[gpui_kit::test]
+fn text_selected_beside_a_grid_is_copied_instead_of_its_row(cx: &mut TestAppContext) {
+    struct Beside {
+        grid: Entity<DataGrid>,
+    }
+    impl Render for Beside {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+            use gpui_kit::{ParentElement as _, Styled as _, div};
+            div().flex().size_full().child(div().w(px(450.)).h_full().child(self.grid.clone())).child(div().flex_1().child(gpui_kit::base::SelectableText::new("beside", "selected beside the grid")))
+        }
+    }
+    let (window, beside) = open(cx, |window, cx| {
+        Beside { grid: cx.new(|cx| DataGrid::new(window, cx)) }
+    });
+    let (columns, rows) = people();
+    let grid = beside.read_with(cx, |beside, _| beside.grid.clone());
+    grid.update(cx, |grid, cx| grid.set_data(columns, rows, cx));
+    in_window(cx, window, |window, cx| window.click(("row", 1usize), cx));
+    assert_eq!(grid.read_with(cx, |grid, cx| grid.selected(cx)), Some(1));
+
+    // The grid keeps the focus, but the text the user selected is what Cmd-C copies.
+    drag(cx, window, gpui_kit::point(px(452.), px(6.)), gpui_kit::point(px(890.), px(6.)));
+    press(cx, window, &["cmd-c"]);
+    assert_eq!(clipboard(cx).as_deref(), Some("selected beside the grid"));
+
+    // A click on the grid lets go of that text, and the row is copied again.
+    in_window(cx, window, |window, cx| window.click(("row", 2usize), cx));
+    press(cx, window, &["cmd-c"]);
+    assert!(clipboard(cx).is_some_and(|row| row.contains('\t')), "{:?}", clipboard(cx));
+}

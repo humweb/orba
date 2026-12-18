@@ -23,6 +23,7 @@ use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, StyledExt as _};
 use gpui_kit::*;
+use gpui_kit::prelude::FluentBuilder as _;
 
 /// How many lines a view keeps unless told otherwise.
 const DEFAULT_CAPACITY: usize = 50_000;
@@ -45,7 +46,18 @@ pub struct LogView {
     scroll: UniformListScrollHandle,
     /// The shown lines' layout when they wrap, kept in step with `shown`.
     wrapped: ListState,
+    /// The file name offered when the lines are saved; no Save button without one.
+    save_name: Option<SharedString>,
+    /// Taken by a press on the lines (GPUI focuses the element tracking it), so Cmd-C copies the lines
+    /// selected rather than going to whatever had the focus, in a window with or without a shell.
+    focus: FocusHandle,
     _subscription: Subscription,
+}
+
+impl Focusable for LogView {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus.clone()
+    }
 }
 
 impl LogView {
@@ -68,6 +80,8 @@ impl LogView {
             search,
             scroll: UniformListScrollHandle::new(),
             wrapped: ListState::new(0, ListAlignment::Top, px(200.)),
+            focus: cx.focus_handle(),
+            save_name: None,
             _subscription: subscription,
         }
     }
@@ -193,8 +207,42 @@ impl LogView {
         self.wrap
     }
 
-    /// A line, coloured so trouble stands out without the app having to parse anything.
-    fn line(line: SharedString, cx: &App) -> Div {
+    /// Offers to save every line held to a file, suggesting `name` (`web-1-nginx.log`): a Save
+    /// button in the bar asks where, writes the file and says how it went.
+    pub fn set_save_name(&mut self, name: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.save_name = Some(name.into());
+        cx.notify();
+    }
+
+    /// Asks where to save every line held, then writes them there.
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.text();
+        let name = self.save_name.clone().unwrap_or_else(|| "log.txt".into());
+        let home = std::env::home_dir().unwrap_or_default();
+        let chosen = cx.prompt_for_new_path(&home, Some(&name));
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(path))) = chosen.await else { return };
+            let written = cx.background_spawn({
+                let path = path.clone();
+                async move { std::fs::write(path, text) }
+            });
+            let result = written.await;
+            let _ = cx.update(|window, cx| match result {
+                Ok(()) => crate::notify::success(crate::t!("orba.logs.saved", path = path.display().to_string()), window, cx),
+                Err(error) => crate::notify::error(crate::t!("orba.logs.not_saved", error = error.to_string()), window, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// The lines the search leaves showing, one per line: what the Copy button copies.
+    pub fn shown_text(&self) -> String {
+        self.shown.iter().map(|line| line.as_ref()).collect::<Vec<_>>().join("\n")
+    }
+
+    /// A line, coloured so trouble stands out without the app having to parse anything. It can be
+    /// selected with the mouse, with the lines around it, and copied (Cmd-C).
+    fn line(index: usize, line: SharedString, cx: &App) -> Div {
         let theme = cx.theme();
         let upper = line.to_uppercase();
         let color = if upper.contains("ERROR") || upper.contains("FATAL") || upper.contains("PANIC") {
@@ -204,11 +252,11 @@ impl LogView {
         } else {
             theme.foreground
         };
-        div().px_3().text_color(color).child(line)
+        div().px_3().text_color(color).child(gpui_kit::base::SelectableText::new(("orba-log-line", index), line).document_order(index as u64))
     }
 
     fn render_lines(&mut self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>) -> Vec<Div> {
-        range.filter_map(|index| self.shown.get(index).cloned()).map(|line| Self::line(line, cx).whitespace_nowrap()).collect()
+        range.filter_map(|index| self.shown.get(index).cloned().map(|line| Self::line(index, line, cx).whitespace_nowrap())).collect()
     }
 }
 
@@ -254,15 +302,21 @@ impl Render for LogView {
                         let wrap = !this.wrap;
                         this.set_wrap(wrap, cx);
                     })))
+                    .child(Button::new("orba-logs-copy").small().ghost().label(crate::locale::t("orba.logs.copy")).tooltip(crate::locale::t("orba.logs.copy_tip")).on_click(cx.listener(|this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(this.shown_text()));
+                    })))
+                    .when(self.save_name.is_some(), |bar| {
+                        bar.child(Button::new("orba-logs-save").small().ghost().icon(crate::icons::Lucide::Download).tooltip(crate::locale::t("orba.logs.save")).on_click(cx.listener(|this, _, window, cx| this.save(window, cx))))
+                    })
                     .child(Button::new("orba-logs-clear").small().ghost().label(crate::locale::t("orba.logs.clear")).on_click(cx.listener(|this, _, _, cx| this.clear(cx)))),
             )
-            .child(if self.wrap {
+            .child(div().id("orba-logs-lines-area").track_focus(&self.focus).flex_1().min_h_0().v_flex().child(if self.wrap {
                 let view = cx.entity().downgrade();
                 // A list's rows don't take the list's text style: each line is given it.
                 let font = mono.clone();
                 list(self.wrapped.clone(), move |index, _, cx| {
                     let line = view.upgrade().and_then(|view| view.read(cx).shown.get(index).cloned()).unwrap_or_default();
-                    Self::line(line, cx).font_family(font.clone()).text_xs().into_any_element()
+                    Self::line(index, line, cx).font_family(font.clone()).text_xs().into_any_element()
                 })
                 .flex_1()
                 .min_h_0()
@@ -279,6 +333,6 @@ impl Render for LogView {
                     .font_family(mono)
                     .text_xs()
                     .into_any_element()
-            })
+            }))
     }
 }

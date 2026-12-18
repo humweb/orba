@@ -27,6 +27,7 @@ pub mod models;
 pub mod notify;
 pub mod settings;
 pub mod shell;
+pub mod tauri;
 pub mod theme;
 pub mod ui;
 mod plugin;
