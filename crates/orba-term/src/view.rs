@@ -69,6 +69,40 @@ pub fn options(cx: &App) -> Options {
     cx.try_global::<Options>().cloned().unwrap_or_default()
 }
 
+/// What a terminal says when its session has ended, in the app's language: see [`set_labels`]
+/// (Orba sets it at start, from its translations). English until then.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Labels {
+    /// `Session ended`.
+    pub ended: SharedString,
+    /// `exit code {code}`: `{code}` is replaced by the number.
+    pub exit_code: SharedString,
+    /// The button that starts it again.
+    pub restart: SharedString,
+    /// `Press Enter to restart`.
+    pub restart_hint: SharedString,
+}
+
+impl Default for Labels {
+    fn default() -> Self {
+        Self { ended: "Session ended".into(), exit_code: "exit code {code}".into(), restart: "Restart".into(), restart_hint: "Press Enter to restart".into() }
+    }
+}
+
+struct LabelSource(fn() -> Labels);
+
+impl Global for LabelSource {}
+
+/// Where the terminals' words come from: called each time they are drawn, so a change of language
+/// shows at once.
+pub fn set_labels(labels: fn() -> Labels, cx: &mut App) {
+    cx.set_global(LabelSource(labels));
+}
+
+fn labels(cx: &App) -> Labels {
+    cx.try_global::<LabelSource>().map_or_else(Labels::default, |source| (source.0)())
+}
+
 /// What a terminal tells the view it is in.
 #[derive(Clone, Debug, PartialEq)]
 pub enum TerminalEvent {
@@ -77,6 +111,9 @@ pub enum TerminalEvent {
     Bell,
     /// The program ended (its exit code, if known), or the stream closed.
     Exited(Option<u32>),
+    /// The session has ended and the user asked to start it again (the Restart button, or Enter),
+    /// in a terminal [`TerminalView::set_restartable`]. The app starts it again its own way.
+    RestartRequested,
 }
 
 /// Sizes worked out from the font, kept between frames.
@@ -116,6 +153,10 @@ pub struct TerminalView {
     /// Text the input method is still composing (a CJK word, a dead key's
     /// accent), drawn at the cursor until it is committed.
     marked: Option<String>,
+    /// Takes the focus the next time it is drawn ([`TerminalView::focus_when_shown`]).
+    focus_pending: bool,
+    /// Offers to start again once the session has ended.
+    restartable: bool,
     _events: Option<Task<()>>,
 }
 
@@ -145,7 +186,29 @@ impl TerminalView {
             drag_at: None,
             autoscrolling: false,
             marked: None,
+            focus_pending: false,
+            restartable: false,
             _events: None,
+        }
+    }
+
+    /// Takes the focus when next drawn: for a terminal just opened, which isn't in the window yet
+    /// when it is made, so focusing it then would be lost.
+    pub fn focus_when_shown(&mut self, cx: &mut Context<Self>) {
+        self.focus_pending = true;
+        cx.notify();
+    }
+
+    /// Once the session has ended, a bar at the foot says so and offers to start it again, as
+    /// Enter does: the terminal then emits [`TerminalEvent::RestartRequested`].
+    pub fn set_restartable(&mut self, restartable: bool, cx: &mut Context<Self>) {
+        self.restartable = restartable;
+        cx.notify();
+    }
+
+    fn request_restart(&mut self, cx: &mut Context<Self>) {
+        if self.restartable && self.exited.is_some() {
+            cx.emit(TerminalEvent::RestartRequested);
         }
     }
 
@@ -294,6 +357,12 @@ impl TerminalView {
     }
 
     fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        // Ended: Enter starts it again, where that is offered.
+        if self.exited.is_some() && self.restartable && event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+            self.request_restart(cx);
+            cx.stop_propagation();
+            return;
+        }
         let Some(session) = &self.session else { return };
         let keystroke = &event.keystroke;
         if let Some(bytes) = editing_key(keystroke) {
@@ -411,6 +480,9 @@ impl TerminalView {
 
 impl Render for TerminalView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_pending) {
+            window.focus(&self.focus, cx);
+        }
         // Follow the theme: a change of theme recolours what is on screen.
         let colors = theme_colors(cx);
         if self.colors.as_ref() != Some(&colors) {
@@ -435,12 +507,40 @@ impl Render for TerminalView {
         let layout = self.layout.clone();
         let marked = self.marked.clone();
         let input = (self.focus.clone(), cx.entity());
+        let ended = self.exited.filter(|_| self.restartable).map(|code| {
+            use gpui_kit::component::button::{Button, ButtonVariants as _};
+            use gpui_kit::component::Sizable as _;
+            let labels = labels(cx);
+            let theme = cx.theme();
+            let mut said = labels.ended.to_string();
+            if let Some(code) = code {
+                said = format!("{said} ({})", labels.exit_code.replace("{code}", &code.to_string()));
+            }
+            div()
+                .absolute()
+                .bottom_0()
+                .left_0()
+                .right_0()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_3()
+                .py_1p5()
+                .border_t_1()
+                .border_color(theme.border)
+                .bg(theme.secondary)
+                .text_sm()
+                .child(div().id("orba-terminal-ended").test_support().aria_label(said.clone()).child(said))
+                .child(div().flex_1().text_xs().text_color(theme.muted_foreground).child(labels.restart_hint.clone()))
+                .child(Button::new("orba-terminal-restart").small().primary().label(labels.restart.clone()).on_click(cx.listener(|this, _, _, cx| this.request_restart(cx))))
+        });
 
         div()
             .id("orba-terminal")
             .key_context(CONTEXT)
             .track_focus(&self.focus)
             .size_full()
+            .relative()
             .overflow_hidden()
             .bg(theme.background)
             .on_action(cx.listener(Self::copy))
@@ -531,6 +631,8 @@ impl Render for TerminalView {
                 )
                 .size_full(),
             )
+            // Over the screen, at its foot, once the session has ended.
+            .children(ended)
     }
 }
 

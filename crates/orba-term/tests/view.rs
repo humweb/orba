@@ -201,3 +201,40 @@ fn tab_goes_to_the_shell_not_to_the_next_control(cx: &mut TestAppContext) {
     let focused = cx.update_window(window, |_, window, cx| view.read(cx).focus_handle(cx).is_focused(window)).unwrap();
     assert!(focused, "the terminal kept the focus");
 }
+
+#[gpui_kit::test]
+fn a_terminal_asked_to_take_the_focus_takes_it_when_drawn(cx: &mut TestAppContext) {
+    let (window, view, _wires) = open(cx);
+    cx.update_window(window, |_, window, cx| window.blur(cx)).unwrap();
+    assert!(!cx.update_window(window, |_, window, cx| view.read(cx).focus_handle(cx).is_focused(window)).unwrap());
+    view.update(cx, |view, cx| view.focus_when_shown(cx));
+    cx.update_window(window, |_, window, cx| window.render_frame(cx)).unwrap();
+    assert!(cx.update_window(window, |_, window, cx| view.read(cx).focus_handle(cx).is_focused(window)).unwrap());
+}
+
+#[gpui_kit::test]
+fn an_ended_session_offers_a_restart_by_button_or_enter(cx: &mut TestAppContext) {
+    let (window, view, wires) = open(cx);
+    view.update(cx, |view, cx| view.set_restartable(true, cx));
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let seen = events.clone();
+    cx.update(|cx| cx.subscribe(&view, move |_, event: &TerminalEvent, _| seen.lock().unwrap().push(event.clone())).detach());
+
+    // Running, Enter is the program's.
+    cx.simulate_keystrokes(window, "enter");
+    assert!(!events.lock().unwrap().contains(&TerminalEvent::RestartRequested));
+
+    drop(wires.output);
+    wait_for(cx, window, &view, "the end", |view| view.exited().is_some());
+    // It says so at its foot, with the exit code.
+    let said = cx.update_window(window, |_, window, cx| { window.render_frame(cx); window.find("orba-terminal-ended").label().unwrap_or_default().to_owned() }).unwrap();
+    assert_eq!(said, "Session ended (exit code 0)");
+    cx.update_window(window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("orba-terminal-restart", cx);
+    })
+    .unwrap();
+    cx.simulate_keystrokes(window, "enter");
+    let restarts = events.lock().unwrap().iter().filter(|e| **e == TerminalEvent::RestartRequested).count();
+    assert_eq!(restarts, 2);
+}
